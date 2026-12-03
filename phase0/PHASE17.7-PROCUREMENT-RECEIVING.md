@@ -14,6 +14,7 @@ Receiving supports partial quantities and creates immutable receipt records.
 - Posting delegates synchronously to the existing `appendInventoryMovementInTransaction()` authority. Every receipt-line movement, the `POSTED` transition, and mandatory receipt audit evidence commit together or roll back together.
 - No asynchronous operation is awaited while the shared SQLite transaction is open.
 - Event IDs are deterministic per receipt line. Same-key retries resume the same pending receipt; changed payloads using the same key are rejected, including differences in line quantities.
+- Every receipt-creation request must include a stable idempotency key so a durable `PENDING` reservation can always be resumed after an uncertain or failed posting.
 
 ## Rules
 
