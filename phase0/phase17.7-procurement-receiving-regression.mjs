@@ -75,6 +75,15 @@ await assert.rejects(
 );
 db.exec('DROP TRIGGER fail_second_receipt_movement');
 assert.equal(db.prepare('SELECT status FROM procurement_receipts WHERE id=?').get(batchReceipt.id).status, 'PENDING');
+await assert.rejects(
+  () => createProcurementReceipt(buyer.tenant.chat_id, po.id, {
+    locationId: location.id,
+    idempotencyKey: `receipt-pending-reservation-${x}`,
+    items: [{ purchaseOrderItemId: firstBatchItemId, receivedQuantity: 9 }],
+  }, buyer.actor),
+  error => error?.code === 'OVER_RECEIPT' && error?.statusCode === 409,
+  'a durable PENDING receipt must reserve its PO quantity against a different receipt',
+);
 assert.equal(db.prepare('SELECT COUNT(*) c FROM inventory_movements WHERE reference_type=? AND reference_id=?').get('procurement_receipt', batchReceipt.id).c, 0,
   'all Inventory movements must roll back when any receipt line fails');
 // Simulate a pre-v2 pending receipt. The legacy hash omits nested line fields,
