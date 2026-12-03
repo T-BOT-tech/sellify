@@ -97,5 +97,71 @@ assert.equal(authz.authorize({ userId: 'buyer', role: 'buyer', organizationId: t
 const manager = { userId: 'manager', role: 'manager', organizationId: tenant.organizationId };
 assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_invoices', 'b2b:invoice:view'), authz.AUTHZ.ALLOW);
 assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_invoices', 'b2b:invoice:create'), authz.AUTHZ.ALLOW);
+
+// PO-backed invoice uses the approved PO item snapshot and cannot drift from
+// the receivable total or create a second receivable.
+await store.saveCatalog(chatId, [{ id: 'invoice-po-product', name: 'PO Invoice Product', price: 1750, currency: 'ETB', stock: 10 }]);
+const poQuote = await store.createQuote(chatId, {
+  customerId: customer.id, items: [{ productId: 'invoice-po-product', quantity: 3 }],
+}, { userId: user.id });
+await store.transitionQuote(chatId, poQuote.id, 'SENT', { userId: user.id });
+await store.transitionQuote(chatId, poQuote.id, 'ACCEPTED', { userId: user.id });
+const approvedPo = await store.createPurchaseOrder(chatId, { quoteId: poQuote.id }, { userId: user.id });
+await store.transitionPurchaseOrder(chatId, approvedPo.id, 'SUBMITTED', { userId: user.id });
+await store.transitionPurchaseOrder(chatId, approvedPo.id, 'APPROVED', { userId: user.id });
+const poReceivable = await store.createReceivable(chatId, {
+  sourceType: 'purchase_order', sourceId: approvedPo.id,
+}, { userId: user.id });
+assert.equal(poReceivable.customerId, customer.id);
+assert.equal(poReceivable.amountMinor, approvedPo.totalMinor);
+const poInvoice = await store.createInvoice(chatId, { receivableId: poReceivable.id }, { userId: user.id });
+assert.equal(poInvoice.customerId, customer.id);
+assert.equal(poInvoice.receivableId, poReceivable.id);
+assert.equal(poInvoice.currency, approvedPo.currency);
+assert.equal(poInvoice.totalMinor, approvedPo.totalMinor);
+assert.equal(poInvoice.items.length, approvedPo.items.length);
+assert.deepEqual(poInvoice.items.map(item => ({
+  productId: item.productId, description: item.description, quantity: item.quantity,
+  unitPriceMinor: item.unitPriceMinor, lineTotalMinor: item.lineTotalMinor,
+})), approvedPo.items.map(item => ({
+  productId: item.productId, description: item.name || item.description, quantity: item.quantity,
+  unitPriceMinor: item.unitPriceMinor, lineTotalMinor: item.lineTotalMinor,
+})));
+await assert.rejects(
+  () => store.createInvoice(chatId, { receivableId: poReceivable.id }, { userId: user.id }),
+  e => e?.code === 'INVOICE_EXISTS' && e?.statusCode === 409
+);
+const poInvoiceIssued = await store.transitionInvoice(chatId, poInvoice.id, 'ISSUED', { userId: user.id });
+assert.equal(poInvoiceIssued.status, 'ISSUED');
+
+// PO-sourced invoice header, item snapshot and audit are one transaction.
+const failedPoQuote = await store.createQuote(chatId, {
+  customerId: customer.id, items: [{ productId: 'invoice-po-product', quantity: 1 }],
+}, { userId: user.id });
+await store.transitionQuote(chatId, failedPoQuote.id, 'SENT', { userId: user.id });
+await store.transitionQuote(chatId, failedPoQuote.id, 'ACCEPTED', { userId: user.id });
+const failedPo = await store.createPurchaseOrder(chatId, { quoteId: failedPoQuote.id }, { userId: user.id });
+await store.transitionPurchaseOrder(chatId, failedPo.id, 'SUBMITTED', { userId: user.id });
+await store.transitionPurchaseOrder(chatId, failedPo.id, 'APPROVED', { userId: user.id });
+const failedPoReceivable = await store.createReceivable(chatId, {
+  sourceType: 'purchase_order', sourceId: failedPo.id,
+}, { userId: user.id });
+db.exec(`
+  CREATE TRIGGER fail_b2b_po_invoice_audit_insert
+  BEFORE INSERT ON audit_events
+  WHEN NEW.entity_type = 'invoices'
+  BEGIN SELECT RAISE(ABORT, 'forced PO invoice audit failure'); END;
+`);
+try {
+  await assert.rejects(
+    () => store.createInvoice(chatId, { receivableId: failedPoReceivable.id }, { userId: user.id }),
+    /forced PO invoice audit failure/
+  );
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM invoices WHERE receivable_id = ?').get(failedPoReceivable.id).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE receivable_id = ?)').get(failedPoReceivable.id).n, 0);
+} finally {
+  db.exec('DROP TRIGGER IF EXISTS fail_b2b_po_invoice_audit_insert');
+}
+
 await rm(tmp, { recursive: true, force: true });
 console.log('Phase 11.3 B2B Invoice Regression: PASS');

@@ -6090,7 +6090,7 @@ function sourceItemsForInvoice(chatId, organizationId, receivable) {
   if (receivable.sourceType === 'purchase_order') {
     const po = getPurchaseOrderByIdSync(organizationId, receivable.sourceId);
     if (!po) throw Object.assign(new Error('Purchase order not found'), { statusCode: 404, code: 'PO_NOT_FOUND' });
-    return (po.items || []).map(item => ({ productId: item.productId || null, description: item.name || item.productName || item.productId || 'Item', quantity: Number(item.quantity), unitPriceMinor: Number(item.unitPriceMinor), lineTotalMinor: Number(item.lineTotalMinor) }));
+    return (po.items || []).map(item => ({ productId: item.productId || null, description: item.description || item.name || item.productName || item.productId || 'Item', quantity: Number(item.quantity), unitPriceMinor: Number(item.unitPriceMinor), lineTotalMinor: Number(item.lineTotalMinor) }));
   }
   const order = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?').get(String(chatId), receivable.sourceId);
   const raw = order ? parseJSON(order.order_json, {}) : {};
