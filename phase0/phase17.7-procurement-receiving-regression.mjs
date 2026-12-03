@@ -22,6 +22,16 @@ assert.equal(po.customerId,null); assert.equal(po.sourceType,'PROCUREMENT_AWARD'
 await assert.rejects(()=>createReceivable(buyer.tenant.chat_id,{sourceType:'purchase_order',sourceId:po.id},buyer.actor),e=>e?.code==='B2B_CUSTOMER_REQUIRED'&&e?.statusCode===409);
 assert.equal(db.prepare('SELECT COUNT(*) c FROM accounts_receivable WHERE source_id=?').get(po.id).c,0,'procurement-award POs must not create customer receivables');
 const before=db.prepare("SELECT COALESCE(SUM(quantity),0) q FROM inventory_movements WHERE organization_id=? AND product_id=? AND location_id=?").get(buyer.tenant.organization_id,productId,location.id).q;
+await assert.rejects(
+  () => createProcurementReceipt(buyer.tenant.chat_id, po.id, {
+    locationId: location.id,
+    items: [{ purchaseOrderItemId: po.items[0].id, receivedQuantity: 1 }],
+  }, buyer.actor),
+  error => error?.code === 'RECEIPT_IDEMPOTENCY_KEY_REQUIRED' && error?.statusCode === 400,
+  'receipt creation must require a stable idempotency key so a failed PENDING reservation can be resumed',
+);
+assert.equal(db.prepare('SELECT COUNT(*) c FROM procurement_receipts WHERE purchase_order_id=?').get(po.id).c, 0,
+  'a receipt without a recoverable idempotency key must not reserve PO quantity');
 // A legacy type-only service must be rejected before any receipt or stock effect.
 db.prepare('UPDATE catalog_products SET product_json=? WHERE chat_id=? AND product_id=?').run(JSON.stringify({id:productId,name:'Cement',type:'service'}),buyer.tenant.chat_id,productId);
 await assert.rejects(()=>createProcurementReceipt(buyer.tenant.chat_id,po.id,{locationId:location.id,idempotencyKey:'receipt-177-legacy-service',items:[{purchaseOrderItemId:po.items[0].id,receivedQuantity:1}]},buyer.actor),e=>e?.code==='SERVICE_HAS_NO_INVENTORY');
@@ -45,7 +55,7 @@ await assert.rejects(
   e => e?.code === 'IDEMPOTENCY_KEY_REUSED' && e?.statusCode === 409,
   'same idempotency key with changed receipt quantity must conflict',
 );
-await assert.rejects(()=>createProcurementReceipt(buyer.tenant.chat_id,po.id,{locationId:location.id,items:[{purchaseOrderItemId:po.items[0].id,receivedQuantity:61}]},buyer.actor),e=>e?.code==='OVER_RECEIPT');
+await assert.rejects(()=>createProcurementReceipt(buyer.tenant.chat_id,po.id,{locationId:location.id,idempotencyKey:'receipt-177-over-limit',items:[{purchaseOrderItemId:po.items[0].id,receivedQuantity:61}]},buyer.actor),e=>e?.code==='OVER_RECEIPT');
 const r2=await createProcurementReceipt(buyer.tenant.chat_id,po.id,{locationId:location.id,idempotencyKey:'receipt-177-b',items:[{purchaseOrderItemId:po.items[0].id,receivedQuantity:60}]},buyer.actor); assert.equal(r2.lines[0].receivedQuantity,60);
 const after2=db.prepare("SELECT COALESCE(SUM(quantity),0) q FROM inventory_movements WHERE organization_id=? AND product_id=? AND location_id=?").get(buyer.tenant.organization_id,productId,location.id).q; assert.equal(Number(after2)-Number(before),100);
 // Add two PO lines to prove all receipt movements and the POSTED transition
