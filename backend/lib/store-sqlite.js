@@ -5974,18 +5974,25 @@ export async function transitionReceivable(chatId, receivableId, targetState, ac
 
 export async function allocatePaymentToReceivable(chatId, receivableId, input = {}, actor = null) {
   ensureDatabase();
+  // Resolve tenant context before opening the synchronous SQLite write transaction.
+  const organizationId = await tenantOrganizationId(chatId);
   const ownsTransaction = !db.isTransaction;
   if (ownsTransaction) db.exec('BEGIN IMMEDIATE');
   try {
-    // Reload all ownership and balance facts after acquiring the write lock.
-    const receivable = await getReceivable(chatId, receivableId);
+    // Read directly from the same connection while holding the write lock. Do not
+    // await async getters inside this transaction: concurrent calls share this DB.
+    const receivable = receivableFromRow(db.prepare(
+      'SELECT * FROM accounts_receivable WHERE id = ? AND organization_id = ?'
+    ).get(String(receivableId), organizationId));
     if (!receivable) throw Object.assign(new Error('Receivable not found'), { statusCode: 404, code: 'AR_NOT_FOUND' });
     if (['PAID','WRITTEN_OFF','CANCELLED'].includes(receivable.status)) {
       throw Object.assign(new Error('Receivable is not open for payment allocation'), { statusCode: 409, code: 'AR_CLOSED' });
     }
 
     const paymentId = String(input.paymentId || input.payment_id || '');
-    const payment = await getPayment(chatId, paymentId);
+    const payment = paymentFromRow(db.prepare(
+      'SELECT * FROM payments WHERE id = ? AND organization_id = ?'
+    ).get(paymentId, organizationId));
     if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
     if (String(payment.customerId || '') !== String(receivable.customerId || '')) {
       throw Object.assign(new Error('Payment customer does not match receivable customer'), { statusCode: 409, code: 'PAYMENT_CUSTOMER_MISMATCH' });
@@ -6005,7 +6012,7 @@ export async function allocatePaymentToReceivable(chatId, receivableId, input = 
       throw Object.assign(new Error('Allocation amount is invalid'), { statusCode: 400, code: 'INVALID_AR_ALLOCATION' });
     }
     const already = db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS allocated FROM ar_payment_allocations WHERE organization_id = ? AND payment_id = ?')
-      .get(receivable.organizationId, payment.id);
+      .get(organizationId, payment.id);
     if (Number(already.allocated) + amountMinor > payment.amountMinor) {
       throw Object.assign(new Error('Payment allocation exceeds the payment amount'), { statusCode: 409, code: 'PAYMENT_OVERALLOCATED' });
     }
@@ -6015,21 +6022,23 @@ export async function allocatePaymentToReceivable(chatId, receivableId, input = 
     const nextOutstanding = receivable.outstandingMinor - amountMinor;
     const nextStatus = nextOutstanding === 0 ? 'PAID' : 'PARTIAL';
     db.prepare('INSERT INTO ar_payment_allocations (id, receivable_id, payment_id, organization_id, amount_minor, currency, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(allocationId, receivable.id, payment.id, receivable.organizationId, amountMinor, receivable.currency, actor?.userId || null, now);
+      .run(allocationId, receivable.id, payment.id, organizationId, amountMinor, receivable.currency, actor?.userId || null, now);
     db.prepare('UPDATE accounts_receivable SET outstanding_minor = ?, status = ?, updated_at = ? WHERE id = ? AND organization_id = ?')
-      .run(nextOutstanding, nextStatus, now, receivable.id, receivable.organizationId);
+      .run(nextOutstanding, nextStatus, now, receivable.id, organizationId);
     db.prepare(`INSERT INTO ar_ledger_entries (id, receivable_id, organization_id, entry_type, amount_minor, currency, from_status, to_status, payment_id, actor_id, reason, metadata_json, created_at) VALUES (?, ?, ?, 'PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
-        crypto.randomUUID(), receivable.id, receivable.organizationId, amountMinor, receivable.currency,
+        crypto.randomUUID(), receivable.id, organizationId, amountMinor, receivable.currency,
         receivable.status, nextStatus, payment.id, actor?.userId || null,
         String(input.reason || ''), json({ allocationId }), now
       );
     audit(String(chatId), 'b2b.receivable.payment-allocated', 'accounts_receivable', receivable.id,
       { paymentId: payment.id, allocationId, amountMinor, nextOutstanding, nextStatus },
-      { organizationId: receivable.organizationId, actorId: actor?.userId || null, reason: input.reason || '' });
+      { organizationId, actorId: actor?.userId || null, reason: input.reason || '' });
 
     if (ownsTransaction) db.exec('COMMIT');
-    return getReceivable(chatId, receivable.id);
+    return receivableFromRow(db.prepare(
+      'SELECT * FROM accounts_receivable WHERE id = ? AND organization_id = ?'
+    ).get(receivable.id, organizationId));
   } catch (error) {
     if (ownsTransaction && db.isTransaction) db.exec('ROLLBACK');
     throw error;
