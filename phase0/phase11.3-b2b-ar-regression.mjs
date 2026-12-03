@@ -18,9 +18,9 @@ assert.match(receivableUiSource, /listPayments\(\{ state: 'VERIFIED'/);
 assert.match(receivableUiSource, /listPayments\(\{ state: 'RECONCILED'/);
 assert.match(receivableUiSource, /payment\.customerId/);
 assert.match(receivableUiSource, /payment\.currency/);
-assert.match(receivableUiSource, /payment\\.orderId/);
-assert.match(receivableUiSource, /r\\.sourceType/);
-assert.match(receivableUiSource, /r\\.sourceId/);
+assert.match(receivableUiSource, /payment\.orderId/);
+assert.match(receivableUiSource, /r\.sourceType/);
+assert.match(receivableUiSource, /r\.sourceId/);
 assert.match(receivableUiSource, /b2b:ar:allocate/);
 assert.match(receivableUiSource, /\/allocate/);
 
