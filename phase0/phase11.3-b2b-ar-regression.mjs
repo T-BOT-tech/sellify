@@ -93,7 +93,60 @@ assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_receivab
 assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_receivables', 'b2b:ar:allocate'), authz.AUTHZ.ALLOW);
 
 
- // Allocation audit failure must roll back the allocation row, balance update and ledger.
+ 
+async function verifiedPayment(customerId, paymentOrderId, amountMinor) {
+  const created = await store.createPayment(chatId, {
+    orderId: paymentOrderId, customerId, amountMinor, currency: 'ETB',
+  }, { userId: user.id });
+  await store.transitionPayment(chatId, created.id, 'RECEIVED', { userId: user.id });
+  await store.transitionPayment(chatId, created.id, 'VERIFIED', { userId: user.id });
+  return created;
+}
+
+const sameCustomerOrder = await store.saveQueuedOrders(chatId, [{
+  id: `same-customer-order-${Date.now()}`, customer_id: customer.id, currency: 'ETB',
+  items: [{ id: 'p6', name: 'Second Order Product', price: 5000, qty: 1 }], total: 5000,
+}]);
+assert.equal(sameCustomerOrder[0].status, 'synced');
+const sameCustomerReceivable = await store.createReceivable(chatId, {
+  sourceType: 'order', sourceId: sameCustomerOrder[0].order_id,
+}, { userId: user.id });
+const wrongOrderPayment = await verifiedPayment(customer.id, orderId, 5000);
+await assert.rejects(
+  () => store.allocatePaymentToReceivable(chatId, sameCustomerReceivable.id, {
+    paymentId: wrongOrderPayment.id, amountMinor: 5000,
+  }, { userId: user.id }),
+  error => error?.code === 'PAYMENT_ORDER_MISMATCH' && error?.statusCode === 409,
+);
+assert.equal((await store.getReceivable(chatId, sameCustomerReceivable.id)).outstandingMinor, 5000);
+
+const otherCustomer = await store.upsertCustomer(chatId, {
+  id: `business-other-${Date.now()}`, customerType: 'business', name: 'Other AR Buyer',
+});
+const otherTerms = await store.createCreditTerms(chatId, {
+  customerId: otherCustomer.id, creditLimitMinor: 100000, paymentDueDays: 30, requiresPo: false,
+}, { userId: user.id });
+await store.transitionCreditTerms(chatId, otherTerms.id, 'APPROVED', { userId: user.id });
+const otherOrder = await store.saveQueuedOrders(chatId, [{
+  id: `other-customer-order-${Date.now()}`, customer_id: otherCustomer.id, currency: 'ETB',
+  items: [{ id: 'p7', name: 'Other Customer Product', price: 5000, qty: 1 }], total: 5000,
+}]);
+assert.equal(otherOrder[0].status, 'synced');
+const otherReceivable = await store.createReceivable(chatId, {
+  sourceType: 'order', sourceId: otherOrder[0].order_id,
+}, { userId: user.id });
+const wrongCustomerPayment = await verifiedPayment(customer.id, orderId, 5000);
+await assert.rejects(
+  () => store.allocatePaymentToReceivable(chatId, otherReceivable.id, {
+    paymentId: wrongCustomerPayment.id, amountMinor: 5000,
+  }, { userId: user.id }),
+  error => error?.code === 'PAYMENT_CUSTOMER_MISMATCH' && error?.statusCode === 409,
+);
+assert.equal((await store.getReceivable(chatId, otherReceivable.id)).outstandingMinor, 5000);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ar_payment_allocations').get().n, 2,
+  'rejected cross-order and cross-customer allocations must not create allocation rows');
+
+// Allocation audit failure must roll back the allocation row, balance update and ledger.
 const rollbackOrder = await store.saveQueuedOrders(chatId, [{
   id: `allocation-audit-failure-${Date.now()}`, customer_id: customer.id, currency: 'ETB',
   items: [{ id: 'p4', name: 'Allocation Audit Product', price: 1000, qty: 1 }], total: 1000,
