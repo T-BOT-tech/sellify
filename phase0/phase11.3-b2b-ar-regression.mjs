@@ -12,6 +12,7 @@ for (const action of [
   'b2b:invoice:view', 'b2b:invoice:create', 'b2b:invoice:manage',
 ]) assert.equal(frontendPermissions.hasPermission('manager', action), true, `manager frontend permission missing: ${action}`);
 assert.equal(frontendPermissions.hasPermission('cashier', 'b2b:ar:allocate'), false);
+assert.equal(frontendPermissions.hasPermission('cashier', 'b2b:ar:view'), false);
 const receivableUiSource = await readFile(new URL('../app/src/b2b/accounts-receivable.js', import.meta.url), 'utf8');
 assert.match(receivableUiSource, /listPayments\(\{ state: 'VERIFIED'/);
 assert.match(receivableUiSource, /listPayments\(\{ state: 'RECONCILED'/);
