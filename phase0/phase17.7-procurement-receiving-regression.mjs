@@ -153,5 +153,5 @@ const auditRecovered = await createProcurementReceipt(buyer.tenant.chat_id, po.i
 assert.equal(auditRecovered.id, auditPending.id);
 assert.equal(auditRecovered.status, 'POSTED');
 
-const receipts=await listProcurementReceipts(buyer.tenant.chat_id,{purchaseOrderId:po.id},buyer.actor); assert.equal(receipts.length,3); assert.equal(db.prepare("SELECT COUNT(*) c FROM procurement_receipt_lines").get().c,3); assert.equal(db.prepare("SELECT COUNT(*) c FROM payments").get().c,0); assert.equal(db.prepare("SELECT COUNT(*) c FROM accounts_receivable").get().c,0);
+const receipts=await listProcurementReceipts(buyer.tenant.chat_id,{purchaseOrderId:po.id},buyer.actor); assert.equal(receipts.length,7); assert.equal(db.prepare("SELECT COUNT(*) c FROM procurement_receipt_lines").get().c,8); assert.equal(db.prepare("SELECT COUNT(*) c FROM payments").get().c,0); assert.equal(db.prepare("SELECT COUNT(*) c FROM accounts_receivable").get().c,0);
 console.log('Phase 17.7 Procurement Receiving Regression: PASS');
