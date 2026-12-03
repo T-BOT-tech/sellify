@@ -120,7 +120,7 @@ jobs:
       - name: Install root dependencies
         run: npm install --ignore-scripts
       - name: Install Chromium system dependencies for outbox browser runtime regression
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: npx playwright install-deps chromium
       - name: Install Chromium browser for outbox browser runtime regression
         timeout-minutes: 10
