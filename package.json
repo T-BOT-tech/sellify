@@ -38,6 +38,7 @@
     "phase17.5:procurement-award-contract-test": "node phase0/phase17.5-procurement-award-contract-regression.mjs",
     "phase17.6:procurement-po-bridge-test": "node phase0/phase17.6-procurement-po-bridge-regression.mjs",
     "phase17.6:execution-contract-test": "node phase0/phase17.6-execution-contract-regression.mjs",
+    "phase17.7:procurement-receiving-test": "node phase0/phase17.7-procurement-receiving-regression.mjs",
     "phase12.1:physical-printing-test": "node phase0/phase12.1-physical-printing-regression.mjs",
     "phase12.2:fulfillment-test": "node phase0/phase12.2-fulfillment-bridge-regression.mjs",
     "phase12.3:lifecycle-test": "node phase0/phase12.3-physical-lifecycle-regression.mjs",
