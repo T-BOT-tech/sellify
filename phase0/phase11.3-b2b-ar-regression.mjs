@@ -203,5 +203,103 @@ assert.equal(competing.filter(result => result.status === 'rejected').length, 1)
 assert.equal((await store.getReceivable(chatId, concurrentReceivable.id)).outstandingMinor, 2000);
 assert.equal(db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS n FROM ar_payment_allocations WHERE receivable_id = ?').get(concurrentReceivable.id).n, 3000);
 
+
+// Approved quote-origin PO -> receivable -> verified customer payment.
+// This deliberately uses a payment without an order_id: the PO-backed receivable
+// is customer-credit debt, not an Order-backed receivable.
+await store.saveCatalog(chatId, [{ id: 'ar-po-product', name: 'PO AR Product', price: 12000, currency: 'ETB', stock: 20 }]);
+const poQuote = await store.createQuote(chatId, {
+  customerId: customer.id, items: [{ productId: 'ar-po-product', quantity: 2 }],
+}, { userId: user.id });
+await store.transitionQuote(chatId, poQuote.id, 'SENT', { userId: user.id });
+await store.transitionQuote(chatId, poQuote.id, 'ACCEPTED', { userId: user.id });
+const approvedSourcePo = await store.createPurchaseOrder(chatId, { quoteId: poQuote.id }, { userId: user.id });
+await store.transitionPurchaseOrder(chatId, approvedSourcePo.id, 'SUBMITTED', { userId: user.id });
+await store.transitionPurchaseOrder(chatId, approvedSourcePo.id, 'APPROVED', { userId: user.id });
+const poReceivable = await store.createReceivable(chatId, {
+  sourceType: 'purchase_order', sourceId: approvedSourcePo.id, notes: 'PO-backed Net 30',
+}, { userId: user.id });
+assert.equal(poReceivable.sourceType, 'purchase_order');
+assert.equal(poReceivable.sourceId, approvedSourcePo.id);
+assert.equal(poReceivable.customerId, customer.id);
+assert.equal(poReceivable.creditTermsId, terms.id);
+assert.equal(poReceivable.amountMinor, approvedSourcePo.totalMinor);
+assert.equal(poReceivable.outstandingMinor, approvedSourcePo.totalMinor);
+assert.equal(poReceivable.currency, approvedSourcePo.currency);
+await assert.rejects(
+  () => store.createReceivable(chatId, { sourceType: 'purchase_order', sourceId: approvedSourcePo.id }, { userId: user.id }),
+  error => error?.code === 'AR_EXISTS' && error?.statusCode === 409
+);
+const poPayment = await store.createPayment(chatId, {
+  customerId: customer.id, amountMinor: approvedSourcePo.totalMinor, currency: approvedSourcePo.currency,
+}, { userId: user.id });
+await store.transitionPayment(chatId, poPayment.id, 'RECEIVED', { userId: user.id });
+await store.transitionPayment(chatId, poPayment.id, 'VERIFIED', { userId: user.id });
+const poPartial = await store.allocatePaymentToReceivable(chatId, poReceivable.id, {
+  paymentId: poPayment.id, amountMinor: 9000,
+}, { userId: user.id });
+assert.equal(poPartial.status, 'PARTIAL');
+assert.equal(poPartial.outstandingMinor, approvedSourcePo.totalMinor - 9000);
+const poPaid = await store.allocatePaymentToReceivable(chatId, poReceivable.id, {
+  paymentId: poPayment.id, amountMinor: approvedSourcePo.totalMinor - 9000,
+}, { userId: user.id });
+assert.equal(poPaid.status, 'PAID');
+assert.equal(poPaid.outstandingMinor, 0);
+const poLedger = await store.listReceivableLedger(chatId, poReceivable.id);
+assert.deepEqual(poLedger.map(entry => entry.entryType), ['CHARGE', 'PAYMENT', 'PAYMENT']);
+assert.equal(db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS n FROM ar_payment_allocations WHERE receivable_id = ?').get(poReceivable.id).n, approvedSourcePo.totalMinor);
+
+const wrongPoCustomerPayment = await store.createPayment(chatId, {
+  customerId: otherCustomer.id, amountMinor: 1000, currency: 'ETB',
+}, { userId: user.id });
+await store.transitionPayment(chatId, wrongPoCustomerPayment.id, 'RECEIVED', { userId: user.id });
+await store.transitionPayment(chatId, wrongPoCustomerPayment.id, 'VERIFIED', { userId: user.id });
+await assert.rejects(
+  () => store.allocatePaymentToReceivable(chatId, poReceivable.id, {
+    paymentId: wrongPoCustomerPayment.id, amountMinor: 1000,
+  }, { userId: user.id }),
+  error => error?.code === 'PAYMENT_CUSTOMER_MISMATCH' && error?.statusCode === 409
+);
+assert.equal((await store.getReceivable(chatId, poReceivable.id)).outstandingMinor, 0);
+
+// A PO from another organization is not visible to this receivable authority.
+const otherTenant = await store.createTenantForUser({
+  userId: user.id, sellerName: 'AR Isolation Tenant', businessType: 'retail', country: 'ET', currency: 'ETB',
+});
+await assert.rejects(
+  () => store.createReceivable(otherTenant.chatId, {
+    sourceType: 'purchase_order', sourceId: approvedSourcePo.id,
+  }, { userId: user.id }),
+  error => error?.code === 'PO_NOT_FOUND' && error?.statusCode === 404
+);
+assert.equal(await store.getReceivable(otherTenant.chatId, poReceivable.id), null);
+
+// PO-sourced receivable creation must roll back its row and CHARGE ledger if
+// the mandatory audit insert fails.
+const failedPoQuote = await store.createQuote(chatId, {
+  customerId: customer.id, items: [{ productId: 'ar-po-product', quantity: 1 }],
+}, { userId: user.id });
+await store.transitionQuote(chatId, failedPoQuote.id, 'SENT', { userId: user.id });
+await store.transitionQuote(chatId, failedPoQuote.id, 'ACCEPTED', { userId: user.id });
+const failedPo = await store.createPurchaseOrder(chatId, { quoteId: failedPoQuote.id }, { userId: user.id });
+await store.transitionPurchaseOrder(chatId, failedPo.id, 'SUBMITTED', { userId: user.id });
+await store.transitionPurchaseOrder(chatId, failedPo.id, 'APPROVED', { userId: user.id });
+db.exec(`
+  CREATE TRIGGER fail_b2b_po_ar_audit_insert
+  BEFORE INSERT ON audit_events
+  WHEN NEW.entity_type = 'accounts_receivable'
+  BEGIN SELECT RAISE(ABORT, 'forced PO receivable audit failure'); END;
+`);
+try {
+  await assert.rejects(
+    () => store.createReceivable(chatId, { sourceType: 'purchase_order', sourceId: failedPo.id }, { userId: user.id }),
+    /forced PO receivable audit failure/
+  );
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM accounts_receivable WHERE source_type = ? AND source_id = ?').get('purchase_order', failedPo.id).n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ar_ledger_entries WHERE metadata_json LIKE ?").get(`%${failedPo.id}%`).n, 0);
+} finally {
+  db.exec('DROP TRIGGER IF EXISTS fail_b2b_po_ar_audit_insert');
+}
+
 await rm(tmp, { recursive: true, force: true });
 console.log('Phase 11.3 B2B Accounts Receivable Regression: PASS');
