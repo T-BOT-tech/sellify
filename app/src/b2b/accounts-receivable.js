@@ -48,11 +48,17 @@ export async function renderReceivables() {
     list.innerHTML = rows.map(r => {
       const outstanding = Number(r.outstandingMinor) || 0;
       const isOpen = ['OPEN', 'PARTIAL', 'OVERDUE'].includes(String(r.status || '').toUpperCase()) && outstanding > 0;
-      const matchingPayments = eligiblePayments.filter(payment =>
-        String(payment.customerId) === String(r.customerId) &&
-        String(payment.currency).toUpperCase() === String(r.currency).toUpperCase() &&
-        Number(payment.amountMinor) > 0
-      );
+      const matchingPayments = eligiblePayments.filter(payment => {
+        if (String(payment.customerId) !== String(r.customerId)) return false;
+        if (String(payment.currency).toUpperCase() !== String(r.currency).toUpperCase()) return false;
+        if (Number(payment.amountMinor) <= 0) return false;
+        // Order-backed receivables accept only payments linked to that exact
+        // order. PO-backed receivables follow customer credit terms and do not
+        // invent an order linkage.
+        if (String(r.sourceType).toLowerCase() === 'order' &&
+            String(payment.orderId || '') !== String(r.sourceId)) return false;
+        return true;
+      });
       let allocation = '';
       if (canAllocate && isOpen) {
         if (paymentLoadError) {
