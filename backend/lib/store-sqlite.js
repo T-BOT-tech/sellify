@@ -5736,6 +5736,11 @@ export async function createProcurementReceipt(chatId, purchaseOrderId, input = 
   const rawIdempotencyKey = input.idempotencyKey ?? input.idempotency_key ?? null;
   const idempotencyKey = rawIdempotencyKey == null || String(rawIdempotencyKey).trim() === ''
     ? null : String(rawIdempotencyKey).trim();
+  if (!idempotencyKey) {
+    throw Object.assign(new Error('idempotencyKey is required for recoverable procurement receiving'), {
+      statusCode: 400, code: 'RECEIPT_IDEMPOTENCY_KEY_REQUIRED',
+    });
+  }
   if (idempotencyKey && idempotencyKey.length > 200) {
     throw Object.assign(new Error('idempotencyKey is too long'), { statusCode: 400, code: 'INVALID_IDEMPOTENCY_KEY' });
   }
