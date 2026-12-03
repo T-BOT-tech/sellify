@@ -240,6 +240,19 @@ const poPartial = await store.allocatePaymentToReceivable(chatId, poReceivable.i
 }, { userId: user.id });
 assert.equal(poPartial.status, 'PARTIAL');
 assert.equal(poPartial.outstandingMinor, approvedSourcePo.totalMinor - 9000);
+const wrongPoCustomerPayment = await store.createPayment(chatId, {
+  customerId: otherCustomer.id, amountMinor: 1000, currency: 'ETB',
+}, { userId: user.id });
+await store.transitionPayment(chatId, wrongPoCustomerPayment.id, 'RECEIVED', { userId: user.id });
+await store.transitionPayment(chatId, wrongPoCustomerPayment.id, 'VERIFIED', { userId: user.id });
+await assert.rejects(
+  () => store.allocatePaymentToReceivable(chatId, poReceivable.id, {
+    paymentId: wrongPoCustomerPayment.id, amountMinor: 1000,
+  }, { userId: user.id }),
+  error => error?.code === 'PAYMENT_CUSTOMER_MISMATCH' && error?.statusCode === 409
+);
+assert.equal((await store.getReceivable(chatId, poReceivable.id)).outstandingMinor, approvedSourcePo.totalMinor - 9000);
+
 const poPaymentFinal = await store.createPayment(chatId, {
   customerId: customer.id, amountMinor: approvedSourcePo.totalMinor - 9000, currency: approvedSourcePo.currency,
 }, { userId: user.id });
@@ -253,19 +266,6 @@ assert.equal(poPaid.outstandingMinor, 0);
 const poLedger = await store.listReceivableLedger(chatId, poReceivable.id);
 assert.deepEqual(poLedger.map(entry => entry.entryType), ['CHARGE', 'PAYMENT', 'PAYMENT']);
 assert.equal(db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS n FROM ar_payment_allocations WHERE receivable_id = ?').get(poReceivable.id).n, approvedSourcePo.totalMinor);
-
-const wrongPoCustomerPayment = await store.createPayment(chatId, {
-  customerId: otherCustomer.id, amountMinor: 1000, currency: 'ETB',
-}, { userId: user.id });
-await store.transitionPayment(chatId, wrongPoCustomerPayment.id, 'RECEIVED', { userId: user.id });
-await store.transitionPayment(chatId, wrongPoCustomerPayment.id, 'VERIFIED', { userId: user.id });
-await assert.rejects(
-  () => store.allocatePaymentToReceivable(chatId, poReceivable.id, {
-    paymentId: wrongPoCustomerPayment.id, amountMinor: 1000,
-  }, { userId: user.id }),
-  error => error?.code === 'PAYMENT_CUSTOMER_MISMATCH' && error?.statusCode === 409
-);
-assert.equal((await store.getReceivable(chatId, poReceivable.id)).outstandingMinor, 0);
 
 // A PO from another organization is not visible to this receivable authority.
 const otherTenant = await store.createTenantForUser({
