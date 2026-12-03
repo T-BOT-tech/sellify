@@ -230,18 +230,23 @@ await assert.rejects(
   () => store.createReceivable(chatId, { sourceType: 'purchase_order', sourceId: approvedSourcePo.id }, { userId: user.id }),
   error => error?.code === 'AR_EXISTS' && error?.statusCode === 409
 );
-const poPayment = await store.createPayment(chatId, {
-  customerId: customer.id, amountMinor: approvedSourcePo.totalMinor, currency: approvedSourcePo.currency,
+const poPaymentPartial = await store.createPayment(chatId, {
+  customerId: customer.id, amountMinor: 9000, currency: approvedSourcePo.currency,
 }, { userId: user.id });
-await store.transitionPayment(chatId, poPayment.id, 'RECEIVED', { userId: user.id });
-await store.transitionPayment(chatId, poPayment.id, 'VERIFIED', { userId: user.id });
+await store.transitionPayment(chatId, poPaymentPartial.id, 'RECEIVED', { userId: user.id });
+await store.transitionPayment(chatId, poPaymentPartial.id, 'VERIFIED', { userId: user.id });
 const poPartial = await store.allocatePaymentToReceivable(chatId, poReceivable.id, {
-  paymentId: poPayment.id, amountMinor: 9000,
+  paymentId: poPaymentPartial.id, amountMinor: 9000,
 }, { userId: user.id });
 assert.equal(poPartial.status, 'PARTIAL');
 assert.equal(poPartial.outstandingMinor, approvedSourcePo.totalMinor - 9000);
+const poPaymentFinal = await store.createPayment(chatId, {
+  customerId: customer.id, amountMinor: approvedSourcePo.totalMinor - 9000, currency: approvedSourcePo.currency,
+}, { userId: user.id });
+await store.transitionPayment(chatId, poPaymentFinal.id, 'RECEIVED', { userId: user.id });
+await store.transitionPayment(chatId, poPaymentFinal.id, 'VERIFIED', { userId: user.id });
 const poPaid = await store.allocatePaymentToReceivable(chatId, poReceivable.id, {
-  paymentId: poPayment.id, amountMinor: approvedSourcePo.totalMinor - 9000,
+  paymentId: poPaymentFinal.id, amountMinor: approvedSourcePo.totalMinor - 9000,
 }, { userId: user.id });
 assert.equal(poPaid.status, 'PAID');
 assert.equal(poPaid.outstandingMinor, 0);
