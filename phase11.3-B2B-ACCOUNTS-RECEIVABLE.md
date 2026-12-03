@@ -16,9 +16,11 @@ Accounts Receivable
 Verified Payment Allocation
       ↓
 Outstanding Balance
+      ↓
+Invoice Document Snapshot
 ```
 
-Invoice creation is intentionally deferred to the next B2B increment.
+Invoices are document snapshots over the existing receivable. Creating or issuing an invoice does not create a second receivable or alter the receivable's accounting balance.
 
 ## Data model
 
@@ -73,6 +75,14 @@ b2b:ar:allocate
 
 Existing Orders, Payments, Payment Core, Quotes, Purchase Orders and Credit Terms remain intact. AR consumes those contracts rather than replacing them.
 
-## Next
+## Frontend
 
-Phase 11.3 Invoice should build on the receivable contract and document a billable obligation without creating a second accounting engine.
+- The B2B Accounts workspace lists receivables and supports creating them from approved purchase orders or existing orders.
+- Authorized managers and owners can allocate a VERIFIED or RECONCILED payment to an open, partial, or overdue receivable.
+- The UI filters payment choices by customer and currency for usability; the server remains authoritative for payment state, source/customer linkage, currency, remaining payment amount, outstanding receivable amount, transactionality, and audit.
+- Allocation is online-only. Offline-queued state must never be represented as a confirmed financial allocation.
+- Invoice creation and issuance are available as document operations over the receivable contract.
+
+## Current implementation boundary
+
+The canonical authorities remain Accounts Receivable, Payment Core, and Invoice. Do not introduce a second accounting engine, payment ledger, or PO-to-payment foreign key to support the UI.

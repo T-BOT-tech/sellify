@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+
+
+// Frontend permission parity and allocation UI contract: manager is allowed by
+// the backend policy, so the client must not hide the same AR/invoice actions.
+const frontendPermissions = await import('../app/src/auth/permissions.js');
+for (const action of [
+  'b2b:ar:view', 'b2b:ar:create', 'b2b:ar:manage', 'b2b:ar:allocate',
+  'b2b:invoice:view', 'b2b:invoice:create', 'b2b:invoice:manage',
+]) assert.equal(frontendPermissions.hasPermission('manager', action), true, `manager frontend permission missing: ${action}`);
+assert.equal(frontendPermissions.hasPermission('cashier', 'b2b:ar:allocate'), false);
+assert.equal(frontendPermissions.hasPermission('cashier', 'b2b:ar:view'), false);
+const receivableUiSource = await readFile(new URL('../app/src/b2b/accounts-receivable.js', import.meta.url), 'utf8');
+assert.match(receivableUiSource, /listPayments\(\{ state: 'VERIFIED'/);
+assert.match(receivableUiSource, /listPayments\(\{ state: 'RECONCILED'/);
+assert.match(receivableUiSource, /payment\.customerId/);
+assert.match(receivableUiSource, /payment\.currency/);
+assert.match(receivableUiSource, /payment\.orderId/);
+assert.match(receivableUiSource, /r\.sourceType/);
+assert.match(receivableUiSource, /r\.sourceId/);
+assert.match(receivableUiSource, /b2b:ar:allocate/);
+assert.match(receivableUiSource, /\/allocate/);
 
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'sellify-11-3-ar-'));
 process.env.SELLIFY_DATA_DIR = tmp;
