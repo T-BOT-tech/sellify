@@ -5973,30 +5973,67 @@ export async function transitionReceivable(chatId, receivableId, targetState, ac
 }
 
 export async function allocatePaymentToReceivable(chatId, receivableId, input = {}, actor = null) {
-  const receivable = await getReceivable(chatId, receivableId);
-  if (!receivable) throw Object.assign(new Error('Receivable not found'), { statusCode: 404, code: 'AR_NOT_FOUND' });
-  if (['PAID','WRITTEN_OFF','CANCELLED'].includes(receivable.status)) throw Object.assign(new Error('Receivable is not open for payment allocation'), { statusCode: 409, code: 'AR_CLOSED' });
-  const paymentId = String(input.paymentId || input.payment_id || '');
-  const payment = await getPayment(chatId, paymentId);
-  if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
-  if (!['VERIFIED','RECONCILED'].includes(payment.state)) throw Object.assign(new Error('Only verified or reconciled payments can be allocated to receivables'), { statusCode: 409, code: 'PAYMENT_NOT_VERIFIED' });
-  if (payment.currency !== receivable.currency) throw Object.assign(new Error('Payment currency does not match receivable currency'), { statusCode: 409, code: 'CURRENCY_MISMATCH' });
-  const amountMinor = Number(input.amountMinor ?? input.amount_minor ?? payment.amountMinor);
-  if (!Number.isInteger(amountMinor) || amountMinor <= 0 || amountMinor > receivable.outstandingMinor) throw Object.assign(new Error('Allocation amount is invalid'), { statusCode: 400, code: 'INVALID_AR_ALLOCATION' });
-  const already = db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS allocated FROM ar_payment_allocations WHERE organization_id = ? AND payment_id = ?').get(receivable.organizationId, payment.id);
-  if (Number(already.allocated) + amountMinor > payment.amountMinor) throw Object.assign(new Error('Payment allocation exceeds the payment amount'), { statusCode: 409, code: 'PAYMENT_OVERALLOCATED' });
-  const now = nowIso(); const allocationId = crypto.randomUUID(); const nextOutstanding = receivable.outstandingMinor - amountMinor; const nextStatus = nextOutstanding === 0 ? 'PAID' : 'PARTIAL';
-  db.exec('BEGIN IMMEDIATE');
+  ensureDatabase();
+  const ownsTransaction = !db.isTransaction;
+  if (ownsTransaction) db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('INSERT INTO ar_payment_allocations (id, receivable_id, payment_id, organization_id, amount_minor, currency, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(allocationId, receivable.id, payment.id, receivable.organizationId, amountMinor, receivable.currency, actor?.userId || null, now);
-    db.prepare('UPDATE accounts_receivable SET outstanding_minor = ?, status = ?, updated_at = ? WHERE id = ? AND organization_id = ?').run(nextOutstanding, nextStatus, now, receivable.id, receivable.organizationId);
-    db.prepare(`INSERT INTO ar_ledger_entries (id, receivable_id, organization_id, entry_type, amount_minor, currency, from_status, to_status, payment_id, actor_id, reason, metadata_json, created_at) VALUES (?, ?, ?, 'PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      crypto.randomUUID(), receivable.id, receivable.organizationId, amountMinor, receivable.currency, receivable.status, nextStatus, payment.id, actor?.userId || null, String(input.reason || ''), json({ allocationId }), now
-    );
-    db.exec('COMMIT');
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
-  audit(String(chatId), 'b2b.receivable.payment-allocated', 'accounts_receivable', receivable.id, { paymentId: payment.id, allocationId, amountMinor, nextOutstanding, nextStatus }, { organizationId: receivable.organizationId, actorId: actor?.userId || null, reason: input.reason || '' });
-  return getReceivable(chatId, receivable.id);
+    // Reload all ownership and balance facts after acquiring the write lock.
+    const receivable = await getReceivable(chatId, receivableId);
+    if (!receivable) throw Object.assign(new Error('Receivable not found'), { statusCode: 404, code: 'AR_NOT_FOUND' });
+    if (['PAID','WRITTEN_OFF','CANCELLED'].includes(receivable.status)) {
+      throw Object.assign(new Error('Receivable is not open for payment allocation'), { statusCode: 409, code: 'AR_CLOSED' });
+    }
+
+    const paymentId = String(input.paymentId || input.payment_id || '');
+    const payment = await getPayment(chatId, paymentId);
+    if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
+    if (String(payment.customerId || '') !== String(receivable.customerId || '')) {
+      throw Object.assign(new Error('Payment customer does not match receivable customer'), { statusCode: 409, code: 'PAYMENT_CUSTOMER_MISMATCH' });
+    }
+    if (receivable.sourceType === 'order' && String(payment.orderId || '') !== String(receivable.sourceId || '')) {
+      throw Object.assign(new Error('Payment order does not match the receivable source order'), { statusCode: 409, code: 'PAYMENT_ORDER_MISMATCH' });
+    }
+    if (!['VERIFIED','RECONCILED'].includes(payment.state)) {
+      throw Object.assign(new Error('Only verified or reconciled payments can be allocated to receivables'), { statusCode: 409, code: 'PAYMENT_NOT_VERIFIED' });
+    }
+    if (payment.currency !== receivable.currency) {
+      throw Object.assign(new Error('Payment currency does not match receivable currency'), { statusCode: 409, code: 'CURRENCY_MISMATCH' });
+    }
+
+    const amountMinor = Number(input.amountMinor ?? input.amount_minor ?? payment.amountMinor);
+    if (!Number.isInteger(amountMinor) || amountMinor <= 0 || amountMinor > receivable.outstandingMinor) {
+      throw Object.assign(new Error('Allocation amount is invalid'), { statusCode: 400, code: 'INVALID_AR_ALLOCATION' });
+    }
+    const already = db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS allocated FROM ar_payment_allocations WHERE organization_id = ? AND payment_id = ?')
+      .get(receivable.organizationId, payment.id);
+    if (Number(already.allocated) + amountMinor > payment.amountMinor) {
+      throw Object.assign(new Error('Payment allocation exceeds the payment amount'), { statusCode: 409, code: 'PAYMENT_OVERALLOCATED' });
+    }
+
+    const now = nowIso();
+    const allocationId = crypto.randomUUID();
+    const nextOutstanding = receivable.outstandingMinor - amountMinor;
+    const nextStatus = nextOutstanding === 0 ? 'PAID' : 'PARTIAL';
+    db.prepare('INSERT INTO ar_payment_allocations (id, receivable_id, payment_id, organization_id, amount_minor, currency, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(allocationId, receivable.id, payment.id, receivable.organizationId, amountMinor, receivable.currency, actor?.userId || null, now);
+    db.prepare('UPDATE accounts_receivable SET outstanding_minor = ?, status = ?, updated_at = ? WHERE id = ? AND organization_id = ?')
+      .run(nextOutstanding, nextStatus, now, receivable.id, receivable.organizationId);
+    db.prepare(`INSERT INTO ar_ledger_entries (id, receivable_id, organization_id, entry_type, amount_minor, currency, from_status, to_status, payment_id, actor_id, reason, metadata_json, created_at) VALUES (?, ?, ?, 'PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(
+        crypto.randomUUID(), receivable.id, receivable.organizationId, amountMinor, receivable.currency,
+        receivable.status, nextStatus, payment.id, actor?.userId || null,
+        String(input.reason || ''), json({ allocationId }), now
+      );
+    audit(String(chatId), 'b2b.receivable.payment-allocated', 'accounts_receivable', receivable.id,
+      { paymentId: payment.id, allocationId, amountMinor, nextOutstanding, nextStatus },
+      { organizationId: receivable.organizationId, actorId: actor?.userId || null, reason: input.reason || '' });
+
+    if (ownsTransaction) db.exec('COMMIT');
+    return getReceivable(chatId, receivable.id);
+  } catch (error) {
+    if (ownsTransaction && db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export async function listReceivableLedger(chatId, receivableId) {
