@@ -92,5 +92,64 @@ const manager = { userId: 'manager-1', role: 'manager', organizationId: tenant.o
 assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_receivables', 'b2b:ar:view'), authz.AUTHZ.ALLOW);
 assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_receivables', 'b2b:ar:allocate'), authz.AUTHZ.ALLOW);
 
+
+ // Allocation audit failure must roll back the allocation row, balance update and ledger.
+const rollbackOrder = await store.saveQueuedOrders(chatId, [{
+  id: `allocation-audit-failure-${Date.now()}`, customer_id: customer.id, currency: 'ETB',
+  items: [{ id: 'p4', name: 'Allocation Audit Product', price: 1000, qty: 1 }], total: 1000,
+}]);
+assert.equal(rollbackOrder[0].status, 'synced');
+const rollbackReceivable = await store.createReceivable(chatId, {
+  sourceType: 'order', sourceId: rollbackOrder[0].order_id,
+}, { userId: user.id });
+const rollbackPayment = await store.createPayment(chatId, {
+  orderId: rollbackOrder[0].order_id, customerId: customer.id, amountMinor: 1000, currency: 'ETB',
+}, { userId: user.id });
+await store.transitionPayment(chatId, rollbackPayment.id, 'RECEIVED', { userId: user.id });
+await store.transitionPayment(chatId, rollbackPayment.id, 'VERIFIED', { userId: user.id });
+db.exec(`
+  CREATE TRIGGER fail_b2b_ar_allocation_audit_insert
+  BEFORE INSERT ON audit_events
+  WHEN NEW.action = 'b2b.receivable.payment-allocated'
+  BEGIN SELECT RAISE(ABORT, 'forced allocation audit failure'); END;
+`);
+try {
+  await assert.rejects(
+    () => store.allocatePaymentToReceivable(chatId, rollbackReceivable.id, {
+      paymentId: rollbackPayment.id, amountMinor: 1000,
+    }, { userId: user.id }),
+    /forced allocation audit failure/
+  );
+  assert.equal((await store.getReceivable(chatId, rollbackReceivable.id)).outstandingMinor, 1000);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ar_payment_allocations WHERE payment_id = ?').get(rollbackPayment.id).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ar_ledger_entries WHERE receivable_id = ?').get(rollbackReceivable.id).n, 1,
+    'only the original CHARGE ledger entry should remain');
+} finally {
+  db.exec('DROP TRIGGER IF EXISTS fail_b2b_ar_allocation_audit_insert');
+}
+
+// Competing allocations must serialize against the current outstanding balance.
+const concurrentOrder = await store.saveQueuedOrders(chatId, [{
+  id: `allocation-concurrency-${Date.now()}`, customer_id: customer.id, currency: 'ETB',
+  items: [{ id: 'p5', name: 'Concurrent Allocation Product', price: 5000, qty: 1 }], total: 5000,
+}]);
+assert.equal(concurrentOrder[0].status, 'synced');
+const concurrentReceivable = await store.createReceivable(chatId, {
+  sourceType: 'order', sourceId: concurrentOrder[0].order_id,
+}, { userId: user.id });
+const concurrentPayment = await store.createPayment(chatId, {
+  orderId: concurrentOrder[0].order_id, customerId: customer.id, amountMinor: 5000, currency: 'ETB',
+}, { userId: user.id });
+await store.transitionPayment(chatId, concurrentPayment.id, 'RECEIVED', { userId: user.id });
+await store.transitionPayment(chatId, concurrentPayment.id, 'VERIFIED', { userId: user.id });
+const competing = await Promise.allSettled([
+  store.allocatePaymentToReceivable(chatId, concurrentReceivable.id, { paymentId: concurrentPayment.id, amountMinor: 3000 }, { userId: user.id }),
+  store.allocatePaymentToReceivable(chatId, concurrentReceivable.id, { paymentId: concurrentPayment.id, amountMinor: 3000 }, { userId: user.id }),
+]);
+assert.equal(competing.filter(result => result.status === 'fulfilled').length, 1);
+assert.equal(competing.filter(result => result.status === 'rejected').length, 1);
+assert.equal((await store.getReceivable(chatId, concurrentReceivable.id)).outstandingMinor, 2000);
+assert.equal(db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS n FROM ar_payment_allocations WHERE payment_id = ?').get(concurrentPayment.id).n, 3000);
+
 await rm(tmp, { recursive: true, force: true });
 console.log('Phase 11.3 B2B Accounts Receivable Regression: PASS');
