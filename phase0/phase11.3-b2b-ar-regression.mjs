@@ -190,19 +190,18 @@ assert.equal(concurrentOrder[0].status, 'synced');
 const concurrentReceivable = await store.createReceivable(chatId, {
   sourceType: 'order', sourceId: concurrentOrder[0].order_id,
 }, { userId: user.id });
-const concurrentPayment = await store.createPayment(chatId, {
-  orderId: concurrentOrder[0].order_id, customerId: customer.id, amountMinor: 5000, currency: 'ETB',
-}, { userId: user.id });
-await store.transitionPayment(chatId, concurrentPayment.id, 'RECEIVED', { userId: user.id });
-await store.transitionPayment(chatId, concurrentPayment.id, 'VERIFIED', { userId: user.id });
+// Use two distinct verified payments so the existing (receivable_id, payment_id)
+// uniqueness constraint cannot mask a stale receivable-balance race.
+const concurrentPaymentA = await verifiedPayment(customer.id, concurrentOrder[0].order_id, 5000);
+const concurrentPaymentB = await verifiedPayment(customer.id, concurrentOrder[0].order_id, 5000);
 const competing = await Promise.allSettled([
-  store.allocatePaymentToReceivable(chatId, concurrentReceivable.id, { paymentId: concurrentPayment.id, amountMinor: 3000 }, { userId: user.id }),
-  store.allocatePaymentToReceivable(chatId, concurrentReceivable.id, { paymentId: concurrentPayment.id, amountMinor: 3000 }, { userId: user.id }),
+  store.allocatePaymentToReceivable(chatId, concurrentReceivable.id, { paymentId: concurrentPaymentA.id, amountMinor: 3000 }, { userId: user.id }),
+  store.allocatePaymentToReceivable(chatId, concurrentReceivable.id, { paymentId: concurrentPaymentB.id, amountMinor: 3000 }, { userId: user.id }),
 ]);
 assert.equal(competing.filter(result => result.status === 'fulfilled').length, 1);
 assert.equal(competing.filter(result => result.status === 'rejected').length, 1);
 assert.equal((await store.getReceivable(chatId, concurrentReceivable.id)).outstandingMinor, 2000);
-assert.equal(db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS n FROM ar_payment_allocations WHERE payment_id = ?').get(concurrentPayment.id).n, 3000);
+assert.equal(db.prepare('SELECT COALESCE(SUM(amount_minor),0) AS n FROM ar_payment_allocations WHERE receivable_id = ?').get(concurrentReceivable.id).n, 3000);
 
 await rm(tmp, { recursive: true, force: true });
 console.log('Phase 11.3 B2B Accounts Receivable Regression: PASS');
