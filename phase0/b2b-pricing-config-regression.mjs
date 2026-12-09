@@ -64,6 +64,7 @@ const saved = await upsertB2BPricingConfiguration(tenant.chatId, {
   volumeDiscountRules: [
     { id: 'volume-10', productId, unitCode: 'kg', minQty: 10, discountPct: 5, displayOrder: 0 },
     { id: 'volume-50', productId, unitCode: 'kg', minQty: 50, discountPct: 8, displayOrder: 1 },
+    { id: 'volume-fixed-100', productId, unitCode: 'kg', minQty: '100.5', ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 85, displayOrder: 2 },
   ],
   customerTierAssignments: [
     { customerId: business.id, pricingTierId: 'wholesale-a' },
@@ -73,7 +74,12 @@ const saved = await upsertB2BPricingConfiguration(tenant.chatId, {
 assert.equal(saved.rowVersion, 1);
 assert.equal(saved.volumeDiscountsEnabled, true);
 assert.deepEqual(saved.pricingTiers.map(tier => tier.id), ['wholesale-a', 'wholesale-b']);
-assert.deepEqual(saved.volumeDiscountRules.map(rule => rule.id), ['volume-50', 'volume-10']);
+assert.deepEqual(saved.volumeDiscountRules.map(rule => rule.id), ['volume-fixed-100', 'volume-50', 'volume-10']);
+assert.equal(saved.volumeDiscountRules[0].ruleType, 'FIXED_UNIT_PRICE');
+assert.equal(saved.volumeDiscountRules[0].minQty, '100.5');
+assert.equal(saved.volumeDiscountRules[0].minQtyUnits, 100500);
+assert.equal(saved.volumeDiscountRules[0].quantityPrecision, 3);
+assert.equal(saved.volumeDiscountRules[0].fixedUnitPriceMinor, 85);
 assert.ok(saved.volumeDiscountRules.every(rule => rule.productId === productId && rule.unitCode === 'kg'));
 
 await assert.rejects(
