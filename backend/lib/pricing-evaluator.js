@@ -145,13 +145,19 @@ export function evaluatePrice(input = {}) {
     }
     if (input.volumeDiscountsEnabled) {
       const rules = Array.isArray(input.volumeDiscountRules) ? input.volumeDiscountRules : [];
+      const productId = String(input.productId ?? input.product_id ?? '').trim();
+      const unitCode = String(input.unitCode ?? input.unit_code ?? input.unit ?? '').trim().toLowerCase();
       const eligible = rules
         .map(rule => ({
           ...rule,
           minQty: Number(rule.minQty ?? rule.min_qty),
           discountPct: Number(rule.discountPct ?? rule.discount_pct),
+          productId: String(rule.productId ?? rule.product_id ?? '').trim(),
+          unitCode: String(rule.unitCode ?? rule.unit_code ?? '').trim().toLowerCase(),
         }))
-        .filter(rule => String(rule.status || 'active').toLowerCase() === 'active'
+        .filter(rule => Boolean(productId && unitCode)
+          && rule.productId === productId && rule.unitCode === unitCode
+          && String(rule.status || 'active').toLowerCase() === 'active'
           && Number.isInteger(rule.minQty) && rule.minQty > 0
           && rule.minQty <= Number(formatQuantity(quantityUnits, precision)))
         .sort((a, b) => b.minQty - a.minQty);
