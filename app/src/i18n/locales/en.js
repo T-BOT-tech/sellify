@@ -45,6 +45,8 @@ export default {
     catalogPriceLabel: "Price",
     catalogCategoryLabel: "Category",
     catalogUnitLabel: "Unit",
+    catalogQuantityPrecision: "Quantity decimal places",
+    catalogQuantityUnitRequired: "Select a unit before allowing fractional quantities",
     decreaseQuantity: "Decrease quantity",
     increaseQuantity: "Increase quantity",
     catalogProduct: "Product",
