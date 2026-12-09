@@ -12681,6 +12681,15 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
           }
         }
       }
+      if (validation.error) {
+        results.push({
+          local_id: order.id,
+          status: 'rejected',
+          code: 'ORDER_LINE_INVALID',
+          error: validation.error,
+        });
+        continue;
+      }
 
       if (order.currency != null && normaliseCurrency(order.currency, expectedCurrency) !== expectedCurrency) {
         results.push({ local_id: order.id, status: 'rejected', error: 'Order currency does not match the organization currency' });
