@@ -142,10 +142,15 @@ async function loadCanonicalBusinessCustomerOptions(selectedCustomerId = '') {
       String(customer?.customerType || customer?.customer_type || '').toLowerCase() === 'business'
       && String(customer?.status || 'active').toLowerCase() === 'active'
     );
-    select.innerHTML = '<option value="">Not linked</option>' + customers
-      .filter(customer => !linkedElsewhere.has(String(customer.id)) || String(customer.id) === String(selectedCustomerId))
+    const availableCustomers = customers
+      .filter(customer => !linkedElsewhere.has(String(customer.id)) || String(customer.id) === String(selectedCustomerId));
+    const selectedExists = availableCustomers.some(customer => String(customer.id) === String(selectedCustomerId));
+    select.innerHTML = '<option value="">Not linked</option>' + availableCustomers
       .map(customer => '<option value="' + escapeAttr(customer.id) + '">' +
-        escapeHtml(customer.name || customer.business_name || customer.id) + '</option>').join('');
+        escapeHtml(customer.name || customer.business_name || customer.id) + '</option>').join('') +
+      (selectedCustomerId && !selectedExists
+        ? '<option value="' + escapeAttr(selectedCustomerId) + '">Existing link — not in active customer list</option>'
+        : '');
     select.value = selectedCustomerId || '';
     select.disabled = false;
     accountCustomerOptionsReady = true;
