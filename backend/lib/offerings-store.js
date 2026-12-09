@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { parseQuantityUnits as parseScaledQuantityUnits, formatQuantityUnits } from './quantity.js';
 
 export function createOfferingStore(dependencies) {
   const {
@@ -46,31 +47,11 @@ export function createOfferingStore(dependencies) {
   }
 
   function parseQuantityUnits(value, precision, label) {
-    const raw = String(value ?? '').trim();
-    const match = raw.match(/^(?:0|[1-9][0-9]*)(?:\.([0-9]+))?$/);
-    if (!match) {
-      throw offeringError(label + ' must be a positive decimal quantity', 400, 'OFFERING_COMPONENT_QUANTITY_INVALID');
+    try {
+      return parseScaledQuantityUnits(value, precision, { label });
+    } catch (error) {
+      throw offeringError(error.message || (label + ' is invalid'), 400, 'OFFERING_COMPONENT_QUANTITY_INVALID');
     }
-    const fraction = match[1] || '';
-    if (fraction.length > precision) {
-      throw offeringError(label + ' exceeds Catalog quantity precision', 400, 'OFFERING_COMPONENT_QUANTITY_INVALID');
-    }
-    const scale = 10n ** BigInt(precision);
-    const wholeText = raw.split('.')[0];
-    const fractionText = fraction.padEnd(precision, '0') || '0';
-    const units = BigInt(wholeText) * scale + BigInt(fractionText);
-    if (units <= 0n || units > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw offeringError(label + ' must be greater than zero and within the supported precision range', 400, 'OFFERING_COMPONENT_QUANTITY_INVALID');
-    }
-    return Number(units);
-  }
-
-  function formatQuantityUnits(units, precision) {
-    const scale = 10 ** precision;
-    const whole = Math.floor(Number(units) / scale);
-    if (precision === 0) return String(whole);
-    const fraction = String(Number(units) % scale).padStart(precision, '0').replace(/0+$/, '');
-    return fraction ? String(whole) + '.' + fraction : String(whole);
   }
 
   function normalizeOfferingDefinition(chatId, input) {

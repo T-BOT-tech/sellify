@@ -386,6 +386,7 @@ try {
   assert.equal(fractionalStored.items[0].qty, 1.25);
   assert.equal(fractionalStored.items[0].unit, 'kg');
   assert.equal(fractionalStored.items[0].quantity_precision, 2);
+  assert.equal(fractionalStored.items[0].quantity_units, '125', 'server stores exact scaled quantity units');
   assert.equal(fractionalStored.total, 250);
   // A later Catalog edit must not invalidate a retry of an already accepted order.
   await store.saveCatalog(tenant.chatId, [{
@@ -399,6 +400,33 @@ try {
   const [fractionalRetry] = await store.saveQueuedOrders(tenant.chatId, [structuredClone(fractionalOrder)]);
   assert.equal(fractionalRetry.status, 'synced', 'exact fractional retry must remain idempotent');
   assert.equal(fractionalRetry.order_id, fractionalFirst.order_id);
+
+  // Decimal money multiplication is rounded from exact scaled quantity units,
+  // not from a floating-point product.
+  await store.saveCatalog(tenant.chatId, [
+    { id: 'coffee-beans', name: 'Coffee beans', price: 200, currency: 'ETB', unit: 'kg', quantity_precision: 3 },
+    { id: 'fractional-rounding', name: 'Fractional rounding', price: 5, currency: 'ETB', unit: 'kg', quantity_precision: 1 },
+  ]);
+  const fractionalRoundingOrder = {
+    ...structuredClone(original),
+    id: 'local-order-fractional-money-rounding',
+    items: [{
+      id: 'fractional-rounding',
+      name: 'Fractional rounding',
+      price: 5,
+      qty: 0.30000000000000004,
+      unit: 'kg',
+      quantity_precision: 1,
+      currency: 'ETB',
+    }],
+  };
+  const [fractionalRoundingResult] = await store.saveQueuedOrders(tenant.chatId, [fractionalRoundingOrder]);
+  assert.equal(fractionalRoundingResult.status, 'synced');
+  const fractionalRoundingStored = (await store.getOrders(tenant.chatId))
+    .find(order => order.id === fractionalRoundingOrder.id);
+  assert.equal(fractionalRoundingStored.items[0].qty, 0.3);
+  assert.equal(fractionalRoundingStored.items[0].quantity_units, '3');
+  assert.equal(fractionalRoundingStored.total, 2, '0.3 × 5 minor units rounds half-up to 2 minor units');
 
   const invalidQuantity = {
     ...structuredClone(original),

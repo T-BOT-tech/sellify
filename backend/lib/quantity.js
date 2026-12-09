@@ -22,7 +22,7 @@ export function parseQuantityUnits(value, precision, options = {}) {
     }
     const scaled = value * scaleNumber;
     const rounded = Math.round(scaled);
-    if (!Number.isSafeInteger(rounded) || Math.abs(scaled - rounded) > 1e-8) {
+    if (!Number.isSafeInteger(rounded) || rounded <= 0 || Math.abs(scaled - rounded) > 1e-8) {
       throw quantityError(label + ' exceeds its configured decimal precision');
     }
     return rounded;
