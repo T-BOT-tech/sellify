@@ -158,7 +158,7 @@ export function updateOrderSummary() {
     updateCartStickyBar(0, 0);
     return;
   }
-  const total = items.reduce((sum, i) => sum + i.qty * i.price, 0);
+  const total = items.reduce((sum, i) => sum + Math.round(i.qty * i.price), 0);
   const totalItemCount = items.reduce((sum, i) => sum + i.qty, 0);
   updateCartStickyBar(totalItemCount, total);
   // Phase 4: currentTenderedAmount is stored in minor units; the input
