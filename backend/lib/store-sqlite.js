@@ -5559,7 +5559,7 @@ export async function createQuote(chatId, input = {}, actor = null) {
   const totalMinor = subtotalMinor;
   const id = String(input.id || crypto.randomUUID());
   const quoteNumber = String(input.quoteNumber ?? input.quote_number ?? '').trim() || nextQuoteNumber(organizationId);
-  const now = nowIso();
+  const now = pricingAt;
   const status = String(input.status || 'DRAFT').toUpperCase();
   if (status !== 'DRAFT') throw Object.assign(new Error('New quotes must start in DRAFT state'), { statusCode: 409, code: 'INVALID_QUOTE_STATE' });
   db.exec('BEGIN IMMEDIATE');

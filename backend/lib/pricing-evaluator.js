@@ -128,7 +128,8 @@ export function evaluatePrice(input = {}) {
       currency,
     });
   } else if (profile === 'POS') {
-    const tier = input.customerTier || null;
+    const tier = input.customerTier && String(input.customerTier.status || 'active').toLowerCase() === 'active'
+      ? input.customerTier : null;
     if (tier) {
       const discountPct = normalizePercent(tier.discountPct ?? tier.discount_pct, 'Customer tier discount');
       if (discountPct > 0) {
@@ -150,7 +151,9 @@ export function evaluatePrice(input = {}) {
           minQty: Number(rule.minQty ?? rule.min_qty),
           discountPct: Number(rule.discountPct ?? rule.discount_pct),
         }))
-        .filter(rule => Number.isInteger(rule.minQty) && rule.minQty > 0 && rule.minQty <= Number(formatQuantity(quantityUnits, precision)))
+        .filter(rule => String(rule.status || 'active').toLowerCase() === 'active'
+          && Number.isInteger(rule.minQty) && rule.minQty > 0
+          && rule.minQty <= Number(formatQuantity(quantityUnits, precision)))
         .sort((a, b) => b.minQty - a.minQty);
       const volumeRule = eligible[0] || null;
       if (volumeRule) {
