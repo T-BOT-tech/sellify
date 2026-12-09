@@ -64,7 +64,7 @@ assert.ok(migrationPosition(85) > migrationPosition(84), 'Procurement RFQ capaci
 assert.ok(migrationPosition(86) > migrationPosition(85), 'migration 86 must follow Procurement RFQ capacity evidence snapshot migration');
 assert.ok(migrationPosition(87) > migrationPosition(86), 'B2B pricing configuration migration must follow migration 86');
 assert.ok(migrationPosition(88) > migrationPosition(87), 'Product/unit-scoped B2B volume pricing migration must follow B2B pricing configuration');
-assert.match(store, /if \\(!applied\\.includes\\(88\\)\\)[\\s\\S]*?ALTER TABLE volume_discount_rules ADD COLUMN product_id TEXT[\\s\\S]*?ALTER TABLE volume_discount_rules ADD COLUMN unit_code TEXT[\\s\\S]*?idx_volume_discount_rules_product_unit/, 'migration 88 must add Product/unit scope and its lookup index');
+assert.match(store, /if \(!applied\.includes\(88\)\)[\s\S]*?ALTER TABLE volume_discount_rules ADD COLUMN product_id TEXT[\s\S]*?ALTER TABLE volume_discount_rules ADD COLUMN unit_code TEXT[\s\S]*?idx_volume_discount_rules_product_unit/, 'migration 88 must add Product/unit scope and its lookup index');
 assert.match(store, /if \(!applied\.includes\(85\)\)[\s\S]*?ALTER TABLE procurement_rfq_suppliers ADD COLUMN capacity_evidence_snapshot_json[\s\S]*?ALTER TABLE procurement_rfq_suppliers ADD COLUMN capacity_evidence_captured_at/,
   'migration 85 must remain scoped to Procurement RFQ supplier evidence, not Logistics authority');
 assert.match(store, /if \(!applied\.includes\(77\)\)[\s\S]*?CREATE TABLE IF NOT EXISTS tenant_creation_requests[\s\S]*?challenge_token_hash TEXT PRIMARY KEY REFERENCES auth_challenges\(token_hash\)[\s\S]*?request_fingerprint TEXT NOT NULL[\s\S]*?result_json TEXT NOT NULL/,
