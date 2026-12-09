@@ -147,22 +147,50 @@ export function evaluatePrice(input = {}) {
       const rules = Array.isArray(input.volumeDiscountRules) ? input.volumeDiscountRules : [];
       const productId = String(input.productId ?? input.product_id ?? '').trim();
       const unitCode = String(input.unitCode ?? input.unit_code ?? input.unit ?? '').trim().toLowerCase();
-      const eligible = rules
-        .map(rule => ({
+      const eligible = rules.map(rule => {
+        const rulePrecision = Number(rule.quantityPrecision ?? rule.quantity_precision ?? precision);
+        if (!Number.isInteger(rulePrecision) || rulePrecision !== precision) return null;
+        let minQtyUnits;
+        try {
+          minQtyUnits = rule.minQtyUnits != null || rule.min_qty_units != null
+            ? BigInt(rule.minQtyUnits ?? rule.min_qty_units)
+            : parseQuantityUnits(rule.minQty ?? rule.min_qty, precision);
+        } catch { return null; }
+        return {
           ...rule,
-          minQty: Number(rule.minQty ?? rule.min_qty),
-          discountPct: Number(rule.discountPct ?? rule.discount_pct),
+          minQtyUnits,
+          ruleType: String(rule.ruleType ?? rule.rule_type ?? 'PERCENT_DISCOUNT').toUpperCase(),
+          discountPct: Number(rule.discountPct ?? rule.discount_pct ?? 0),
+          fixedUnitPriceMinor: rule.fixedUnitPriceMinor ?? rule.fixed_unit_price_minor,
           productId: String(rule.productId ?? rule.product_id ?? '').trim(),
           unitCode: String(rule.unitCode ?? rule.unit_code ?? '').trim().toLowerCase(),
-        }))
-        .filter(rule => Boolean(productId && unitCode)
-          && rule.productId === productId && rule.unitCode === unitCode
-          && String(rule.status || 'active').toLowerCase() === 'active'
-          && Number.isInteger(rule.minQty) && rule.minQty > 0
-          && rule.minQty <= Number(formatQuantity(quantityUnits, precision)))
-        .sort((a, b) => b.minQty - a.minQty);
+        };
+      }).filter(rule => rule
+        && Boolean(productId && unitCode)
+        && rule.productId === productId && rule.unitCode === unitCode
+        && String(rule.status || 'active').toLowerCase() === 'active'
+        && ['PERCENT_DISCOUNT','FIXED_UNIT_PRICE'].includes(rule.ruleType)
+        && rule.minQtyUnits > 0n && rule.minQtyUnits <= quantityUnits
+      ).sort((a, b) => {
+        if (a.minQtyUnits !== b.minQtyUnits) return a.minQtyUnits > b.minQtyUnits ? -1 : 1;
+        if (a.ruleType !== b.ruleType) return a.ruleType === 'FIXED_UNIT_PRICE' ? -1 : 1;
+        return Number(a.displayOrder || 0) - Number(b.displayOrder || 0);
+      });
       const volumeRule = eligible[0] || null;
-      if (volumeRule) {
+      if (volumeRule?.ruleType === 'FIXED_UNIT_PRICE') {
+        const fixedPrice = Number(volumeRule.fixedUnitPriceMinor);
+        if (!Number.isSafeInteger(fixedPrice) || fixedPrice < 0) {
+          throw pricingError('Fixed volume unit price must be a non-negative integer minor-unit amount', 'PRICING_VOLUME_FIXED_PRICE_INVALID');
+        }
+        unitPriceMinor = fixedPrice;
+        source = 'VOLUME_FIXED_UNIT_PRICE';
+        appliedRules.push({
+          type: 'VOLUME_FIXED_UNIT_PRICE',
+          id: String(volumeRule.id || ''),
+          minQty: formatQuantity(volumeRule.minQtyUnits, precision),
+          unitPriceMinor: fixedPrice,
+        });
+      } else if (volumeRule?.ruleType === 'PERCENT_DISCOUNT') {
         const discountPct = normalizePercent(volumeRule.discountPct, 'Volume discount');
         if (discountPct > 0) {
           unitPriceMinor = applyPercentDiscount(unitPriceMinor, discountPct);
@@ -170,7 +198,7 @@ export function evaluatePrice(input = {}) {
           appliedRules.push({
             type: 'VOLUME_DISCOUNT',
             id: String(volumeRule.id || ''),
-            minQty: volumeRule.minQty,
+            minQty: formatQuantity(volumeRule.minQtyUnits, precision),
             discountPct,
           });
         }
