@@ -244,12 +244,16 @@ try {
   assert.match(catalogSource, /class="editPrice" id="editPrice-\$\{p\.id\}" aria-label="\$\{escapeAttr\(t\('catalogPriceLabel'\)/, 'catalog edit price field must have an accessible localized name');
   assert.match(catalogSource, /class="editCategory" id="editCategory-\$\{p\.id\}" aria-label="\$\{escapeAttr\(t\('catalogCategoryLabel'\)/, 'catalog edit category field must have an accessible localized name');
   assert.match(catalogSource, /class="editUnit" id="editUnit-\$\{p\.id\}" aria-label="\$\{escapeAttr\(t\('catalogUnitLabel'\)/, 'catalog edit unit field must have an accessible localized name');
+  assert.match(catalogSource, /editQuantityPrecision-\\$\\{p\\.id\\}/, 'existing products expose quantity precision in edit mode');
+  assert.match(catalogSource, /quantity_precision,/, 'catalog edits persist the selected quantity precision');
+  assert.match(catalogSource, /quantity_precision > 0 && !unit/, 'fractional quantities require an explicit unit in the catalog editor');
   assert.match(catalogSource, /const itemTypeSel = document.getElementById/);
   assert.match(catalogSource, /_priceMinor: true, item_type,/, 'saving an edited catalog item persists its selected type');
   assert.match(catalogSource, /const item_type = typeSel && typeSel\.value === 'service' \? 'service' : 'product'/);
   const appHtml = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
   assert.match(appHtml, /<label for="newProdType" data-i18n="catalogItemType">/);
   assert.match(appHtml, /<option value="service" data-i18n="service">Service<\/option>/);
+  assert.match(appHtml, /id="newProdQuantityPrecision"/, 'new product form exposes quantity precision');
   const i18nSource = await readFile(new URL('../app/src/ui/i18n.js', import.meta.url), 'utf8');
   assert.match(i18nSource, /document\.documentElement\.dir = lang === 'ar' \? 'rtl' : 'ltr'/, 'Arabic must enable RTL and switching to other languages must restore LTR');
   const renderSource = await readFile(new URL('../app/src/products/render.js', import.meta.url), 'utf8');
