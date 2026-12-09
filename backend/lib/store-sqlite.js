@@ -12621,6 +12621,25 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
       const localId = String(order.id);
       const expectedCurrency = tenantCurrency(key);
       const validation = validateAndTotalOrderItems(order.items, expectedCurrency);
+      if (!validation.error) {
+        for (let index = 0; index < validation.items.length; index += 1) {
+          const item = validation.items[index];
+          if (Number.isInteger(item.qty)) continue;
+          const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
+          const catalogRow = productId
+            ? db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(key, productId)
+            : null;
+          const catalogItem = catalogRow ? normaliseProduct(parseJSON(catalogRow.product_json, {})) : null;
+          const submittedUnit = String(item.unit ?? '').trim();
+          if (!catalogItem
+            || !catalogItem.unit
+            || catalogItem.unit !== submittedUnit
+            || Number(catalogItem.quantity_precision || 0) !== Number(item.quantity_precision || 0)) {
+            validation.error = `Order line ${index + 1} fractional quantity must match the seller's canonical Catalog unit and precision`;
+            break;
+          }
+        }
+      }
       if (validation.error) {
         results.push({
           local_id: order.id,
