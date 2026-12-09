@@ -31,6 +31,7 @@ The current persisted implementation supports Catalog-referenced components with
 - **Alternative groups:** explicit group key, label, minimum selections and maximum selections. An alternative component must reference a declared group; group cardinality must fit the number of components in that group.
 - **Quantity:** `FIXED` or `SELECTABLE`.
 - **Quantity precision:** inherited from the current Catalog item (0–6 decimal places). Quantities are stored as scaled integer units, not floating-point money or quantity values.
+- The shared parser/formatter is `backend/lib/quantity.js`; POS order validation and Offering Composition now use the same exact scaled-integer contract. POS order JSON also preserves the scaled units as `quantity_units`.
 - **Selectable quantity bounds:** default, minimum, maximum and step. Values must fit the Catalog unit/precision and the configured range/step.
 - **Dependencies:** an optional dependency on another component key. Unknown dependencies and dependency cycles are rejected.
 - **Price treatment metadata:** `CHARGEABLE`, `INCLUDED`, or `DISPLAY_ONLY`.

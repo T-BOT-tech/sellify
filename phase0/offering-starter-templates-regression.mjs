@@ -95,3 +95,5 @@ console.log('Reusable offering starter-template regression passed.');
 await import('./offering-composition-regression.mjs');
 
 await import('./offering-composition-ui-regression.mjs');
+
+await import('./shared-quantity-contract-regression.mjs');

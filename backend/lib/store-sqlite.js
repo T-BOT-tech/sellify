@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { createOfferingStore } from './offerings-store.js';
-import { evaluatePrice } from './pricing-evaluator.js';
+import { parseQuantityUnits, quantityUnitsToNumber, multiplyMinorByQuantityUnits } from './quantity.js';
 import { normalizeWorkingHours, normalizeAvailabilityExceptions, isIanaTimeZone } from './service-availability-contract.js';
 import { assessServiceResourceDeclaredWindow } from '../../app/src/verticals/services/service-window-assessment-contract.js';
 import { resolveOnboardingCountry } from './country-pack-onboarding.js';
@@ -276,20 +276,21 @@ function validateAndTotalOrderItems(rawItems, expectedCurrency = null) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return invalid(`Order line ${index + 1} is invalid`);
     }
-    const qty = Number(raw.qty);
-    const price = Number(raw.price);
     const precisionValue = Number(raw.quantity_precision ?? raw.quantityPrecision ?? 0);
-    if (!Number.isFinite(qty) || qty <= 0 || !Number.isSafeInteger(Math.round(qty * 1e6))
-      || !Number.isInteger(precisionValue) || precisionValue < 0 || precisionValue > 6
+    if (!Number.isInteger(precisionValue) || precisionValue < 0 || precisionValue > 6
       || (precisionValue > 0 && !String(raw.unit || '').trim())) {
       return invalid(`Order line ${index + 1} has an invalid quantity or unit precision`);
     }
-    const scale = 10 ** precisionValue;
-    const scaledQty = qty * scale;
-    if (!Number.isSafeInteger(Math.round(scaledQty))
-      || Math.abs(scaledQty - Math.round(scaledQty)) > 1e-8) {
-      return invalid(`Order line ${index + 1} quantity exceeds its configured precision`);
+    let quantityUnits;
+    try {
+      quantityUnits = parseQuantityUnits(raw.qty, precisionValue, {
+        label: `Order line ${index + 1} quantity`,
+      });
+    } catch {
+      return invalid(`Order line ${index + 1} quantity exceeds its configured precision or supported range`);
     }
+    const qty = quantityUnitsToNumber(quantityUnits, precisionValue);
+    const price = Number(raw.price);
     if (!Number.isSafeInteger(price) || price < 0) {
       return invalid(`Order line ${index + 1} price must be a non-negative integer in minor currency units`);
     }
@@ -297,7 +298,12 @@ function validateAndTotalOrderItems(rawItems, expectedCurrency = null) {
       && String(raw.currency).trim().toUpperCase() !== expectedCurrency) {
       return invalid(`Order line ${index + 1} currency does not match the organization currency`);
     }
-    const lineTotal = Math.round(qty * price);
+    let lineTotal;
+    try {
+      lineTotal = multiplyMinorByQuantityUnits(price, quantityUnits, precisionValue);
+    } catch {
+      return invalid(`Order line ${index + 1} total exceeds supported money precision`);
+    }
     if (!Number.isSafeInteger(lineTotal) || lineTotal < 0 || !Number.isSafeInteger(total + lineTotal)) {
       return invalid(`Order line ${index + 1} total exceeds supported money precision`);
     }
@@ -306,10 +312,12 @@ function validateAndTotalOrderItems(rawItems, expectedCurrency = null) {
       qty,
       price,
       quantity_precision: precisionValue,
+      quantity_units: String(quantityUnits),
       ...(raw.unit != null ? { unit: String(raw.unit).trim().slice(0, 40) } : {}),
       ...(expectedCurrency ? { currency: expectedCurrency } : {}),
     };
     delete item.quantityPrecision;
+    delete item.quantityUnits;
     items.push(item);
     total += lineTotal;
   }
@@ -5527,39 +5535,16 @@ export async function createQuote(chatId, input = {}, actor = null) {
         AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
       LIMIT 1
     `).get(organizationId, customerId, productId, pricingAt, pricingAt);
-    const evaluation = evaluatePrice({
-      profile: 'QUOTE',
-      catalogPriceMinor: Number(product.price_minor),
-      currency,
-      quantity,
-      quantityPrecision: 0,
-      evaluatedAt: pricingAt,
-      customerPriceRule: rule ? {
-        id: rule.id,
-        status: rule.status,
-        priceMinor: Number(rule.price_minor),
-        currency: rule.currency,
-        effectiveFrom: rule.effective_from,
-        effectiveTo: rule.effective_to,
-      } : null,
-    });
+    const unitPriceMinor = rule ? Number(rule.price_minor) : Number(product.price_minor);
     const pricingRuleId = rule?.id || null;
-    items.push({
-      id: crypto.randomUUID(),
-      productId,
-      description: String(raw.description ?? parseJSON(product.product_json, {}).name ?? productId),
-      quantity,
-      unitPriceMinor: evaluation.unitPriceMinor,
-      currency,
-      lineTotalMinor: evaluation.lineTotalMinor,
-      pricingRuleId,
-    });
+    if (!Number.isInteger(unitPriceMinor) || unitPriceMinor < 0) throw Object.assign(new Error('Canonical quote unit price must be a non-negative integer minor amount'), { statusCode: 409, code: 'INVALID_CANONICAL_QUOTE_PRICE' });
+    items.push({ id: crypto.randomUUID(), productId, description: String(raw.description ?? parseJSON(product.product_json, {}).name ?? productId), quantity, unitPriceMinor, currency, lineTotalMinor: quantity * unitPriceMinor, pricingRuleId });
   }
   const subtotalMinor = items.reduce((sum, item) => sum + item.lineTotalMinor, 0);
   const totalMinor = subtotalMinor;
   const id = String(input.id || crypto.randomUUID());
   const quoteNumber = String(input.quoteNumber ?? input.quote_number ?? '').trim() || nextQuoteNumber(organizationId);
-  const now = pricingAt;
+  const now = nowIso();
   const status = String(input.status || 'DRAFT').toUpperCase();
   if (status !== 'DRAFT') throw Object.assign(new Error('New quotes must start in DRAFT state'), { statusCode: 409, code: 'INVALID_QUOTE_STATE' });
   db.exec('BEGIN IMMEDIATE');
