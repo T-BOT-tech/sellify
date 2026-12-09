@@ -211,7 +211,10 @@ try {
   const [legacyExecutionResult] = await store.saveQueuedOrders(tenant.chatId, [{
     id: 'legacy-order-execution-gate',
     currency: 'ETB',
-    items: [{ id: 'catalog-match', name: 'Catalog Match', price: 100, qty: 1, currency: 'ETB' }],
+    items: [
+      { id: 'catalog-match', name: 'Catalog Match', price: 100, qty: 1, currency: 'ETB' },
+      { id: 'legacy-service-line', name: 'Legacy Service Line', item_type: 'service', price: 50, qty: 1, currency: 'ETB' },
+    ],
   }]);
   const legacyExecutionRow = store.getDatabaseForTests().prepare(
     'SELECT local_id, order_json FROM orders WHERE chat_id = ? AND server_order_id = ?'
@@ -234,7 +237,7 @@ try {
     'legacy orders without a pricing assessment must not enter courier assignment',
   );
   const legacyServiceRequest = await store.createServiceBooking(tenant.chatId, legacyExecutionResult.order_id, {
-    service_item_id: 'catalog-match',
+    service_item_id: 'legacy-service-line',
     requested_start: '2026-12-01T11:00:00+03:00',
     requested_end: '2026-12-01T12:00:00+03:00',
     appointment_mode: 'REMOTE',
