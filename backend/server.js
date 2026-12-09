@@ -101,6 +101,7 @@ import {
   listTenants,
   getCatalog,
   saveCatalog,
+  listOfferings, getOffering, createOffering, updateOfferingDraft, createOfferingDraftVersion, publishOffering, suspendOffering, retireOffering,
   saveQueuedOrders,
   reviewOrderPricing,
   processSyncEvent,
@@ -1764,6 +1765,59 @@ async function handleProcurementComparisons(req, res, chatId, comparisonId = nul
     if (!rfqId) return sendJSON(res, 400, { error: { message: 'rfqId is required', status: 400 } }, req);
     const comparison = await createProcurementComparison(chatId, rfqId, session);
     return sendJSON(res, 201, { comparison }, req);
+  }
+  return sendJSON(res, 405, { error: { message: 'Method not allowed', status: 405 } }, req);
+}
+
+async function handleOfferings(req, res, chatId, offeringId = null, action = null) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, tenant.chatId);
+  const permission = req.method === 'GET'
+    ? 'b2b:offerings:view'
+    : (['publish', 'suspend', 'retire'].includes(action) ? 'b2b:offerings:publish' : 'b2b:offerings:manage');
+  await requireAuthorization(session, tenant, 'b2b_offerings', permission, {
+    deniedMessage: 'Offering management permission required',
+  });
+
+  if (req.method === 'GET') {
+    if (offeringId) {
+      const offering = await getOffering(chatId, offeringId);
+      if (!offering) return sendJSON(res, 404, { error: { message: 'Offering not found', status: 404 } }, req);
+      return sendJSON(res, 200, { offering }, req);
+    }
+    const url = new URL(req.url, 'http://' + req.headers.host);
+    const offerings = await listOfferings(chatId, {
+      status: url.searchParams.get('status') || 'all',
+      limit: Number(url.searchParams.get('limit') || 100),
+    });
+    return sendJSON(res, 200, { offerings }, req);
+  }
+
+  const body = await readBody(req);
+  if (req.method === 'POST' && !offeringId) {
+    const offering = await createOffering(chatId, body, session);
+    return sendJSON(res, offering.replayed ? 200 : 201, { offering }, req);
+  }
+  if (req.method === 'PATCH' && offeringId && !action) {
+    const offering = await updateOfferingDraft(chatId, offeringId, body, session);
+    return sendJSON(res, 200, { offering }, req);
+  }
+  if (req.method === 'POST' && offeringId && action === 'versions') {
+    const offering = await createOfferingDraftVersion(chatId, offeringId, body, session);
+    return sendJSON(res, offering.replayed ? 200 : 201, { offering }, req);
+  }
+  if (req.method === 'POST' && offeringId && action === 'publish') {
+    const offering = await publishOffering(chatId, offeringId, body, session);
+    return sendJSON(res, 200, { offering }, req);
+  }
+  if (req.method === 'POST' && offeringId && action === 'suspend') {
+    const offering = await suspendOffering(chatId, offeringId, body, session);
+    return sendJSON(res, 200, { offering }, req);
+  }
+  if (req.method === 'POST' && offeringId && action === 'retire') {
+    const offering = await retireOffering(chatId, offeringId, body, session);
+    return sendJSON(res, 200, { offering }, req);
   }
   return sendJSON(res, 405, { error: { message: 'Method not allowed', status: 405 } }, req);
 }
@@ -3997,6 +4051,14 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/demands\/([^/]+)\/cancel$/, handler: (req, res, m) => handleProcurementDemands(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'cancel') },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/demands\/([^/]+)\/start-sourcing$/, handler: (req, res, m) => handleProcurementDemands(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'start-sourcing') },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes$/, handler: (req, res, m) => handleB2BQuotes(req, res, decodeURIComponent(m[1])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/offerings$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/offerings$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/offerings\/([^/]+)$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/offerings\/([^/]+)$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/offerings\/([^/]+)\/versions$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'versions') },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/offerings\/([^/]+)\/publish$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'publish') },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/offerings\/([^/]+)\/suspend$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'suspend') },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/offerings\/([^/]+)\/retire$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'retire') },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes$/, handler: (req, res, m) => handleB2BQuotes(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes\/([^/]+)$/, handler: (req, res, m) => handleB2BQuotes(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes\/([^/]+)$/, handler: (req, res, m) => handleB2BQuotes(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },

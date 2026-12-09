@@ -91,3 +91,5 @@ assert.equal(offeringHarness.apply('diagnostics')?.category, 'Repair services',
 assert.equal(categoryInput.value, 'Repair services');
 
 console.log('Reusable offering starter-template regression passed.');
+
+await import('./offering-composition-regression.mjs');
