@@ -121,13 +121,21 @@ try {
       expectedVersion: 0,
       volumeDiscountsEnabled: true,
       pricingTiers: [{ id: 'wholesale', name: 'Wholesale', discountPct: 10 }],
-      volumeDiscountRules: [{ id: 'volume-10', productId: pricingProductId, unitCode: 'kg', minQty: 10, discountPct: 5 }],
+      volumeDiscountRules: [
+        { id: 'volume-10', productId: pricingProductId, unitCode: 'kg', minQty: 10, discountPct: 5 },
+        { id: 'volume-fixed', productId: pricingProductId, unitCode: 'kg', minQty: '100.5',
+          ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 85 },
+      ],
       customerTierAssignments: [],
     }),
   });
   assert.equal(saved.response.status, 200);
   assert.equal(saved.json.pricingConfiguration.rowVersion, 1);
   assert.equal(saved.json.pricingConfiguration.pricingTiers[0].id, 'wholesale');
+  const fixedVolumeRule = saved.json.pricingConfiguration.volumeDiscountRules.find(rule => rule.id === 'volume-fixed');
+  assert.equal(fixedVolumeRule.ruleType, 'FIXED_UNIT_PRICE');
+  assert.equal(fixedVolumeRule.minQty, '100.5');
+  assert.equal(fixedVolumeRule.fixedUnitPriceMinor, 85);
 
   const staleWrite = await request(endpoint, {
     method: 'PUT',
