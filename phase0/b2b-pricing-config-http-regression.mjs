@@ -63,6 +63,14 @@ try {
     userId: owner.id, sellerName: 'Pricing Config HTTP Tenant ' + suffix,
     businessType: 'retail', country: 'ET', currency: 'ETB', timezone: 'Africa/Addis_Ababa',
   });
+  const pricingProductId = 'pricing-http-coffee-' + suffix;
+  store.getDatabaseForTests().prepare(`INSERT INTO catalog_products
+    (chat_id, product_id, product_json, price_minor, stock, marketplace_listed, updated_at, stock_revision, currency)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    tenant.chatId, pricingProductId,
+    JSON.stringify({ id: pricingProductId, name: 'Coffee', unit: 'kg', quantity_precision: 3 }),
+    100, 100, 0, new Date().toISOString(), 0, 'ETB'
+  );
   const staff = await store.getOrCreateUserByTelegram('pricing-config-http-staff-' + suffix, 'Pricing Config HTTP Staff');
   await store.ensureMembership(staff.id, tenant.chatId, 'staff');
   const otherOwner = await store.getOrCreateUserByTelegram('pricing-config-http-other-' + suffix, 'Pricing Config HTTP Other');
@@ -113,7 +121,7 @@ try {
       expectedVersion: 0,
       volumeDiscountsEnabled: true,
       pricingTiers: [{ id: 'wholesale', name: 'Wholesale', discountPct: 10 }],
-      volumeDiscountRules: [{ id: 'volume-10', minQty: 10, discountPct: 5 }],
+      volumeDiscountRules: [{ id: 'volume-10', productId: pricingProductId, unitCode: 'kg', minQty: 10, discountPct: 5 }],
       customerTierAssignments: [],
     }),
   });
