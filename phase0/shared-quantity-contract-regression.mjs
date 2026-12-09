@@ -7,6 +7,8 @@ import {
 } from '../backend/lib/quantity.js';
 
 assert.equal(parseQuantityUnits('1.25', 2), 125);
+assert.equal(parseQuantityUnits('1.000', 2), 100, 'excess trailing zeroes do not change the exact quantity');
+assert.equal(parseQuantityUnits('1.0', 0), 1, 'integer quantities may be represented with trailing zeroes');
 assert.equal(parseQuantityUnits(0.30000000000000004, 1), 3,
   'harmless browser floating-point representation noise is normalized to the configured step');
 assert.equal(formatQuantityUnits(125, 2), '1.25');
@@ -21,6 +23,7 @@ for (const [value, precision] of [
   ['0', 2],
   ['-1', 2],
   ['1.234', 2],
+  ['1.001', 2],
   ['1e-2', 2],
   [0.00000000000000001, 6],
   ['1', 7],

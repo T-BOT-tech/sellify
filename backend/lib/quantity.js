@@ -34,12 +34,14 @@ export function parseQuantityUnits(value, precision, options = {}) {
   const match = raw.match(/^(?:0|[1-9][0-9]*)(?:\.([0-9]+))?$/);
   if (!match) throw quantityError(label + ' must be a positive decimal quantity');
   const fraction = match[1] || '';
-  if (fraction.length > precision) {
+  const retainedFraction = fraction.slice(0, precision);
+  const excessFraction = fraction.slice(precision);
+  if (/[1-9]/.test(excessFraction)) {
     throw quantityError(label + ' exceeds its configured decimal precision');
   }
   const scale = 10n ** BigInt(precision);
   const wholeText = raw.split('.')[0];
-  const fractionText = fraction.padEnd(precision, '0') || '0';
+  const fractionText = retainedFraction.padEnd(precision, '0') || '0';
   const units = BigInt(wholeText) * scale + BigInt(fractionText);
   if (units <= 0n || units > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw quantityError(label + ' must be greater than zero and within the supported precision range');

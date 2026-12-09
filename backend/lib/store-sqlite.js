@@ -283,7 +283,7 @@ function validateAndTotalOrderItems(rawItems, expectedCurrency = null) {
     }
     let quantityUnits;
     try {
-      quantityUnits = parseQuantityUnits(Number(raw.qty), precisionValue, {
+      quantityUnits = parseQuantityUnits(raw.qty, precisionValue, {
         label: `Order line ${index + 1} quantity`,
       });
     } catch {
