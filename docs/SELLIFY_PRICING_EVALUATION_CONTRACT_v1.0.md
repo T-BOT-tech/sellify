@@ -42,7 +42,7 @@ These are distinct current paths. The unified evaluator must preserve the tier a
 ### 2.3 Quantity and money
 
 - `backend/lib/quantity.js` is now the shared exact scaled-integer quantity contract used by Offering Composition and POS order-line validation.
-- Decimal-string inputs are parsed strictly against Catalog precision. Numeric POS inputs normalize only harmless IEEE-754 representation noise within the existing 1e-8 step tolerance.
+- Decimal-string inputs are parsed without floating-point conversion; excess fractional digits are accepted only when they are trailing zeroes. Numeric POS inputs normalize only harmless IEEE-754 representation noise within the existing 1e-8 step tolerance.
 - POS order JSON now retains `quantity_units` as a decimal string alongside the display-compatible `qty`, Catalog unit and `quantity_precision`.
 - POS line totals use exact BigInt multiplication and half-up rounding in integer minor units; money is never calculated with floating-point arithmetic.
 - Quote items still store integer `quantity`; fractional Catalog quantities are not yet represented in the Quote line schema.
