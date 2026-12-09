@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-09  
 **Repository baseline:** `T-BOT-tech/sellify` main `605103795aa51ef893ac557d17062e8786b0c9c6`  
-**Status:** Incremental contract and implementation foundation; POS rule persistence and cross-channel activation remain incomplete.
+**Status:** Phase 4A shared evaluator is merged in main `a7705a72319a3f35df9ebb7a97cc927c70e1ce0b`. Phase 4B organization-scoped B2B pricing configuration API and migration 87 are under implementation on branch `feat/canonical-b2b-pricing-config-20261209`; client synchronization, Customer mapping UI and live POS activation remain incomplete.
 
 ## 1. Responsibility
 
@@ -93,6 +93,18 @@ A negotiated customer/product fixed price is not silently discounted a second ti
 - Tax, fees, promotions, organization/contract rules and time-based/rental/subscription pricing remain explicit future rule families; they must not be approximated by hidden client logic.
 
 ## 7. Canonical Customer mapping and offline behavior
+
+**Phase 4B backend foundation in progress:** the current branch adds migration 87 and an organization-scoped configuration contract:
+- `GET /tenants/:chatId/b2b/pricing-config` reads the organization pricing configuration.
+- `PUT /tenants/:chatId/b2b/pricing-config` requires `b2b:pricing:manage`, an `expectedVersion`, and a complete validated configuration.
+- The configuration contains pricing-tier definitions, volume-discount breaks, the volume-discount enablement flag, and assignments from canonical business Customer IDs to pricing-tier IDs.
+- Writes are transactional, audit-recorded, tenant/organization scoped, and protected by optimistic row-version conflict detection.
+- Duplicate customer assignments, unknown tier references, non-business Customers, invalid discounts, invalid quantity breaks, cross-organization references and stale versions fail closed.
+- Configuration is organization-scoped so stores/locations in one organization can share the same commercial policy; a Customer assignment must still reference a business Customer in that organization.
+
+The API is a backend foundation only. The existing browser B2B accounts, tier settings and volume rules remain local until the follow-on UI migration/reconciliation is merged. Do not claim that online POS pricing is server-authoritative merely because this API exists.
+
+The existing local B2B account is not the canonical Customer record.
 
 The existing local B2B account is not the canonical Customer record. The next implementation increment must:
 1. allow an existing local B2B account to be explicitly linked to an organization-owned business Customer, or create/reconcile a canonical business Customer through the existing Customers authority;
