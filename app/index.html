@@ -395,6 +395,11 @@
         </select>
         <select id="newProdCategory" data-i18n-aria-label="catalogCategoryLabel" onchange="onNewProdCategoryChange()"></select>
         <select id="newProdUnit" data-i18n-aria-label="catalogUnitLabel"></select>
+        <label for="newProdQuantityPrecision" data-i18n="catalogQuantityPrecision">Quantity decimal places</label>
+        <select id="newProdQuantityPrecision" data-i18n-aria-label="catalogQuantityPrecision">
+          <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+          <option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option>
+        </select>
       </div>
       <label class="niche-tag-check" style="margin-top:8px; display:inline-flex;">
         <input type="checkbox" id="newProdMarketListed">
