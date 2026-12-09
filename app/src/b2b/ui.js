@@ -10,7 +10,7 @@
 // circular import, the same temporary pattern storage/json.js established —
 // see that file for the fuller explanation.
 import { escapeHtml, escapeAttr, uid } from '../utils/index.js';
-import { b2bAccounts, setB2bAccounts, pricingTiers, volumeDiscountTiers, currentStaff } from '../state.js';
+import { config, b2bAccounts, setB2bAccounts, pricingTiers, volumeDiscountTiers, currentStaff } from '../state.js';
 import { hasPermission } from '../auth/permissions.js';
 import {
   selectedB2BAccountId, setSelectedB2BAccountId, isWholesaleEnabled,
@@ -96,6 +96,7 @@ export function renderAccounts() {
       <div class="account-name">${escapeHtml(a.business_name)}</div>
       ${a.contact_name ? `<div class="account-contact">${escapeHtml(a.contact_name)}${a.phone ? ' · ' + escapeHtml(a.phone) : ''}</div>` : (a.phone ? `<div class="account-contact">${escapeHtml(a.phone)}</div>` : '')}
       <div class="account-tier-badge">${tierLabel}</div>
+      ${a.customer_id ? '<div class="hint">Linked to canonical business customer</div>' : '<div class="hint">No canonical customer linked</div>'}
       ${a.notes ? `<div class="account-notes" title="${escapeAttr(a.notes)}">${escapeHtml(a.notes)}</div>` : ''}
       <div class="table-actions">
         <button type="button" class="table-edit" onclick="openAccountModal('edit', '${a.id}')">${t('edit')}</button>
@@ -112,6 +113,50 @@ export function renderAccounts() {
 }
 
 let accountModalEditingId = null;
+let accountCustomerOptionsReady = false;
+
+async function loadCanonicalBusinessCustomerOptions(selectedCustomerId = '') {
+  const select = document.getElementById('accountEditCanonicalCustomer');
+  if (!select) return;
+  const tenantId = String(config.chatId || '');
+  const token = String(config.sessionToken || '');
+  if (!tenantId || !token) {
+    select.innerHTML = '<option value="">Sign in to link a canonical customer</option>';
+    select.disabled = true;
+    return;
+  }
+  select.disabled = true;
+  select.innerHTML = '<option value="">Loading business customers…</option>';
+  try {
+    const base = (config.syncUrl || window.location.origin).replace(/\\/$/, '');
+    const response = await fetch(base + '/tenants/' + encodeURIComponent(tenantId) + '/customers?status=active&limit=200', {
+      headers: { Authorization: 'Bearer ' + token },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.error?.message || 'Could not load business customers');
+    if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
+    const linkedElsewhere = new Set(b2bAccounts
+      .filter(account => account.id !== accountModalEditingId && account.customer_id)
+      .map(account => String(account.customer_id)));
+    const customers = (Array.isArray(data.customers) ? data.customers : []).filter(customer =>
+      String(customer?.customerType || customer?.customer_type || '').toLowerCase() === 'business'
+      && String(customer?.status || 'active').toLowerCase() === 'active'
+    );
+    select.innerHTML = '<option value="">Not linked</option>' + customers
+      .filter(customer => !linkedElsewhere.has(String(customer.id)) || String(customer.id) === String(selectedCustomerId))
+      .map(customer => '<option value="' + escapeAttr(customer.id) + '">' +
+        escapeHtml(customer.name || customer.business_name || customer.id) + '</option>').join('');
+    select.value = selectedCustomerId || '';
+    select.disabled = false;
+    accountCustomerOptionsReady = true;
+  } catch (error) {
+    if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
+    select.innerHTML = '<option value="">Customer link unavailable — existing link will be preserved</option>';
+    select.disabled = true;
+    showToast(error.message || 'Could not load business customers');
+  }
+}
+
 export function openAccountModal(mode, accountId) {
   accountModalEditingId = mode === 'edit' ? accountId : null;
   const account = accountModalEditingId ? getB2BAccountById(accountModalEditingId) : null;
@@ -121,7 +166,11 @@ export function openAccountModal(mode, accountId) {
   document.getElementById('accountEditPhone').value = account ? (account.phone || '') : '';
   document.getElementById('accountEditNotes').value = account ? (account.notes || '') : '';
   renderAccountTierOptions(document.getElementById('accountEditTier'), account ? account.pricing_tier_id : '');
+  accountCustomerOptionsReady = false;
+  const customerSelect = document.getElementById('accountEditCanonicalCustomer');
+  if (customerSelect) { customerSelect.disabled = true; customerSelect.innerHTML = '<option value="">Loading business customers…</option>'; }
   document.getElementById('accountEditModal').style.display = 'flex';
+  loadCanonicalBusinessCustomerOptions(account ? account.customer_id : '');
 }
 
 export function closeAccountModal() {
@@ -141,10 +190,15 @@ export function saveAccountModal() {
   const phone = document.getElementById('accountEditPhone').value.trim();
   const notes = document.getElementById('accountEditNotes').value.trim();
   const tierId = document.getElementById('accountEditTier').value || undefined;
+  const existingAccount = accountModalEditingId ? getB2BAccountById(accountModalEditingId) : null;
+  const customerSelect = document.getElementById('accountEditCanonicalCustomer');
+  const canonicalCustomerId = accountCustomerOptionsReady
+    ? (customerSelect?.value || null)
+    : (existingAccount?.customer_id || null);
 
   if (accountModalEditingId) {
     setB2bAccounts(b2bAccounts.map(a => a.id === accountModalEditingId
-      ? { ...a, business_name: businessName, contact_name: contactName || undefined, phone: phone || undefined, notes: notes || undefined, pricing_tier_id: tierId }
+      ? { ...a, business_name: businessName, contact_name: contactName || undefined, phone: phone || undefined, notes: notes || undefined, pricing_tier_id: tierId, customer_id: canonicalCustomerId }
       : a));
   } else {
     b2bAccounts.push({
@@ -154,6 +208,7 @@ export function saveAccountModal() {
       phone: phone || undefined,
       notes: notes || undefined,
       pricing_tier_id: tierId,
+      customer_id: canonicalCustomerId,
       created_at: Date.now()
     });
   }
