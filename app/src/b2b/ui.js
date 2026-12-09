@@ -268,15 +268,27 @@ async function initializeServerB2BPricingTiers() {
     if (!remote || !Number.isInteger(remote.rowVersion)) {
       throw new Error('Server pricing configuration response is incomplete; no local data was changed');
     }
-    if (remote.rowVersion !== 0) {
-      showToast('Server pricing is already configured (version ' + remote.rowVersion + '). No overwrite was attempted.');
+    const remoteHasData = remote.volumeDiscountsEnabled
+      || (Array.isArray(remote.pricingTiers) && remote.pricingTiers.length > 0)
+      || (Array.isArray(remote.volumeDiscountRules) && remote.volumeDiscountRules.length > 0)
+      || (Array.isArray(remote.customerTierAssignments) && remote.customerTierAssignments.length > 0);
+    if (remote.rowVersion !== 0 || remoteHasData) {
+      showToast('Server pricing already contains configuration. No overwrite was attempted.');
       return;
     }
 
     const tierIds = new Set(pricingTiers.map(tier => String(tier.id)));
-    const assignments = b2bAccounts
-      .filter(account => account.customer_id && account.pricing_tier_id && tierIds.has(String(account.pricing_tier_id)))
-      .map(account => ({ customerId: String(account.customer_id), pricingTierId: String(account.pricing_tier_id) }));
+    const assignmentCustomerIds = new Set();
+    const assignments = [];
+    for (const account of b2bAccounts) {
+      if (!account.customer_id || !account.pricing_tier_id || !tierIds.has(String(account.pricing_tier_id))) continue;
+      const customerId = String(account.customer_id);
+      if (assignmentCustomerIds.has(customerId)) {
+        throw new Error('Multiple local B2B accounts link to the same canonical Customer. Resolve the duplicate mapping before initializing server pricing.');
+      }
+      assignmentCustomerIds.add(customerId);
+      assignments.push({ customerId, pricingTierId: String(account.pricing_tier_id) });
+    }
     const payload = {
       expectedVersion: remote.rowVersion,
       volumeDiscountsEnabled: false,
