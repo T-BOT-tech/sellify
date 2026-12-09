@@ -25,7 +25,7 @@ for (const [value, precision] of [
   [0.00000000000000001, 6],
   ['1', 7],
 ]) {
-  assert.throws(() => parseQuantityUnits(value, precision), undefined,
+  assert.throws(() => parseQuantityUnits(value, precision), error => error.code === 'QUANTITY_INVALID',
     'invalid quantity/precision pair must be rejected: ' + String(value) + ' / ' + precision);
 }
 assert.throws(() => multiplyMinorByQuantityUnits(1.5, 1, 2));
