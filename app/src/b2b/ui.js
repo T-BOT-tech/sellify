@@ -114,10 +114,12 @@ export function renderAccounts() {
 
 let accountModalEditingId = null;
 let accountCustomerOptionsReady = false;
+let accountCustomerLookupSequence = 0;
 
 async function loadCanonicalBusinessCustomerOptions(selectedCustomerId = '') {
   const select = document.getElementById('accountEditCanonicalCustomer');
   if (!select) return;
+  const lookupSequence = ++accountCustomerLookupSequence;
   const tenantId = String(config.chatId || '');
   const token = String(config.sessionToken || '');
   if (!tenantId || !token) {
@@ -134,7 +136,8 @@ async function loadCanonicalBusinessCustomerOptions(selectedCustomerId = '') {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data?.error?.message || 'Could not load business customers');
-    if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
+    if (lookupSequence !== accountCustomerLookupSequence
+      || String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
     const linkedElsewhere = new Set(b2bAccounts
       .filter(account => account.id !== accountModalEditingId && account.customer_id)
       .map(account => String(account.customer_id)));
@@ -155,7 +158,8 @@ async function loadCanonicalBusinessCustomerOptions(selectedCustomerId = '') {
     select.disabled = false;
     accountCustomerOptionsReady = true;
   } catch (error) {
-    if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
+    if (lookupSequence !== accountCustomerLookupSequence
+      || String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
     select.innerHTML = '<option value="">Customer link unavailable — existing link will be preserved</option>';
     select.disabled = true;
     showToast(error.message || 'Could not load business customers');
@@ -179,6 +183,7 @@ export function openAccountModal(mode, accountId) {
 }
 
 export function closeAccountModal() {
+  accountCustomerLookupSequence += 1;
   document.getElementById('accountEditModal').style.display = 'none';
   accountModalEditingId = null;
 }
@@ -200,6 +205,13 @@ export function saveAccountModal() {
   const canonicalCustomerId = accountCustomerOptionsReady
     ? (customerSelect?.value || null)
     : (existingAccount?.customer_id || null);
+  const duplicateCanonicalLink = canonicalCustomerId && b2bAccounts.some(account =>
+    account.id !== accountModalEditingId && String(account.customer_id || '') === String(canonicalCustomerId)
+  );
+  if (duplicateCanonicalLink && String(existingAccount?.customer_id || '') !== String(canonicalCustomerId)) {
+    showToast('This canonical business customer is already linked to another B2B account');
+    return;
+  }
 
   if (accountModalEditingId) {
     setB2bAccounts(b2bAccounts.map(a => a.id === accountModalEditingId
