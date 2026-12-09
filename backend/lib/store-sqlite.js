@@ -3788,7 +3788,7 @@ if (!applied.includes(39)) {
         command_fingerprint TEXT NOT NULL,
         response_json TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        UNIQUE(organization_id, command_key)
+        UNIQUE(organization_id, chat_id, command_key)
       );
       CREATE INDEX IF NOT EXISTS idx_offering_commands_offering
         ON offering_commands(offering_id, created_at DESC);

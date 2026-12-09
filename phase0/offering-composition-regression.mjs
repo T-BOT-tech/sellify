@@ -111,6 +111,13 @@ try {
   child.stderr.on('data', chunk => { childOutput += chunk.toString(); });
   await waitForHealth(baseUrl);
 
+  const before = {
+    inventory: store.getDatabaseForTests().prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n,
+    bookings: store.getDatabaseForTests().prepare('SELECT COUNT(*) AS n FROM service_bookings').get().n,
+    payments: store.getDatabaseForTests().prepare('SELECT COUNT(*) AS n FROM payments').get().n,
+  };
+
+
   const pathFor = chatId => '/tenants/' + encodeURIComponent(chatId) + '/offerings';
   const ownerHeaders = { Authorization: 'Bearer ' + ownerSession.token, 'Content-Type': 'application/json' };
   const managerHeaders = { Authorization: 'Bearer ' + managerSession.token, 'Content-Type': 'application/json' };
@@ -165,12 +172,6 @@ try {
     },
   ];
   const groups = [{ groupKey: 'warranty', label: 'Warranty choice', minSelect: 1, maxSelect: 1 }];
-
-  const before = {
-    inventory: store.getDatabaseForTests().prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n,
-    bookings: store.getDatabaseForTests().prepare('SELECT COUNT(*) AS n FROM service_bookings').get().n,
-    payments: store.getDatabaseForTests().prepare('SELECT COUNT(*) AS n FROM payments').get().n,
-  };
 
   const createBody = {
     idempotencyKey: 'offering-create-001',

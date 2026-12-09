@@ -300,10 +300,10 @@ export function createOfferingStore(dependencies) {
     return crypto.createHash('sha256').update(JSON.stringify({ commandType, payload })).digest('hex');
   }
 
-  function findCommandReplay(organizationId, key, commandType, fingerprint) {
+  function findCommandReplay(organizationId, chatId, key, commandType, fingerprint) {
     const row = getDb().prepare(
-      'SELECT * FROM offering_commands WHERE organization_id = ? AND command_key = ?'
-    ).get(String(organizationId), key);
+      'SELECT * FROM offering_commands WHERE organization_id = ? AND chat_id = ? AND command_key = ?'
+    ).get(String(organizationId), String(chatId), key);
     if (!row) return null;
     if (row.command_type !== commandType || row.command_fingerprint !== fingerprint) {
       throw offeringError('Idempotency key was already used for a different Offering command', 409, 'OFFERING_IDEMPOTENCY_CONFLICT');
@@ -459,7 +459,7 @@ export function createOfferingStore(dependencies) {
     let replayed = false;
     db.exec('BEGIN IMMEDIATE');
     try {
-      const replay = findCommandReplay(organizationId, key, 'CREATE', fingerprint);
+      const replay = findCommandReplay(organizationId, chatId, key, 'CREATE', fingerprint);
       if (replay) {
         offeringId = replay.offeringId;
         replayed = true;
@@ -521,7 +521,7 @@ export function createOfferingStore(dependencies) {
     let replayed = false;
     db.exec('BEGIN IMMEDIATE');
     try {
-      const replay = findCommandReplay(organizationId, key, 'UPDATE_DRAFT', fingerprint);
+      const replay = findCommandReplay(organizationId, chatId, key, 'UPDATE_DRAFT', fingerprint);
       if (replay) {
         replayed = true;
       } else {
@@ -586,7 +586,7 @@ export function createOfferingStore(dependencies) {
     let replayed = false;
     db.exec('BEGIN IMMEDIATE');
     try {
-      const replay = findCommandReplay(organizationId, key, 'CREATE_DRAFT_VERSION', fingerprint);
+      const replay = findCommandReplay(organizationId, chatId, key, 'CREATE_DRAFT_VERSION', fingerprint);
       if (replay) {
         replayed = true;
       } else {
@@ -690,7 +690,7 @@ export function createOfferingStore(dependencies) {
     let replayed = false;
     db.exec('BEGIN IMMEDIATE');
     try {
-      const replay = findCommandReplay(organizationId, key, 'PUBLISH', fingerprint);
+      const replay = findCommandReplay(organizationId, chatId, key, 'PUBLISH', fingerprint);
       if (replay) {
         replayed = true;
       } else {
@@ -762,7 +762,7 @@ export function createOfferingStore(dependencies) {
     let replayed = false;
     db.exec('BEGIN IMMEDIATE');
     try {
-      const replay = findCommandReplay(organizationId, key, commandType, fingerprint);
+      const replay = findCommandReplay(organizationId, chatId, key, commandType, fingerprint);
       if (replay) {
         replayed = true;
       } else {
