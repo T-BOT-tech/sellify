@@ -234,10 +234,11 @@ try {
     'legacy orders without a pricing assessment must not enter fulfillment',
   );
   await assert.rejects(
-    store.transitionDeliveryAssignment(tenant.chatId, legacyExecutionResult.order_id, 'DELIVERED',
-      { userId: owner.id }, { idempotencyKey: 'legacy-pricing-review-assignment' }),
+    store.assignDeliveryCourier(tenant.chatId, legacyExecutionResult.order_id, null,
+      { userId: owner.id, role: 'owner', organizationId: tenantRecord.organizationId, chatId: tenant.chatId },
+      { assignmentKey: 'legacy-pricing-review-assignment' }),
     error => error.code === 'ORDER_PRICING_REVIEW_REQUIRED' && error.statusCode === 409,
-    'legacy orders without a pricing assessment must not enter courier assignment',
+    'legacy orders without a pricing assessment must not create courier assignments',
   );
   const legacyServiceRequest = await store.createServiceBooking(tenant.chatId, legacyExecutionResult.order_id, {
     service_item_id: 'legacy-service-line',
