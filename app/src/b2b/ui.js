@@ -255,7 +255,7 @@ async function initializeServerB2BPricingTiers() {
   }
   const tenantId = String(config.chatId);
   const token = String(config.sessionToken);
-  const base = (config.syncUrl || window.location.origin).replace(/\\/$/, '');
+  const base = (config.syncUrl || window.location.origin).replace(/\/$/, '');
   const endpoint = base + '/tenants/' + encodeURIComponent(tenantId) + '/b2b/pricing-config';
   const button = document.getElementById('b2bPricingConfigInitialize');
   if (button) button.disabled = true;
