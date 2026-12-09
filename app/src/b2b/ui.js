@@ -247,9 +247,101 @@ export function removeAccount(accountId) {
 }
 
 // ---------- Wholesale / B2B: pricing tier settings ----------
+async function initializeServerB2BPricingTiers() {
+  if (!config.sessionToken || !config.chatId
+    || !hasPermission(currentStaff?.role || config.tenantRole || config.role || 'owner', 'b2b:pricing:manage')) {
+    showToast('Sign in with B2B pricing management permission to initialize server pricing');
+    return;
+  }
+  const tenantId = String(config.chatId);
+  const token = String(config.sessionToken);
+  const base = (config.syncUrl || window.location.origin).replace(/\/$/, '');
+  const endpoint = base + '/tenants/' + encodeURIComponent(tenantId) + '/b2b/pricing-config';
+  const button = document.getElementById('b2bPricingConfigInitialize');
+  if (button) button.disabled = true;
+  try {
+    const read = await fetch(endpoint, { headers: { Authorization: 'Bearer ' + token } });
+    const readData = await read.json().catch(() => ({}));
+    if (!read.ok) throw new Error(readData?.error?.message || 'Could not read server pricing configuration');
+    if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
+    const remote = readData.pricingConfiguration;
+    if (!remote || !Number.isInteger(remote.rowVersion)) {
+      throw new Error('Server pricing configuration response is incomplete; no local data was changed');
+    }
+    const remoteHasData = remote.volumeDiscountsEnabled
+      || (Array.isArray(remote.pricingTiers) && remote.pricingTiers.length > 0)
+      || (Array.isArray(remote.volumeDiscountRules) && remote.volumeDiscountRules.length > 0)
+      || (Array.isArray(remote.customerTierAssignments) && remote.customerTierAssignments.length > 0);
+    if (remote.rowVersion !== 0 || remoteHasData) {
+      showToast('Server pricing already contains configuration. No overwrite was attempted.');
+      return;
+    }
+
+    const tierIds = new Set(pricingTiers.map(tier => String(tier.id)));
+    const assignmentCustomerIds = new Set();
+    const assignments = [];
+    for (const account of b2bAccounts) {
+      if (!account.customer_id || !account.pricing_tier_id || !tierIds.has(String(account.pricing_tier_id))) continue;
+      const customerId = String(account.customer_id);
+      if (assignmentCustomerIds.has(customerId)) {
+        throw new Error('Multiple local B2B accounts link to the same canonical Customer. Resolve the duplicate mapping before initializing server pricing.');
+      }
+      assignmentCustomerIds.add(customerId);
+      assignments.push({ customerId, pricingTierId: String(account.pricing_tier_id) });
+    }
+    const payload = {
+      expectedVersion: remote.rowVersion,
+      volumeDiscountsEnabled: false,
+      pricingTiers: pricingTiers.map((tier, displayOrder) => ({
+        id: String(tier.id), name: String(tier.name), discountPct: Number(tier.discountPct), displayOrder,
+      })),
+      // Legacy quantity breaks are global and lack Product/unit scope. Do not
+      // activate them on the server until the unit-aware rule contract exists.
+      volumeDiscountRules: [],
+      customerTierAssignments: assignments,
+    };
+    const write = await fetch(endpoint, {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const writeData = await write.json().catch(() => ({}));
+    if (!write.ok) {
+      if (write.status === 409) throw new Error('Server pricing changed during initialization. Reload the settings and review before retrying.');
+      throw new Error(writeData?.error?.message || 'Could not initialize server pricing');
+    }
+    if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
+    const saved = writeData.pricingConfiguration;
+    showToast('Server tier pricing initialized (version ' + (saved?.rowVersion ?? 'saved') + '). ' +
+      assignments.length + ' linked customer assignments added. Local quantity breaks were preserved for the unit-aware migration.');
+  } catch (error) {
+    showToast(error.message || 'Could not initialize server pricing');
+  } finally {
+    if (button && String(config.chatId || '') === tenantId && String(config.sessionToken || '') === token) {
+      button.disabled = false;
+    }
+  }
+}
+
+function renderServerPricingInitializationControl(container) {
+  let button = document.getElementById('b2bPricingConfigInitialize');
+  if (!button) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'hint';
+    wrapper.style.marginTop = '10px';
+    wrapper.innerHTML = '<button id="b2bPricingConfigInitialize" type="button" class="btn-secondary" style="width:auto;padding:8px 12px;">Initialize server tier pricing</button><div class="hint">Only initializes an empty server configuration. Existing server pricing is never overwritten. Legacy quantity breaks remain local until Product/unit scope is supported.</div>';
+    container.insertAdjacentElement('afterend', wrapper);
+    button = wrapper.querySelector('#b2bPricingConfigInitialize');
+    button.addEventListener('click', initializeServerB2BPricingTiers);
+  }
+  button.disabled = !config.sessionToken || !config.chatId
+    || !hasPermission(currentStaff?.role || config.tenantRole || config.role || 'owner', 'b2b:pricing:manage');
+}
+
 export function renderPricingTiersSettings() {
   const container = document.getElementById('pricingTiersList');
   if (!container) return;
+  renderServerPricingInitializationControl(container);
   if (pricingTiers.length === 0) {
     container.innerHTML = `<div class="hint">No tiers yet — add one below (e.g. "Wholesale", 15% off).</div>`;
     return;
