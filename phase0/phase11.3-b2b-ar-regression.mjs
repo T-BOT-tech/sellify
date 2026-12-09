@@ -33,6 +33,14 @@ const authz = await import('../backend/lib/authorization.js');
 const user = await store.getOrCreateUserByTelegram(`tg-${Date.now()}`, 'AR Test');
 const tenant = await store.createTenantForUser({ userId: user.id, sellerName: 'AR Test', country: 'ET', currency: 'ETB' });
 const chatId = tenant.chatId;
+await store.saveCatalog(chatId, [
+  { id: 'p1', name: 'AR Product', price: 25000, currency: 'ETB' },
+  { id: 'p2', name: 'Audit Product', price: 1000, currency: 'ETB' },
+  { id: 'p4', name: 'Allocation Audit Product', price: 1000, currency: 'ETB' },
+  { id: 'p5', name: 'Concurrent Allocation Product', price: 5000, currency: 'ETB' },
+  { id: 'p6', name: 'Second Order Product', price: 5000, currency: 'ETB' },
+  { id: 'p7', name: 'Other Customer Product', price: 5000, currency: 'ETB' },
+]);
 const customer = await store.upsertCustomer(chatId, { id: `business-${Date.now()}`, customerType: 'business', name: 'AR Buyer' });
 const terms = await store.createCreditTerms(chatId, { customerId: customer.id, creditLimitMinor: 100000, paymentDueDays: 30, requiresPo: false }, { userId: user.id });
 await store.transitionCreditTerms(chatId, terms.id, 'APPROVED', { userId: user.id });

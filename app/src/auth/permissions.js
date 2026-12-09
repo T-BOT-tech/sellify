@@ -18,7 +18,7 @@
 const PERMISSIONS = {
   owner: ['*'],
   manager: [
-    'orders:create', 'orders:view', 'orders:delete', 'payments:accept',
+    'orders:create', 'orders:view', 'orders:delete', 'orders:pricing:review', 'payments:accept',
     'payments:view_proof', 'inventory:add', 'inventory:edit', 'sync:manual',
     'settings:configure', 'paymethods:manage',
     'tables:manage', 'tables:status', 'kitchen:manage', 'b2b:manage', 'b2b:ar:view', 'b2b:ar:create', 'b2b:ar:manage', 'b2b:ar:allocate', 'b2b:invoice:view', 'b2b:invoice:create', 'b2b:invoice:manage', 'compliance:manage', 'membership:role:manage', 'b2b:quotes:view', 'b2b:quotes:manage', 'devices:manage', 'audit:view'
