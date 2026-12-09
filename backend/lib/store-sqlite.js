@@ -3832,7 +3832,7 @@ if (!applied.includes(39)) {
 
   // Phase 4B — canonical organization-scoped B2B tier and volume pricing.
   if (!applied.includes(87)) {
-    db.exec(\`
+    db.exec(`
       CREATE TABLE IF NOT EXISTS pricing_tiers (
         organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         id TEXT NOT NULL,
@@ -3877,7 +3877,7 @@ if (!applied.includes(39)) {
         row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version > 0),
         updated_at TEXT NOT NULL
       );
-    \`);
+    `);
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(87, nowIso());
   }
 
@@ -5643,38 +5643,38 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
     db.prepare('DELETE FROM volume_discount_rules WHERE organization_id = ?').run(organizationId);
     db.prepare('DELETE FROM pricing_tiers WHERE organization_id = ?').run(organizationId);
 
-    const insertTier = db.prepare(\`
+    const insertTier = db.prepare(`
       INSERT INTO pricing_tiers
         (organization_id, id, name, discount_pct, status, display_order, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    \`);
+    `);
     for (const tier of tiers) {
       insertTier.run(organizationId, tier.id, tier.name, tier.discountPct, tier.status, tier.displayOrder, now, now);
     }
-    const insertVolumeRule = db.prepare(\`
+    const insertVolumeRule = db.prepare(`
       INSERT INTO volume_discount_rules
         (organization_id, id, min_qty, discount_pct, status, display_order, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    \`);
+    `);
     for (const rule of volumeRules) {
       insertVolumeRule.run(organizationId, rule.id, rule.minQty, rule.discountPct, rule.status, rule.displayOrder, now, now);
     }
-    const insertAssignment = db.prepare(\`
+    const insertAssignment = db.prepare(`
       INSERT INTO customer_pricing_tier_assignments
         (organization_id, customer_id, pricing_tier_id, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?)
-    \`);
+    `);
     for (const assignment of assignments) {
       insertAssignment.run(organizationId, assignment.customerId, assignment.pricingTierId, now, now);
     }
-    db.prepare(\`
+    db.prepare(`
       INSERT INTO pricing_settings (organization_id, volume_discounts_enabled, row_version, updated_at)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(organization_id) DO UPDATE SET
         volume_discounts_enabled = excluded.volume_discounts_enabled,
         row_version = excluded.row_version,
         updated_at = excluded.updated_at
-    \`).run(organizationId, input.volumeDiscountsEnabled ? 1 : 0, nextVersion, now);
+    `).run(organizationId, input.volumeDiscountsEnabled ? 1 : 0, nextVersion, now);
     audit(String(chatId), 'b2b.pricing-config.updated', 'pricing_configuration', organizationId,
       { rowVersion: nextVersion, tierCount: tiers.length, volumeRuleCount: volumeRules.length,
         customerAssignmentCount: assignments.length, volumeDiscountsEnabled: input.volumeDiscountsEnabled },
