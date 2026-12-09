@@ -45,6 +45,8 @@ assert(html.includes('accountEditCanonicalCustomer'), 'account editor HTML must 
 // customer links, and does not migrate unit-agnostic legacy quantity breaks.
 assert(b2bUi.includes('initializeServerB2BPricingTiers'), 'B2B settings must expose the server tier initialization workflow');
 assert(b2bUi.includes("remote.rowVersion !== 0"), 'initialization must refuse to overwrite an existing server pricing configuration');
+assert(b2bUi.includes('remoteHasData'), 'initialization must refuse to overwrite server data even if the version is unexpectedly zero');
+assert(b2bUi.includes('assignmentCustomerIds.has(customerId)'), 'duplicate canonical customer mappings must fail closed before initialization');
 assert(b2bUi.includes('expectedVersion: remote.rowVersion'), 'initialization must use optimistic row-version concurrency');
 assert(b2bUi.includes('customerTierAssignments: assignments'), 'initialization must carry only explicit canonical customer assignments');
 assert(b2bUi.includes('volumeDiscountRules: []'), 'legacy unit-agnostic quantity breaks must not be activated on the server');
