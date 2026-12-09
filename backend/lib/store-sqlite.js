@@ -18,6 +18,7 @@ import { mkdir, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import { createOfferingStore } from './offerings-store.js';
 import { normalizeWorkingHours, normalizeAvailabilityExceptions, isIanaTimeZone } from './service-availability-contract.js';
 import { assessServiceResourceDeclaredWindow } from '../../app/src/verticals/services/service-window-assessment-contract.js';
 import { resolveOnboardingCountry } from './country-pack-onboarding.js';
@@ -3683,6 +3684,151 @@ if (!applied.includes(39)) {
     }
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(85, nowIso());
   }
+
+  // Phase 22 — versioned commercial Offering Composition over canonical Catalog references.
+  if (!applied.includes(86)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS offerings (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES tenants(chat_id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','PUBLISHED','SUSPENDED','RETIRED')),
+        current_published_version INTEGER,
+        current_draft_version INTEGER,
+        created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version > 0),
+        UNIQUE(id, organization_id, chat_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_offerings_tenant_status_updated
+        ON offerings(organization_id, chat_id, status, updated_at DESC);
+      CREATE TABLE IF NOT EXISTS offering_versions (
+        id TEXT PRIMARY KEY,
+        offering_id TEXT NOT NULL REFERENCES offerings(id) ON DELETE CASCADE,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES tenants(chat_id) ON DELETE CASCADE,
+        version_number INTEGER NOT NULL CHECK (version_number > 0),
+        status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','PUBLISHED','SUPERSEDED')),
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        record_version INTEGER NOT NULL DEFAULT 1 CHECK (record_version > 0),
+        created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        published_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        published_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(offering_id, version_number),
+        UNIQUE(id, organization_id, chat_id),
+        FOREIGN KEY(offering_id, organization_id, chat_id)
+          REFERENCES offerings(id, organization_id, chat_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_offering_versions_offering
+        ON offering_versions(offering_id, version_number DESC, status);
+      CREATE TABLE IF NOT EXISTS offering_component_groups (
+        id TEXT PRIMARY KEY,
+        offering_version_id TEXT NOT NULL REFERENCES offering_versions(id) ON DELETE CASCADE,
+        group_key TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        min_select INTEGER NOT NULL DEFAULT 1 CHECK (min_select > 0),
+        max_select INTEGER NOT NULL DEFAULT 1 CHECK (max_select >= min_select),
+        display_order INTEGER NOT NULL DEFAULT 0 CHECK (display_order >= 0),
+        created_at TEXT NOT NULL,
+        UNIQUE(offering_version_id, group_key)
+      );
+      CREATE TABLE IF NOT EXISTS offering_components (
+        id TEXT PRIMARY KEY,
+        offering_version_id TEXT NOT NULL REFERENCES offering_versions(id) ON DELETE CASCADE,
+        component_key TEXT NOT NULL,
+        catalog_item_id TEXT NOT NULL,
+        catalog_item_name_snapshot TEXT NOT NULL,
+        catalog_item_type_snapshot TEXT NOT NULL CHECK (catalog_item_type_snapshot IN ('product','service')),
+        catalog_unit_snapshot TEXT NOT NULL DEFAULT '',
+        catalog_quantity_precision_snapshot INTEGER NOT NULL DEFAULT 0
+          CHECK (catalog_quantity_precision_snapshot BETWEEN 0 AND 6),
+        selection_mode TEXT NOT NULL CHECK (selection_mode IN ('REQUIRED','OPTIONAL','ALTERNATIVE')),
+        quantity_mode TEXT NOT NULL CHECK (quantity_mode IN ('FIXED','SELECTABLE')),
+        default_quantity_units INTEGER NOT NULL CHECK (default_quantity_units > 0),
+        min_quantity_units INTEGER,
+        max_quantity_units INTEGER,
+        quantity_step_units INTEGER,
+        selection_group_key TEXT,
+        depends_on_component_key TEXT,
+        price_treatment TEXT NOT NULL CHECK (price_treatment IN ('CHARGEABLE','INCLUDED','DISPLAY_ONLY')),
+        display_order INTEGER NOT NULL DEFAULT 0 CHECK (display_order >= 0),
+        created_at TEXT NOT NULL,
+        UNIQUE(offering_version_id, component_key),
+        CHECK (
+          (selection_mode = 'ALTERNATIVE' AND selection_group_key IS NOT NULL)
+          OR (selection_mode IN ('REQUIRED','OPTIONAL') AND selection_group_key IS NULL)
+        ),
+        CHECK (
+          (quantity_mode = 'FIXED' AND min_quantity_units IS NULL AND max_quantity_units IS NULL AND quantity_step_units IS NULL)
+          OR (quantity_mode = 'SELECTABLE' AND min_quantity_units IS NOT NULL AND max_quantity_units IS NOT NULL
+              AND quantity_step_units IS NOT NULL AND min_quantity_units > 0
+              AND max_quantity_units >= min_quantity_units AND quantity_step_units > 0)
+        ),
+        CHECK (depends_on_component_key IS NULL OR depends_on_component_key <> component_key),
+        FOREIGN KEY(offering_version_id, selection_group_key)
+          REFERENCES offering_component_groups(offering_version_id, group_key) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_offering_components_version_order
+        ON offering_components(offering_version_id, display_order, component_key);
+      CREATE INDEX IF NOT EXISTS idx_offering_components_catalog_ref
+        ON offering_components(catalog_item_id, catalog_item_type_snapshot);
+      CREATE TABLE IF NOT EXISTS offering_commands (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES tenants(chat_id) ON DELETE CASCADE,
+        offering_id TEXT NOT NULL REFERENCES offerings(id) ON DELETE CASCADE,
+        command_key TEXT NOT NULL,
+        command_type TEXT NOT NULL CHECK (command_type IN ('CREATE','UPDATE_DRAFT','CREATE_DRAFT_VERSION','PUBLISH','SUSPEND','RETIRE')),
+        command_fingerprint TEXT NOT NULL,
+        response_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(organization_id, chat_id, command_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_offering_commands_offering
+        ON offering_commands(offering_id, created_at DESC);
+      CREATE TRIGGER IF NOT EXISTS offering_components_insert_draft_only
+      BEFORE INSERT ON offering_components
+      WHEN COALESCE((SELECT status FROM offering_versions WHERE id = NEW.offering_version_id), '') <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+      CREATE TRIGGER IF NOT EXISTS offering_components_update_draft_only
+      BEFORE UPDATE ON offering_components
+      WHEN COALESCE((SELECT status FROM offering_versions WHERE id = OLD.offering_version_id), '') <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+      CREATE TRIGGER IF NOT EXISTS offering_components_delete_draft_only
+      BEFORE DELETE ON offering_components
+      WHEN COALESCE((SELECT status FROM offering_versions WHERE id = OLD.offering_version_id), '') <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+      CREATE TRIGGER IF NOT EXISTS offering_groups_insert_draft_only
+      BEFORE INSERT ON offering_component_groups
+      WHEN COALESCE((SELECT status FROM offering_versions WHERE id = NEW.offering_version_id), '') <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+      CREATE TRIGGER IF NOT EXISTS offering_groups_update_draft_only
+      BEFORE UPDATE ON offering_component_groups
+      WHEN COALESCE((SELECT status FROM offering_versions WHERE id = OLD.offering_version_id), '') <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+      CREATE TRIGGER IF NOT EXISTS offering_groups_delete_draft_only
+      BEFORE DELETE ON offering_component_groups
+      WHEN COALESCE((SELECT status FROM offering_versions WHERE id = OLD.offering_version_id), '') <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+      CREATE TRIGGER IF NOT EXISTS offering_versions_core_immutable_after_publish
+      BEFORE UPDATE OF offering_id, organization_id, chat_id, version_number, name, description
+      ON offering_versions
+      WHEN OLD.status <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+      CREATE TRIGGER IF NOT EXISTS offering_versions_delete_draft_only
+      BEFORE DELETE ON offering_versions
+      WHEN OLD.status <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(86, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -15560,3 +15706,23 @@ export async function updateRestaurantRecipe(chatId, recipeId, input = {}, actor
     throw error;
   }
 }
+const offeringStore = createOfferingStore({
+  getDb: () => db,
+  ensureDatabase,
+  tenantOrganizationId,
+  assertProcurementActor,
+  normaliseProduct,
+  parseJSON,
+  json,
+  nowIso,
+  audit,
+});
+
+export const listOfferings = (...args) => offeringStore.listOfferings(...args);
+export const getOffering = (...args) => offeringStore.getOffering(...args);
+export const createOffering = (...args) => offeringStore.createOffering(...args);
+export const updateOfferingDraft = (...args) => offeringStore.updateOfferingDraft(...args);
+export const createOfferingDraftVersion = (...args) => offeringStore.createOfferingDraftVersion(...args);
+export const publishOffering = (...args) => offeringStore.publishOffering(...args);
+export const suspendOffering = (...args) => offeringStore.suspendOffering(...args);
+export const retireOffering = (...args) => offeringStore.retireOffering(...args);
