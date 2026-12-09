@@ -206,4 +206,6 @@ await assert.rejects(
 );
 
 await rm(tmp, { recursive: true, force: true });
+await import('./pricing-evaluator-regression.mjs');
+
 console.log('Phase 11.3 B2B Quotes Regression: PASS');

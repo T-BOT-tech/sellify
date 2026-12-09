@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { createOfferingStore } from './offerings-store.js';
+import { evaluatePrice } from './pricing-evaluator.js';
 import { normalizeWorkingHours, normalizeAvailabilityExceptions, isIanaTimeZone } from './service-availability-contract.js';
 import { assessServiceResourceDeclaredWindow } from '../../app/src/verticals/services/service-window-assessment-contract.js';
 import { resolveOnboardingCountry } from './country-pack-onboarding.js';
@@ -5526,10 +5527,33 @@ export async function createQuote(chatId, input = {}, actor = null) {
         AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
       LIMIT 1
     `).get(organizationId, customerId, productId, pricingAt, pricingAt);
-    const unitPriceMinor = rule ? Number(rule.price_minor) : Number(product.price_minor);
+    const evaluation = evaluatePrice({
+      profile: 'QUOTE',
+      catalogPriceMinor: Number(product.price_minor),
+      currency,
+      quantity,
+      quantityPrecision: 0,
+      evaluatedAt: pricingAt,
+      customerPriceRule: rule ? {
+        id: rule.id,
+        status: rule.status,
+        priceMinor: Number(rule.price_minor),
+        currency: rule.currency,
+        effectiveFrom: rule.effective_from,
+        effectiveTo: rule.effective_to,
+      } : null,
+    });
     const pricingRuleId = rule?.id || null;
-    if (!Number.isInteger(unitPriceMinor) || unitPriceMinor < 0) throw Object.assign(new Error('Canonical quote unit price must be a non-negative integer minor amount'), { statusCode: 409, code: 'INVALID_CANONICAL_QUOTE_PRICE' });
-    items.push({ id: crypto.randomUUID(), productId, description: String(raw.description ?? parseJSON(product.product_json, {}).name ?? productId), quantity, unitPriceMinor, currency, lineTotalMinor: quantity * unitPriceMinor, pricingRuleId });
+    items.push({
+      id: crypto.randomUUID(),
+      productId,
+      description: String(raw.description ?? parseJSON(product.product_json, {}).name ?? productId),
+      quantity,
+      unitPriceMinor: evaluation.unitPriceMinor,
+      currency,
+      lineTotalMinor: evaluation.lineTotalMinor,
+      pricingRuleId,
+    });
   }
   const subtotalMinor = items.reduce((sum, item) => sum + item.lineTotalMinor, 0);
   const totalMinor = subtotalMinor;
