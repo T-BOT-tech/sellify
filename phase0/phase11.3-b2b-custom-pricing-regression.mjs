@@ -96,5 +96,6 @@ await assert.rejects(
 
 await rm(tmp, { recursive: true, force: true });
 await import('./b2b-pricing-config-regression.mjs');
+await import('./b2b-pricing-config-http-regression.mjs');
 
 console.log('Phase 11.3 B2B Custom Pricing Regression: PASS');
