@@ -201,6 +201,9 @@ function collectDraftDefinition() {
       priceTreatment: value('priceTreatment') || 'CHARGEABLE',
       displayOrder: index,
     };
+    if (!component.componentKey || !component.catalogItemId) {
+      throw new Error('Every component needs a unique key and a Catalog item.');
+    }
     const dependency = value('dependsOnComponentKey').trim();
     if (dependency) component.dependsOnComponentKey = dependency;
     if (quantityMode === 'SELECTABLE') {
@@ -246,6 +249,7 @@ function renderOfferingList() {
       published ? 'Published v' + published.versionNumber : '',
       draft ? 'Draft v' + draft.versionNumber : '',
     ].filter(Boolean).join(' · ') || 'No version';
+    const componentCount = (draft || published)?.components?.length || 0;
     const actions = [];
     if (canManage() && draft) {
       actions.push('<button type="button" data-offering-action="edit" data-offering-id="' + escapeAttr(offering.id) + '">Edit draft</button>');
@@ -268,7 +272,7 @@ function renderOfferingList() {
     return `
       <div class="table-card account-card">
         <div class="account-name">${escapeHtml(draft?.name || published?.name || 'Untitled Offering')} · ${escapeHtml(offering.status)}</div>
-        <div class="account-contact">${escapeHtml(versionText)} · ${offering.versions.reduce((sum, version) => sum + version.components.length, 0)} component-version entries</div>
+        <div class="account-contact">${escapeHtml(versionText)} · ${componentCount} components</div>
         ${(draft?.description || published?.description) ? '<div class="account-notes">' + escapeHtml(draft?.description || published?.description) + '</div>' : ''}
         ${warning}
         ${actions.length ? '<div class="table-actions">' + actions.join('') + '</div>' : ''}
@@ -295,21 +299,27 @@ export async function renderOfferings() {
   if (!config.chatId || !config.sessionToken) {
     if (notice) notice.textContent = 'Sign in to manage commercial Offerings.';
     if (list) list.innerHTML = '';
+    if (newButton) newButton.style.display = 'none';
     return;
   }
   if (!canView()) {
     if (notice) notice.textContent = 'Offering access is not available for this role.';
     if (list) list.innerHTML = '';
+    if (newButton) newButton.style.display = 'none';
     const builder = document.getElementById('offeringBuilder');
     if (builder) builder.style.display = 'none';
     return;
   }
   if (notice) notice.textContent = '';
-  if (newButton) newButton.style.display = canManage() ? '' : 'none';
+  if (newButton) {
+    newButton.style.display = canManage() ? '' : 'none';
+    newButton.disabled = true;
+  }
   if (list) list.innerHTML = '<div class="empty">Loading Offerings…</div>';
   try {
     await loadOfferingCache();
     renderOfferingList();
+    if (newButton) newButton.disabled = false;
   } catch (error) {
     if (list) list.innerHTML = '<div class="empty">' + escapeHtml(error.message || 'Could not load Offerings.') + '</div>';
   }
@@ -338,6 +348,10 @@ function resetBuilder() {
 
 function openNewBuilder() {
   if (!canManage()) return;
+  if (!catalogItems.length) {
+    setMessage('Load at least one Product or Service in Catalog before creating an Offering.', true);
+    return;
+  }
   resetBuilder();
   const builder = document.getElementById('offeringBuilder');
   if (builder) builder.style.display = 'block';
@@ -373,6 +387,7 @@ function openDraftEditor(offeringId) {
 
 async function saveDraft() {
   if (!canManage()) return;
+  const wasEditing = Boolean(editingOfferingId);
   const name = document.getElementById('offeringName')?.value.trim() || '';
   const description = document.getElementById('offeringDescription')?.value.trim() || '';
   if (!name) throw new Error('Enter an Offering name.');
@@ -394,7 +409,7 @@ async function saveDraft() {
   await request(path, { method, body: JSON.stringify(body) });
   resetBuilder();
   await renderOfferings();
-  setMessage(editingOfferingId ? 'Draft updated.' : 'Offering draft created.');
+  setMessage(wasEditing ? 'Draft updated.' : 'Offering draft created.');
 }
 
 async function publishDraft(offeringId) {
