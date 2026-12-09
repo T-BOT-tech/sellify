@@ -106,11 +106,14 @@ try {
     'blocked fulfillment must not create a fulfillment record');
 
   await assert.rejects(
-    store.transitionDeliveryAssignment(tenant.chatId, reviewRequiredResult.order_id, 'DELIVERED',
-      { userId: owner.id }, { idempotencyKey: 'pricing-review-required-assignment' }),
+    store.assignDeliveryCourier(tenant.chatId, reviewRequiredResult.order_id, null,
+      { userId: owner.id, role: 'owner', organizationId: tenantRecord.organizationId, chatId: tenant.chatId },
+      { assignmentKey: 'pricing-review-required-assignment' }),
     error => error.code === 'ORDER_PRICING_REVIEW_REQUIRED' && error.statusCode === 409,
-    'courier assignment lifecycle must remain blocked while pricing review is required',
+    'creating a courier assignment must be blocked while pricing review is required',
   );
+  assert.equal(await store.getOrderFulfillment(tenant.chatId, reviewRequiredResult.order_id), null,
+    'blocked courier assignment must not create a fulfillment record');
 
   const reviewer = { userId: owner.id, role: 'owner', organizationId: tenantRecord.organizationId, chatId: tenant.chatId };
   const decision = await store.reviewOrderPricing(
