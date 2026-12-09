@@ -141,6 +141,12 @@ export function renderCatalog() {
           </select>
           <select class="editCategory" id="editCategory-${p.id}" aria-label="${escapeAttr(t('catalogCategoryLabel') || 'Category')}">${catOptionsHtml}</select>
           <select class="editUnit" id="editUnit-${p.id}" aria-label="${escapeAttr(t('catalogUnitLabel') || 'Unit')}">${unitOptionsHtml}</select>
+          <label class="edit-quantity-precision">
+            <span>${escapeHtml(t('catalogQuantityPrecision') || 'Quantity decimal places')}</span>
+            <select class="editQuantityPrecision" id="editQuantityPrecision-${p.id}" aria-label="${escapeAttr(t('catalogQuantityPrecision') || 'Quantity decimal places')}">
+              ${Array.from({ length: 7 }, (_, precision) => `<option value="${precision}" ${Number(p.quantity_precision || 0) === precision ? 'selected' : ''}>${precision}</option>`).join('')}
+            </select>
+          </label>
           <button class="save-edit" onclick="saveProductEdit('${p.id}')">${t('save')}</button>
           <button class="cancel-edit" onclick="cancelProductEdit()">${t('cancel')}</button>
           <label class="niche-tag-check" style="margin-top:8px; display:inline-flex;">
@@ -226,6 +232,12 @@ export async function saveProductEdit(id) {
   const unitSel = document.getElementById(`editUnit-${id}`);
   const category = catSel ? catSel.value : '';
   const unit = unitSel ? unitSel.value : '';
+  const precisionSel = document.getElementById(`editQuantityPrecision-${id}`);
+  const quantity_precision = precisionSel ? Number(precisionSel.value) : 0;
+  if (quantity_precision > 0 && !unit) {
+    showToast(t('catalogQuantityUnitRequired') || 'Select a unit before allowing fractional quantities');
+    return;
+  }
   const tagsBox = document.getElementById(`editTags-${id}`);
   const tags = tagsBox ? Array.from(tagsBox.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value) : undefined;
   const modInput = document.getElementById(`editModifiers-${id}`);
@@ -236,7 +248,7 @@ export async function saveProductEdit(id) {
   const newImg = editingProdImages[id];
   setProducts(products.map(p => {
     if (p.id === id) {
-      const updated = { ...p, name, price, _priceMinor: true, item_type, category: category || undefined, unit: unit || undefined, tags: (tags && tags.length) ? tags : undefined, modifiers: (modifiers && modifiers.length) ? modifiers : undefined, marketplace_listed, updated_at: Date.now() };
+      const updated = { ...p, name, price, _priceMinor: true, item_type, category: category || undefined, unit: unit || undefined, quantity_precision, tags: (tags && tags.length) ? tags : undefined, modifiers: (modifiers && modifiers.length) ? modifiers : undefined, marketplace_listed, updated_at: Date.now() };
       if (newImg !== undefined) {
         updated.image = newImg;
         updated.image_url = newImg;
@@ -352,6 +364,12 @@ export async function addProduct() {
   const price = toMinorUnits(priceMajor);
   const category = (catSel && catSel.value && catSel.value !== '__custom__') ? catSel.value : '';
   const unit = unitSel ? unitSel.value : '';
+  const precisionSel = document.getElementById('newProdQuantityPrecision');
+  const quantity_precision = precisionSel ? Number(precisionSel.value) : 0;
+  if (quantity_precision > 0 && !unit) {
+    showToast(t('catalogQuantityUnitRequired') || 'Select a unit before allowing fractional quantities');
+    return;
+  }
   const typeSel = document.getElementById('newProdType');
   const item_type = typeSel && typeSel.value === 'service' ? 'service' : 'product';
   const modInput = document.getElementById('newProdModifiers');
@@ -367,6 +385,7 @@ export async function addProduct() {
     _priceMinor: true,
     category: category || undefined,
     unit: unit || undefined,
+    quantity_precision,
     tags: pendingNewProdTags.length ? [...pendingNewProdTags] : undefined,
     modifiers,
     image: pendingNewProdImage || undefined,
@@ -380,6 +399,7 @@ export async function addProduct() {
 
   nameInput.value = ''; priceInput.value = '';
   if (typeSel) typeSel.value = 'product';
+  if (precisionSel) precisionSel.value = '0';
   if (modInput) modInput.value = '';
   if (marketListedBox) marketListedBox.checked = false;
   pendingNewProdImage = null;
