@@ -5671,7 +5671,7 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
       || !unitCode || unitCode.length > 40
       || !['PERCENT_DISCOUNT','FIXED_UNIT_PRICE'].includes(ruleType)
       || (ruleType === 'PERCENT_DISCOUNT' && (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 100))
-      || (ruleType === 'FIXED_UNIT_PRICE' && (!Number.isSafeInteger(Number(fixedUnitPriceMinor)) || Number(fixedUnitPriceMinor) < 0))
+      || (ruleType === 'FIXED_UNIT_PRICE' && (fixedUnitPriceMinor == null || !Number.isSafeInteger(Number(fixedUnitPriceMinor)) || Number(fixedUnitPriceMinor) < 0))
       || !['active','inactive'].includes(status)
       || !Number.isInteger(displayOrder) || displayOrder < 0) {
       throw Object.assign(new Error('A volume pricing rule must have a valid type, threshold, Product and unit scope'), {
