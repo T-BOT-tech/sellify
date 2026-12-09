@@ -7263,6 +7263,12 @@ export async function transitionServiceBooking(chatId, serverOrderId, bookingId,
       const replay=db.prepare('SELECT * FROM service_bookings WHERE id=? AND organization_id=?').get(String(bookingId),organizationId);
       db.exec('COMMIT'); return {booking:serviceBookingFromRow(replay),replayed:true};
     }
+    if (target === 'CONFIRMED') {
+      const canonicalOrderRow = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?')
+        .get(String(chatId), String(serverOrderId));
+      const canonicalOrder = orderFromRow(canonicalOrderRow || {});
+      assertOrderPricingReadyForExecution(canonicalOrder, 'confirming a service booking');
+    }
     if (actor?.actorType === 'TELEGRAM_BUYER'
       && (target !== 'CANCELLED' || !['REQUESTED', 'ACCEPTED'].includes(String(row.status)))) {
       throw Object.assign(new Error('Customers may cancel only requested or accepted appointments'), {
@@ -12085,6 +12091,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
   const organizationId = String(order.tenant_organization_id || '');
   if (organizationId !== String(tenant.organization_id)) throw Object.assign(new Error('Order organization mismatch'), { statusCode: 403 });
   const normalizedAction = String(action || '').trim().toUpperCase();
+  if (!['CANCELLED', 'FAILED'].includes(normalizedAction)) assertOrderPricingReadyForExecution(order, 'delivery assignment');
   const targetCourierId = String(input.courierUserId || input.courier_user_id || '').trim();
   const exceptionReason = String(input.reason || input.exceptionReason || input.exception_reason || '').trim().slice(0, 500);
   const commandKey = String(input.idempotencyKey || input.idempotency_key || '').trim();
@@ -12429,6 +12436,7 @@ export async function transitionOrderFulfillment(chatId, serverOrderId, nextStat
         statusCode: 409, code: 'FULFILLMENT_ORDER_CHANGED',
       });
     }
+    assertOrderPricingReadyForExecution(freshOrderJson, 'fulfillment');
     assertServiceDeliveryReadyForExecution(freshOrderJson);
     const freshCanonicalLocationId = freshOrderRow.location_id ? String(freshOrderRow.location_id) : null;
     if (freshCanonicalLocationId && requestedLocationId
@@ -13161,6 +13169,21 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
         id: orderId,
         marketplace_order_id: marketplaceOrderId,
         is_marketplace: true,
+        pricing_review: {
+          schema_version: 1,
+          status: 'VERIFIED',
+          source: 'MARKETPLACE_CATALOG',
+          verification_state: 'SERVER_VERIFIED',
+          currency: sellerCurrency,
+          evaluated_at: nowIso(),
+          reason_codes: [],
+          line_assessments: sellerItems.map(item => ({
+            item_id: String(item.item_id),
+            submitted_price_minor: Number(item.price),
+            catalog_price_minor: Number(item.price),
+            result: 'VERIFIED',
+          })),
+        },
         vendor_code: tenant.vendor_code || defaultVendorCode(sellerId),
         items: sellerItems,
         total: subtotal,
@@ -13302,6 +13325,7 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
       db.exec('COMMIT');
       return order;
     }
+    if (target !== 'cancelled') assertOrderPricingReadyForExecution(order, 'marketplace order progression');
     if (!MARKETPLACE_STATUS_TRANSITIONS[current]?.has(target)) {
       throw Object.assign(new Error(`Cannot move order from ${current} to ${target}`), { statusCode: 409 });
     }
