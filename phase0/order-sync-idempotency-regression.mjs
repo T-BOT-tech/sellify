@@ -387,6 +387,15 @@ try {
   assert.equal(fractionalStored.items[0].unit, 'kg');
   assert.equal(fractionalStored.items[0].quantity_precision, 2);
   assert.equal(fractionalStored.total, 250);
+  // A later Catalog edit must not invalidate a retry of an already accepted order.
+  await store.saveCatalog(tenant.chatId, [{
+    id: 'coffee-beans',
+    name: 'Coffee beans',
+    price: 200,
+    currency: 'ETB',
+    unit: 'kg',
+    quantity_precision: 3,
+  }]);
   const [fractionalRetry] = await store.saveQueuedOrders(tenant.chatId, [structuredClone(fractionalOrder)]);
   assert.equal(fractionalRetry.status, 'synced', 'exact fractional retry must remain idempotent');
   assert.equal(fractionalRetry.order_id, fractionalFirst.order_id);
