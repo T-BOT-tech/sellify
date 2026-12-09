@@ -319,6 +319,72 @@ try {
   assert.equal(serviceRequestRetry.order_id, serviceRequestFirst.order_id);
   assert.equal(serviceRequestRetry.payment_id, serviceRequestFirst.payment_id);
 
+  // Quantity contract: whole-unit lines remain the default, while a
+  // catalog-configured unit may explicitly carry decimal quantity precision.
+  const fractionalOrder = {
+    ...structuredClone(original),
+    id: 'local-order-fractional-quantity',
+    items: [{
+      id: 'coffee-beans',
+      name: 'Coffee beans',
+      price: 200,
+      qty: 1.25,
+      unit: 'kg',
+      quantity_precision: 2,
+      currency: 'ETB',
+    }],
+  };
+  const [fractionalFirst] = await store.saveQueuedOrders(tenant.chatId, [fractionalOrder]);
+  assert.equal(fractionalFirst.status, 'synced', 'explicitly configured fractional quantity should sync');
+  const fractionalStored = (await store.getOrders(tenant.chatId)).find(order => order.id === fractionalOrder.id);
+  assert.equal(fractionalStored.items[0].qty, 1.25);
+  assert.equal(fractionalStored.items[0].unit, 'kg');
+  assert.equal(fractionalStored.items[0].quantity_precision, 2);
+  assert.equal(fractionalStored.total, 250);
+  const [fractionalRetry] = await store.saveQueuedOrders(tenant.chatId, [structuredClone(fractionalOrder)]);
+  assert.equal(fractionalRetry.status, 'synced', 'exact fractional retry must remain idempotent');
+  assert.equal(fractionalRetry.order_id, fractionalFirst.order_id);
+
+  const invalidQuantity = {
+    ...structuredClone(original),
+    id: 'local-order-invalid-fractional-quantity',
+    items: [{ id: 'coffee', name: 'Coffee', price: 100, qty: 1.5, currency: 'ETB' }],
+  };
+  const [invalidQuantityResult] = await store.saveQueuedOrders(tenant.chatId, [invalidQuantity]);
+  assert.equal(invalidQuantityResult.status, 'rejected', 'fractional quantity without explicit unit precision must reject');
+  assert.equal(invalidQuantityResult.code, 'ORDER_LINE_INVALID');
+  assert.equal((await store.getOrders(tenant.chatId)).some(order => order.id === invalidQuantity.id), false);
+
+  const mixedInvalidOrder = {
+    ...structuredClone(original),
+    id: 'local-order-mixed-invalid-lines',
+    items: [
+      { id: 'coffee', name: 'Coffee', price: 100, qty: 2, currency: 'ETB' },
+      { id: 'tea', name: 'Tea', price: 125.5, qty: 1, currency: 'ETB' },
+    ],
+  };
+  const paymentsBeforeInvalid = (await store.listPayments(tenant.chatId)).length;
+  const [mixedInvalidResult] = await store.saveQueuedOrders(tenant.chatId, [mixedInvalidOrder]);
+  assert.equal(mixedInvalidResult.status, 'rejected', 'one invalid line must reject the entire order');
+  assert.equal(mixedInvalidResult.code, 'ORDER_LINE_INVALID');
+  assert.equal((await store.getOrders(tenant.chatId)).some(order => order.id === mixedInvalidOrder.id), false,
+    'no partial order may be persisted when one line is invalid');
+  assert.equal((await store.listPayments(tenant.chatId)).length, paymentsBeforeInvalid,
+    'invalid order must not create a payment record');
+
+  const wrongCurrencyOrder = {
+    ...structuredClone(original),
+    id: 'local-order-wrong-line-currency',
+    items: [
+      { id: 'coffee', name: 'Coffee', price: 100, qty: 1, currency: 'ETB' },
+      { id: 'tea', name: 'Tea', price: 125, qty: 1, currency: 'USD' },
+    ],
+  };
+  const [wrongCurrencyResult] = await store.saveQueuedOrders(tenant.chatId, [wrongCurrencyOrder]);
+  assert.equal(wrongCurrencyResult.status, 'rejected', 'mixed-currency lines must reject atomically');
+  assert.equal(wrongCurrencyResult.code, 'ORDER_LINE_INVALID');
+  assert.equal((await store.getOrders(tenant.chatId)).some(order => order.id === wrongCurrencyOrder.id), false);
+
   console.log('Order sync idempotency regression: PASS');
 } finally {
   await rm(dir, { recursive: true, force: true });
