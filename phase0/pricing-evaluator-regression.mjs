@@ -39,13 +39,15 @@ const pos = evaluatePrice({
   catalogPriceMinor: 12500,
   currency: 'ETB',
   quantity: 10,
+  productId: 'coffee',
+  unitCode: 'kg',
   evaluatedAt: '2026-12-09T12:00:00.000Z',
   customerTier: { id: 'tier-a', name: 'Wholesale A', discountPct: 10 },
   volumeDiscountsEnabled: true,
   volumeDiscountRules: [
-    { id: 'vol-5', minQty: 5, discountPct: 2 },
-    { id: 'vol-10', minQty: 10, discountPct: 5 },
-    { id: 'vol-50', minQty: 50, discountPct: 8 },
+    { id: 'vol-5', productId: 'coffee', unitCode: 'kg', minQty: 5, discountPct: 2 },
+    { id: 'vol-10', productId: 'coffee', unitCode: 'kg', minQty: 10, discountPct: 5 },
+    { id: 'vol-50', productId: 'coffee', unitCode: 'kg', minQty: 50, discountPct: 8 },
   ],
 });
 assert.equal(pos.source, 'B2B_TIER_AND_VOLUME');
@@ -56,16 +58,36 @@ assert.deepEqual(pos.appliedRules.map(rule => rule.type), ['B2B_TIER', 'VOLUME_D
 assert.equal(pos.appliedRules[1].id, 'vol-10',
   'the highest eligible quantity break wins');
 
+const mismatchedUnit = evaluatePrice({
+  profile: 'POS', catalogPriceMinor: 12500, currency: 'ETB', quantity: 10,
+  productId: 'coffee', unitCode: 'liter', evaluatedAt: '2026-12-09T12:00:00.000Z',
+  volumeDiscountsEnabled: true,
+  volumeDiscountRules: [{ id: 'kg-only', productId: 'coffee', unitCode: 'kg', minQty: 10, discountPct: 5 }],
+});
+assert.equal(mismatchedUnit.source, 'CATALOG_BASE',
+  'a volume rule for kilograms must never discount litres');
+
+const legacyUnscoped = evaluatePrice({
+  profile: 'POS', catalogPriceMinor: 12500, currency: 'ETB', quantity: 10,
+  productId: 'coffee', unitCode: 'kg', evaluatedAt: '2026-12-09T12:00:00.000Z',
+  volumeDiscountsEnabled: true,
+  volumeDiscountRules: [{ id: 'legacy-global', minQty: 10, discountPct: 5 }],
+});
+assert.equal(legacyUnscoped.source, 'CATALOG_BASE',
+  'legacy unscoped global rules are inert');
+
 const posBelowBreak = evaluatePrice({
   profile: 'POS',
   catalogPriceMinor: 12500,
   currency: 'ETB',
   quantity: 9,
+  productId: 'coffee',
+  unitCode: 'kg',
   evaluatedAt: '2026-12-09T12:00:00.000Z',
   volumeDiscountsEnabled: true,
   volumeDiscountRules: [
-    { id: 'vol-5', minQty: 5, discountPct: 2 },
-    { id: 'vol-10', minQty: 10, discountPct: 5 },
+    { id: 'vol-5', productId: 'coffee', unitCode: 'kg', minQty: 5, discountPct: 2 },
+    { id: 'vol-10', productId: 'coffee', unitCode: 'kg', minQty: 10, discountPct: 5 },
   ],
 });
 assert.equal(posBelowBreak.unitPriceMinor, 12250);
@@ -76,11 +98,13 @@ const fixedOverridesPosDiscounts = evaluatePrice({
   catalogPriceMinor: 12500,
   currency: 'ETB',
   quantity: 10,
+  productId: 'coffee',
+  unitCode: 'kg',
   evaluatedAt: '2026-12-09T12:00:00.000Z',
   customerPriceRule: { id: 'fixed', status: 'active', priceMinor: 10000, currency: 'ETB' },
   customerTier: { id: 'tier-a', discountPct: 10 },
   volumeDiscountsEnabled: true,
-  volumeDiscountRules: [{ id: 'vol-10', minQty: 10, discountPct: 5 }],
+  volumeDiscountRules: [{ id: 'vol-10', productId: 'coffee', unitCode: 'kg', minQty: 10, discountPct: 5 }],
 });
 assert.equal(fixedOverridesPosDiscounts.unitPriceMinor, 10000);
 assert.deepEqual(fixedOverridesPosDiscounts.appliedRules.map(rule => rule.type), ['CUSTOMER_PRODUCT_FIXED'],
