@@ -410,6 +410,40 @@
       <div id="newProdImgStatus" class="img-status-msg" style="display:none;"></div>
     </div>
     <div id="catalogList"></div>
+    <section id="offeringManagementPanel" class="offering-panel" style="margin-top:24px;">
+      <div class="order-header-bar">
+        <h3 style="margin:0;">Commercial Offerings</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="offeringRefresh" class="btn-secondary" type="button" style="width:auto;margin:0;padding:8px 12px;">Refresh</button>
+          <button id="offeringNew" class="btn-secondary" type="button" style="width:auto;margin:0;padding:8px 12px;">+ New Offering</button>
+        </div>
+      </div>
+      <div class="sync-note">Compose reusable propositions from canonical Catalog Products and Services. Required, optional and alternative components are supported. Publishing an Offering does not reserve stock, book a service, create an order, or move money; pricing is resolved by the server when the later Quote or Order workflow is connected.</div>
+      <div id="offeringAccessNotice" class="empty" aria-live="polite"></div>
+      <div id="offeringMessage" class="sync-note" aria-live="polite"></div>
+      <div id="offeringBuilder" style="display:none;margin:12px 0;padding:14px;border:1px solid var(--border,#ddd);border-radius:12px;">
+        <input id="offeringId" type="hidden">
+        <input id="offeringVersionNumber" type="hidden">
+        <input id="offeringRecordVersion" type="hidden">
+        <div class="customer-fields" style="margin-bottom:10px;">
+          <label style="flex:1;">Offering name
+            <input id="offeringName" type="text" maxlength="200" placeholder="e.g. Coffee supply and installation">
+          </label>
+          <label style="flex:2;">Description
+            <textarea id="offeringDescription" rows="2" maxlength="4000" placeholder="Describe the commercial proposition"></textarea>
+          </label>
+        </div>
+        <h4 style="margin:12px 0 6px;">Components</h4>
+        <div class="sync-note">Choose items from Catalog. Unit and quantity precision are always inherited from Catalog. Use a shared group key for alternatives; all components in that group must use the same selection limits.</div>
+        <div id="offeringComponents"></div>
+        <button id="offeringAddComponent" class="btn-secondary" type="button" style="width:auto;margin:6px 0;padding:8px 12px;">+ Add component</button>
+        <div class="table-actions" style="margin-top:10px;">
+          <button id="offeringSaveDraft" class="btn-primary" type="button">Create draft</button>
+          <button id="offeringCancelEdit" class="btn-secondary" type="button">Close</button>
+        </div>
+      </div>
+      <div id="offeringsList" class="tables-grid"></div>
+    </section>
   </section>
 
   <section id="tab-marketplace" style="display:none;">
