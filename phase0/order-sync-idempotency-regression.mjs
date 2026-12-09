@@ -319,6 +319,52 @@ try {
   assert.equal(serviceRequestRetry.order_id, serviceRequestFirst.order_id);
   assert.equal(serviceRequestRetry.payment_id, serviceRequestFirst.payment_id);
 
+  // Fractional quantity precision is a seller-owned Catalog contract,
+  // not a client assertion.
+  await store.saveCatalog(tenant.chatId, [{
+    id: 'coffee-beans',
+    name: 'Coffee beans',
+    price: 200,
+    currency: 'ETB',
+    unit: 'kg',
+    quantity_precision: 2,
+  }]);
+  const mismatchedCatalogPrecision = {
+    ...structuredClone(original),
+    id: 'local-order-catalog-precision-mismatch',
+    items: [{
+      id: 'coffee-beans',
+      name: 'Coffee beans',
+      price: 200,
+      qty: 1.25,
+      unit: 'kg',
+      quantity_precision: 3,
+      currency: 'ETB',
+    }],
+  };
+  const [catalogMismatchResult] = await store.saveQueuedOrders(tenant.chatId, [mismatchedCatalogPrecision]);
+  assert.equal(catalogMismatchResult.status, 'rejected',
+    'client-supplied precision must not override the seller Catalog precision');
+  assert.equal(catalogMismatchResult.code, 'ORDER_LINE_INVALID');
+
+  const unregisteredFractional = {
+    ...structuredClone(original),
+    id: 'local-order-unregistered-fractional',
+    items: [{
+      id: 'unregistered-beans',
+      name: 'Unregistered beans',
+      price: 200,
+      qty: 1.25,
+      unit: 'kg',
+      quantity_precision: 2,
+      currency: 'ETB',
+    }],
+  };
+  const [unregisteredResult] = await store.saveQueuedOrders(tenant.chatId, [unregisteredFractional]);
+  assert.equal(unregisteredResult.status, 'rejected',
+    'fractional quantities require a matching canonical Catalog item');
+  assert.equal(unregisteredResult.code, 'ORDER_LINE_INVALID');
+
   // Quantity contract: whole-unit lines remain the default, while a
   // catalog-configured unit may explicitly carry decimal quantity precision.
   const fractionalOrder = {
