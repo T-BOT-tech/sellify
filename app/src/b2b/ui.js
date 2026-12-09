@@ -128,7 +128,7 @@ async function loadCanonicalBusinessCustomerOptions(selectedCustomerId = '') {
   select.disabled = true;
   select.innerHTML = '<option value="">Loading business customers…</option>';
   try {
-    const base = (config.syncUrl || window.location.origin).replace(/\\/$/, '');
+    const base = (config.syncUrl || window.location.origin).replace(/\/$/, '');
     const response = await fetch(base + '/tenants/' + encodeURIComponent(tenantId) + '/customers?status=active&limit=200', {
       headers: { Authorization: 'Bearer ' + token },
     });
