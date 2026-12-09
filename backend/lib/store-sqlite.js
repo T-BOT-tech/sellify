@@ -167,6 +167,10 @@ function normaliseProduct(product) {
   if (Array.isArray(value.modifiers)) value.modifiers = value.modifiers.filter(v => typeof v === 'string').slice(0, 50).map(v => v.slice(0, 120));
   if (typeof value.category === 'string') value.category = value.category.trim().slice(0, 100);
   if (typeof value.unit === 'string') value.unit = value.unit.trim().slice(0, 40);
+  const quantityPrecision = Number(value.quantity_precision ?? value.quantityPrecision ?? 0);
+  value.quantity_precision = Number.isInteger(quantityPrecision) && quantityPrecision >= 0 && quantityPrecision <= 6
+    && (quantityPrecision === 0 || Boolean(value.unit)) ? quantityPrecision : 0;
+  delete value.quantityPrecision;
   if (typeof value.marketplace_listed !== 'boolean') value.marketplace_listed = Boolean(value.marketplace_listed);
   return value;
 }
@@ -184,8 +188,10 @@ function queuedOrderIdentityHash(order, expectedCurrency, storedOrder = false) {
     .map(item => ({
       itemId: String(item.item_id ?? item.product_id ?? item.id ?? ''),
       name: String(item.name ?? item.title ?? ''),
-      price: Math.round(Number(item.price)),
-      qty: Math.floor(Number(item.qty)),
+      price: Number(item.price),
+      qty: Number(item.qty),
+      unit: String(item.unit ?? ''),
+      quantityPrecision: Number(item.quantity_precision ?? item.quantityPrecision ?? 0),
       category: String(item.category ?? ''),
       itemType: String(item.item_type ?? item.itemType ?? 'product').toLowerCase(),
       modifiers: JSON.stringify(stableOrderIdentityValue(item.modifiers ?? null)),
@@ -258,21 +264,54 @@ function queuedOrderIdentityHash(order, expectedCurrency, storedOrder = false) {
 }
 
 function validateAndTotalOrderItems(rawItems, expectedCurrency = null) {
+  const invalid = error => ({ items: [], total: 0, error });
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return invalid('Order must contain at least one line item');
+
   const items = [];
-  for (const raw of Array.isArray(rawItems) ? rawItems : []) {
-    if (!raw) continue;
+  let total = 0;
+  for (let index = 0; index < rawItems.length; index += 1) {
+    const raw = rawItems[index];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return invalid(`Order line ${index + 1} is invalid`);
+    }
     const qty = Number(raw.qty);
     const price = Number(raw.price);
-    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price < 0) continue;
-    const wholeQty = Math.floor(qty);
-    if (wholeQty < 1) continue;
-    if (raw.currency != null && expectedCurrency && normaliseCurrency(raw.currency, expectedCurrency) !== expectedCurrency) continue;
-    items.push({ ...raw, qty: wholeQty, price: Math.round(price), ...(expectedCurrency ? { currency: expectedCurrency } : {}) });
+    const precisionValue = Number(raw.quantity_precision ?? raw.quantityPrecision ?? 0);
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isSafeInteger(Math.round(qty * 1e6))
+      || !Number.isInteger(precisionValue) || precisionValue < 0 || precisionValue > 6
+      || (precisionValue > 0 && !String(raw.unit || '').trim())) {
+      return invalid(`Order line ${index + 1} has an invalid quantity or unit precision`);
+    }
+    const scale = 10 ** precisionValue;
+    const scaledQty = qty * scale;
+    if (!Number.isSafeInteger(Math.round(scaledQty))
+      || Math.abs(scaledQty - Math.round(scaledQty)) > 1e-8) {
+      return invalid(`Order line ${index + 1} quantity exceeds its configured precision`);
+    }
+    if (!Number.isSafeInteger(price) || price < 0) {
+      return invalid(`Order line ${index + 1} price must be a non-negative integer in minor currency units`);
+    }
+    if (raw.currency != null && expectedCurrency
+      && String(raw.currency).trim().toUpperCase() !== expectedCurrency) {
+      return invalid(`Order line ${index + 1} currency does not match the organization currency`);
+    }
+    const lineTotal = Math.round(qty * price);
+    if (!Number.isSafeInteger(lineTotal) || lineTotal < 0 || !Number.isSafeInteger(total + lineTotal)) {
+      return invalid(`Order line ${index + 1} total exceeds supported money precision`);
+    }
+    const item = {
+      ...raw,
+      qty,
+      price,
+      quantity_precision: precisionValue,
+      ...(raw.unit != null ? { unit: String(raw.unit).trim().slice(0, 40) } : {}),
+      ...(expectedCurrency ? { currency: expectedCurrency } : {}),
+    };
+    delete item.quantityPrecision;
+    items.push(item);
+    total += lineTotal;
   }
-  return {
-    items,
-    total: items.reduce((sum, item) => sum + item.qty * item.price, 0),
-  };
+  return { items, total };
 }
 
 function audit(chatId, action, entityType, entityId, metadata = {}, context = {}) {
@@ -12581,6 +12620,16 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
       }
       const localId = String(order.id);
       const expectedCurrency = tenantCurrency(key);
+      const validation = validateAndTotalOrderItems(order.items, expectedCurrency);
+      if (validation.error) {
+        results.push({
+          local_id: order.id,
+          status: 'rejected',
+          code: 'ORDER_LINE_INVALID',
+          error: validation.error,
+        });
+        continue;
+      }
       const already = db.prepare('SELECT server_order_id, order_json FROM orders WHERE chat_id = ? AND local_id = ?').get(key, localId);
       if (already) {
         const storedOrder = parseJSON(already.order_json, {});
@@ -12617,11 +12666,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
         results.push({ local_id: order.id, status: 'rejected', error: 'Order currency does not match the organization currency' });
         continue;
       }
-      const { items, total } = validateAndTotalOrderItems(order.items, expectedCurrency);
-      if (!items.length) {
-        results.push({ local_id: order.id, status: 'rejected', error: 'No valid line items' });
-        continue;
-      }
+      const { items, total } = validation;
       let customerId = order.customer_id ? String(order.customer_id) : null;
       if (order.customer && typeof order.customer === 'object') {
         const customer = upsertCustomerSync(key, order.customer);
