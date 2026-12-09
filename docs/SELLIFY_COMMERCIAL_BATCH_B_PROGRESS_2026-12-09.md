@@ -50,6 +50,7 @@ The overall commerce scope is preserved. Work is being sequenced to reuse canoni
 - Offering management is available in the core Catalog tab, not only the wholesale Accounts area.
 - The UI creates and edits drafts and exposes publish/revision/suspend/retire actions.
 - Catalog unit and quantity precision remain Catalog-owned.
+- Shared exact quantity arithmetic is implemented in `backend/lib/quantity.js` and reused by POS order validation and Offering Composition. POS order JSON now preserves scaled `quantity_units`; line totals use BigInt minor-unit rounding. Fractional Quote lines remain outstanding.
 - The UI does not calculate prices or claim stock, booking, delivery, asset or workforce commitment.
 
 ### Forbidden side effects

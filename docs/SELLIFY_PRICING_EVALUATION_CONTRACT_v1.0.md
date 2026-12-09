@@ -41,12 +41,13 @@ These are distinct current paths. The unified evaluator must preserve the tier a
 
 ### 2.3 Quantity and money
 
-- POS order-line validation accepts fractional quantities when the submitted unit and precision match the seller's Catalog item. Its current validation uses floating-point scaling/tolerance.
-- Offering Composition currently uses a separate BigInt-based scaled-integer quantity parser.
-- Quote items currently store integer `quantity`; fractional Catalog quantities are not represented in the Quote line schema.
-- Money is represented in integer minor units. The shared evaluator must retain this invariant and must not use floating-point money.
+- `backend/lib/quantity.js` is now the shared exact scaled-integer quantity contract used by Offering Composition and POS order-line validation.
+- Decimal-string inputs are parsed without floating-point conversion; excess fractional digits are accepted only when they are trailing zeroes. Numeric POS inputs normalize only harmless IEEE-754 representation noise within the existing 1e-8 step tolerance.
+- POS order JSON now retains `quantity_units` as a decimal string alongside the display-compatible `qty`, Catalog unit and `quantity_precision`.
+- POS line totals use exact BigInt multiplication and half-up rounding in integer minor units; money is never calculated with floating-point arithmetic.
+- Quote items still store integer `quantity`; fractional Catalog quantities are not yet represented in the Quote line schema.
 
-The quantity parsers should be consolidated into one shared exact scaled-integer utility before extending Quote/Offering pricing.
+This removes the duplicate Offering/POS quantity parsers. The Quote line schema remains the next quantity-compatibility gap.
 
 ## 3. Pricing inputs and evaluation context
 
@@ -183,7 +184,7 @@ It returns an evaluation result. Commerce owns the accepted commercial record; o
 
 ## 12. Implementation sequence
 
-1. Add the shared exact quantity utility and reuse it in POS order validation and Offering Composition.
+1. Add the shared exact quantity utility and reuse it in POS order validation and Offering Composition. **Implemented in the current quantity-foundation change; Quote quantity extension remains open.**
 2. Add versioned server Pricing policy storage for customer tiers and unit-aware quantity rules; preserve current customer/product fixed rules with immutable provenance.
 3. Add canonical B2B local-account → business-customer linking and migrate local tier/volume configuration safely.
 4. Implement one server evaluator and use it in Quote creation and POS order sync/review.
