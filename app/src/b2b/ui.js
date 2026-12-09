@@ -387,12 +387,13 @@ export function onWholesaleToggle(checked) {
 export function renderVolumeDiscountSettings() {
   const container = document.getElementById('volumeDiscountList');
   if (!container) return;
+  const legacyNotice = '<div class="hint" role="note">Legacy rules below are global quantity thresholds without Product or unit scope. They are preserved locally and are not eligible for server-side Product/unit pricing until explicitly reviewed and recreated with a canonical Product and matching unit.</div>';
   if (volumeDiscountTiers.length === 0) {
-    container.innerHTML = `<div class="hint">No quantity breaks yet — add one below (e.g. 10+ units, 5% off).</div>`;
+    container.innerHTML = legacyNotice + `<div class="hint">No legacy quantity breaks yet.</div>`;
     return;
   }
   const sorted = [...volumeDiscountTiers].sort((a, b) => a.minQty - b.minQty);
-  container.innerHTML = sorted.map(tier => {
+  container.innerHTML = legacyNotice + sorted.map(tier => {
     const idx = volumeDiscountTiers.indexOf(tier);
     return `
     <div class="paymethod-row">
