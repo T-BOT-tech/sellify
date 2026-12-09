@@ -3687,7 +3687,7 @@ if (!applied.includes(39)) {
 
   // Phase 22 — versioned commercial Offering Composition over canonical Catalog references.
   if (!applied.includes(86)) {
-    db.exec(\`
+    db.exec(`
       CREATE TABLE IF NOT EXISTS offerings (
         id TEXT PRIMARY KEY,
         organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -3825,7 +3825,7 @@ if (!applied.includes(39)) {
       BEFORE DELETE ON offering_versions
       WHEN OLD.status <> 'DRAFT'
       BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
-    \`);
+    `);
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(86, nowIso());
   }
 
