@@ -12091,7 +12091,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
   const organizationId = String(order.tenant_organization_id || '');
   if (organizationId !== String(tenant.organization_id)) throw Object.assign(new Error('Order organization mismatch'), { statusCode: 403 });
   const normalizedAction = String(action || '').trim().toUpperCase();
-  if (!['CANCELLED', 'FAILED'].includes(normalizedAction)) assertOrderPricingReadyForExecution(order, 'delivery assignment');
+  if (!['CANCELLED', 'FAILED', 'REASSIGN_EXCEPTION'].includes(normalizedAction)) assertOrderPricingReadyForExecution(order, 'delivery assignment');
   const targetCourierId = String(input.courierUserId || input.courier_user_id || '').trim();
   const exceptionReason = String(input.reason || input.exceptionReason || input.exception_reason || '').trim().slice(0, 500);
   const commandKey = String(input.idempotencyKey || input.idempotency_key || '').trim();
