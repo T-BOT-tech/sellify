@@ -1338,6 +1338,9 @@
     <input type="tel" id="accountEditPhone" placeholder="e.g. 0911 234 567">
     <label data-i18n="accountPricingTier">Pricing tier</label>
     <select id="accountEditTier" style="width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-size:14px; background: var(--surface);"></select>
+    <label for="accountEditCanonicalCustomer">Canonical business customer (optional)</label>
+    <select id="accountEditCanonicalCustomer" style="width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-size:14px; background: var(--surface);" disabled><option value="">Sign in to load business customers</option></select>
+    <div class="hint">Explicitly links this local B2B account to an organization-owned business Customer. Names are never matched automatically.</div>
     <label data-i18n="accountNotes">Notes</label>
     <input type="text" id="accountEditNotes" placeholder="e.g. Delivers Mon/Thu, pays by bank transfer">
     <div style="display:flex; gap:8px; margin-top:16px;">
