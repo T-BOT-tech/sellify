@@ -56,11 +56,19 @@ export function checkoutTelegramWebApp() {
     const p = products.find(p => p.id === id);
     if (!p) return null;
     const note = currentOrderNotes[id];
-    return { id: p.id, name: note ? `${p.name} (${note})` : p.name, qty, price: effectiveUnitPrice(p, qty), item_type: p.item_type === 'service' ? 'service' : 'product' };
+    return {
+      id: p.id,
+      name: note ? `${p.name} (${note})` : p.name,
+      qty,
+      price: effectiveUnitPrice(p, qty),
+      unit: p.unit || undefined,
+      quantity_precision: Number.isInteger(Number(p.quantity_precision)) ? Number(p.quantity_precision) : 0,
+      item_type: p.item_type === 'service' ? 'service' : 'product',
+    };
   }).filter(Boolean);
   if (items.length === 0) return;
 
-  const total = items.reduce((sum, i) => sum + i.qty * i.price, 0);
+  const total = items.reduce((sum, i) => sum + Math.round(i.qty * i.price), 0);
   const custNameInput = document.getElementById('custName').value.trim();
   const profile = getActivePlatform().getCustomerProfile();
   const custName = custNameInput || (profile && profile.name) || 'Telegram Customer';
@@ -135,7 +143,15 @@ export function saveOrder(payMethodId, proofMeta) {
     const p = products.find(p => p.id === id);
     if (!p) return null; // product may have been removed (e.g. by a catalog sync) since it was added to the cart
     const note = currentOrderNotes[id];
-    return { id: p.id, name: note ? `${p.name} (${note})` : p.name, qty, price: effectiveUnitPrice(p, qty), item_type: p.item_type === 'service' ? 'service' : 'product' };
+    return {
+      id: p.id,
+      name: note ? `${p.name} (${note})` : p.name,
+      qty,
+      price: effectiveUnitPrice(p, qty),
+      unit: p.unit || undefined,
+      quantity_precision: Number.isInteger(Number(p.quantity_precision)) ? Number(p.quantity_precision) : 0,
+      item_type: p.item_type === 'service' ? 'service' : 'product',
+    };
   }).filter(Boolean);
   if (items.length === 0) return;
 
@@ -149,7 +165,7 @@ export function saveOrder(payMethodId, proofMeta) {
     return;
   }
 
-  const total = items.reduce((sum, i) => sum + i.qty * i.price, 0);
+  const total = items.reduce((sum, i) => sum + Math.round(i.qty * i.price), 0);
 
   let cashTendered = null;
   let changeDue = null;

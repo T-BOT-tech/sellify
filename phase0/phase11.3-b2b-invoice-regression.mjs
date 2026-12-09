@@ -11,6 +11,7 @@ const authz = await import('../backend/lib/authorization.js');
 const user = await store.getOrCreateUserByTelegram(`tg-${Date.now()}`, 'Invoice Test');
 const tenant = await store.createTenantForUser({ userId: user.id, sellerName: 'Invoice Test', country: 'ET', currency: 'ETB', timezone: 'Africa/Addis_Ababa' });
 const chatId = tenant.chatId;
+await store.saveCatalog(chatId, [{ id: 'p1', name: 'Invoice Product', price: 250, currency: 'ETB' }]);
 const customer = await store.upsertCustomer(chatId, { id: `business-${Date.now()}`, customerType: 'business', name: 'Invoice Buyer' });
 const terms = await store.createCreditTerms(chatId, { customerId: customer.id, creditLimitMinor: 100000, paymentDueDays: 30, requiresPo: false }, { userId: user.id });
 await store.transitionCreditTerms(chatId, terms.id, 'APPROVED', { userId: user.id });

@@ -12,6 +12,10 @@ const authz = await import('../backend/lib/authorization.js');
 const user = await store.getOrCreateUserByTelegram(`tg-${Date.now()}`, 'Credit Test');
 const tenant = await store.createTenantForUser({ userId: user.id, sellerName: 'Credit Test', country: 'ET', currency: 'ETB' });
 const chatId = tenant.chatId;
+await store.saveCatalog(chatId, [
+  { id: 'race-a', name: 'Race A', price: 6000, currency: 'ETB' },
+  { id: 'race-b', name: 'Race B', price: 6000, currency: 'ETB' },
+]);
 
 const business = await store.upsertCustomer(chatId, { id: `business-${Date.now()}`, customerType: 'business', name: 'Credit Buyer' });
 const retail = await store.upsertCustomer(chatId, { id: `retail-${Date.now()}`, customerType: 'retail', name: 'Retail Buyer' });

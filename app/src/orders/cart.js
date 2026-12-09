@@ -100,7 +100,7 @@ export function updateChangeDisplay() {
     return p ? { qty, price: effectiveUnitPrice(p, qty) } : null;
   }).filter(Boolean);
 
-  const total = items.reduce((sum, i) => sum + i.qty * i.price, 0);
+  const total = items.reduce((sum, i) => sum + Math.round(i.qty * i.price), 0);
 
   if (currentTenderedAmount === null || isNaN(currentTenderedAmount)) {
     container.innerHTML = '';
@@ -127,7 +127,11 @@ export function updateChangeDisplay() {
 }
 
 export function changeQty(productId, delta) {
-  const newQty = Math.max(0, (currentOrder[productId] || 0) + delta);
+  const product = products.find(p => p.id === productId);
+  const precision = Number.isInteger(Number(product?.quantity_precision)) && Number(product.quantity_precision) >= 0
+    ? Math.min(6, Number(product.quantity_precision)) : 0;
+  const step = 1 / (10 ** precision);
+  const newQty = Math.max(0, Number(((currentOrder[productId] || 0) + delta * step).toFixed(precision)));
   if (newQty === 0) { delete currentOrder[productId]; delete currentOrderNotes[productId]; }
   else currentOrder[productId] = newQty;
   patchProductCard(productId);
@@ -154,7 +158,7 @@ export function updateOrderSummary() {
     updateCartStickyBar(0, 0);
     return;
   }
-  const total = items.reduce((sum, i) => sum + i.qty * i.price, 0);
+  const total = items.reduce((sum, i) => sum + Math.round(i.qty * i.price), 0);
   const totalItemCount = items.reduce((sum, i) => sum + i.qty, 0);
   updateCartStickyBar(totalItemCount, total);
   // Phase 4: currentTenderedAmount is stored in minor units; the input
@@ -173,7 +177,7 @@ export function updateOrderSummary() {
 
   summary.style.display = 'block';
   summary.innerHTML = items.map(i =>
-    `<div class="item-row" style="display:flex;justify-content:space-between;"><span>${i.qty} × ${escapeHtml(i.name)}</span><span>${CS()}${formatMoney(i.qty * i.price)}</span></div>`
+    `<div class="item-row" style="display:flex;justify-content:space-between;"><span>${i.qty} × ${escapeHtml(i.name)}</span><span>${CS()}${formatMoney(Math.round(i.qty * i.price))}</span></div>`
   ).join('') +
   `<div class="total-row"><span>${t('total')}</span><span>${CS()}${formatMoney(total)}</span></div>` +
   `<div class="cash-calc">
