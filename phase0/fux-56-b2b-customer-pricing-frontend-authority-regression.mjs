@@ -39,3 +39,13 @@ assert(b2bUi.includes('customer_id: canonicalCustomerId'), 'B2B account mapping 
 assert(b2bUi.includes('accountCustomerOptionsReady'), 'failed customer loading must preserve an existing link rather than silently clear it');
 assert(b2bUi.includes("String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token"), 'customer lookup must reject stale tenant/session responses');
 assert(html.includes('accountEditCanonicalCustomer'), 'account editor HTML must include the canonical customer selector');
+
+// Initial server tier bootstrap is deliberately one-way and concurrency-safe:
+// it seeds only an empty server configuration, carries explicit canonical
+// customer links, and does not migrate unit-agnostic legacy quantity breaks.
+assert(b2bUi.includes('initializeServerB2BPricingTiers'), 'B2B settings must expose the server tier initialization workflow');
+assert(b2bUi.includes("remote.rowVersion !== 0"), 'initialization must refuse to overwrite an existing server pricing configuration');
+assert(b2bUi.includes('expectedVersion: remote.rowVersion'), 'initialization must use optimistic row-version concurrency');
+assert(b2bUi.includes('customerTierAssignments: assignments'), 'initialization must carry only explicit canonical customer assignments');
+assert(b2bUi.includes('volumeDiscountRules: []'), 'legacy unit-agnostic quantity breaks must not be activated on the server');
+assert(b2bUi.includes('Product/unit scope'), 'the UI must explain why legacy quantity breaks are retained for a later unit-aware migration');
