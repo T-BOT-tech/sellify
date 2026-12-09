@@ -194,3 +194,10 @@ It returns an evaluation result. Commerce owns the accepted commercial record; o
 8. Connect component traceability and operational requests only after Order acceptance.
 
 **Completion status:** This document defines the next Pricing implementation contract. It does not claim that the unified evaluator, server tier/volume policy, local-account mapping, tax/charge rules, or Quote/Order integration already exist.
+
+
+## Product- and unit-scoped volume discount rules (migration 88)
+
+Volume discount rules are scoped to a canonical tenant Catalog Product (`productId`) and its canonical Catalog unit (`unitCode`). The backend rejects missing Product/unit scope, Products outside the tenant catalog, and unit values that do not match the Product's stored `unit`. Any pricing evaluator must match a rule to the same canonical Product and unit as the order line; cross-unit aggregation is invalid. This migration establishes the data contract but does not yet activate or change POS/Quote evaluation.
+
+Migration 88 adds nullable `product_id` and `unit_code` columns without rewriting existing rows. Existing unscoped rules remain visible as legacy records and must not be applied. Replacing a pricing configuration while legacy rows exist is blocked unless the caller explicitly sets `acknowledgeLegacyVolumeRuleRetirement: true`; review and explicit retirement are required before those rows can be discarded. This schema/API change does not by itself activate volume discounts in POS or Quotes.

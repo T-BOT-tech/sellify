@@ -3889,6 +3889,18 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(87, nowIso());
   }
 
+  // Phase 4C — Product- and unit-scoped B2B volume rules. Legacy global
+  // thresholds remain readable but cannot be applied to an order line.
+  if (!applied.includes(88)) {
+    db.exec(`
+      ALTER TABLE volume_discount_rules ADD COLUMN product_id TEXT;
+      ALTER TABLE volume_discount_rules ADD COLUMN unit_code TEXT;
+      CREATE INDEX IF NOT EXISTS idx_volume_discount_rules_product_unit
+        ON volume_discount_rules(organization_id, product_id, unit_code, status, min_qty DESC);
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(88, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -5521,7 +5533,8 @@ function pricingTierFromRow(row) {
 function volumeDiscountRuleFromRow(row) {
   if (!row) return null;
   return {
-    id: row.id, minQty: Number(row.min_qty), discountPct: Number(row.discount_pct),
+    id: row.id, productId: row.product_id || null, unitCode: row.unit_code || null,
+    minQty: Number(row.min_qty), discountPct: Number(row.discount_pct),
     status: row.status, displayOrder: Number(row.display_order || 0),
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
@@ -5600,21 +5613,40 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
   for (let index = 0; index < rawVolumeRules.length; index += 1) {
     const raw = rawVolumeRules[index] || {};
     const id = String(raw.id || '').trim();
+    const productId = String(raw.productId ?? raw.product_id ?? '').trim();
+    const unitCode = String(raw.unitCode ?? raw.unit_code ?? '').trim();
     const minQty = Number(raw.minQty ?? raw.min_qty);
     const discountPct = Number(raw.discountPct ?? raw.discount_pct);
     const status = String(raw.status || 'active').trim().toLowerCase();
     const displayOrder = Number(raw.displayOrder ?? raw.display_order ?? index);
-    if (!id || id.length > 128 || volumeIds.has(id)
+    if (!id || id.length > 128 || volumeIds.has(id) || !productId || productId.length > 128
+      || !unitCode || unitCode.length > 40
       || !Number.isSafeInteger(minQty) || minQty <= 0
       || !Number.isFinite(discountPct) || discountPct < 0 || discountPct > 100
       || !['active','inactive'].includes(status)
       || !Number.isInteger(displayOrder) || displayOrder < 0) {
-      throw Object.assign(new Error('A volume discount rule has invalid fields'), {
+      throw Object.assign(new Error('A volume discount rule must have a valid Product and unit scope'), {
         statusCode: 400, code: 'VOLUME_DISCOUNT_RULE_INVALID',
       });
     }
+    const productRow = db.prepare(
+      'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
+    ).get(String(chatId), productId);
+    if (!productRow) {
+      throw Object.assign(new Error('Volume discount Product was not found in this tenant catalog'), {
+        statusCode: 404, code: 'VOLUME_DISCOUNT_PRODUCT_NOT_FOUND',
+      });
+    }
+    let product;
+    try { product = JSON.parse(productRow.product_json || '{}'); } catch { product = {}; }
+    const canonicalUnit = String(product.unit || '').trim();
+    if (!canonicalUnit || canonicalUnit.toLowerCase() !== unitCode.toLowerCase()) {
+      throw Object.assign(new Error('Volume discount unit must match the canonical Catalog Product unit'), {
+        statusCode: 409, code: 'VOLUME_DISCOUNT_UNIT_MISMATCH',
+      });
+    }
     volumeIds.add(id);
-    volumeRules.push({ id, minQty, discountPct, status, displayOrder });
+    volumeRules.push({ id, productId, unitCode: canonicalUnit, minQty, discountPct, status, displayOrder });
   }
 
   const assignments = [];
@@ -5639,6 +5671,15 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
       'SELECT row_version FROM pricing_settings WHERE organization_id = ?'
     ).get(organizationId);
     const currentVersion = Number(current?.row_version || 0);
+    const legacyVolumeRules = db.prepare(
+      'SELECT COUNT(*) AS count FROM volume_discount_rules WHERE organization_id = ? AND (product_id IS NULL OR unit_code IS NULL)'
+    ).get(organizationId).count;
+    if (legacyVolumeRules > 0 && input.acknowledgeLegacyVolumeRuleRetirement !== true) {
+      throw Object.assign(new Error('Legacy unscoped volume rules must be explicitly reviewed before replacing pricing configuration'), {
+        statusCode: 409, code: 'LEGACY_VOLUME_RULES_REQUIRE_REVIEW',
+        details: { legacyVolumeRuleCount: Number(legacyVolumeRules) },
+      });
+    }
     if (currentVersion !== expectedVersion) {
       throw Object.assign(new Error('Pricing configuration changed; reload before saving'), {
         statusCode: 409, code: 'PRICING_CONFIG_VERSION_CONFLICT',
@@ -5661,11 +5702,12 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
     }
     const insertVolumeRule = db.prepare(`
       INSERT INTO volume_discount_rules
-        (organization_id, id, min_qty, discount_pct, status, display_order, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (organization_id, id, product_id, unit_code, min_qty, discount_pct, status, display_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const rule of volumeRules) {
-      insertVolumeRule.run(organizationId, rule.id, rule.minQty, rule.discountPct, rule.status, rule.displayOrder, now, now);
+      insertVolumeRule.run(organizationId, rule.id, rule.productId, rule.unitCode,
+        rule.minQty, rule.discountPct, rule.status, rule.displayOrder, now, now);
     }
     const insertAssignment = db.prepare(`
       INSERT INTO customer_pricing_tier_assignments

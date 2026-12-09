@@ -38,6 +38,14 @@ const retail = await upsertCustomer(tenant.chatId, {
   customerType: 'retail',
 });
 
+const productId = 'pricing-product-' + suffix;
+db.prepare(`INSERT INTO catalog_products
+  (chat_id, product_id, product_json, price_minor, stock, marketplace_listed, updated_at, stock_revision, currency)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+  tenant.chatId, productId, JSON.stringify({ id: productId, name: 'Coffee', unit: 'kg', quantity_precision: 3 }),
+  100, 100, 0, new Date().toISOString(), 0, 'ETB'
+);
+
 const empty = await getB2BPricingConfiguration(tenant.chatId);
 assert.equal(empty.organizationId, tenantRow.organization_id);
 assert.equal(empty.rowVersion, 0);
@@ -54,8 +62,8 @@ const saved = await upsertB2BPricingConfiguration(tenant.chatId, {
     { id: 'wholesale-b', name: 'Wholesale B', discountPct: 20, displayOrder: 1 },
   ],
   volumeDiscountRules: [
-    { id: 'volume-10', minQty: 10, discountPct: 5, displayOrder: 0 },
-    { id: 'volume-50', minQty: 50, discountPct: 8, displayOrder: 1 },
+    { id: 'volume-10', productId, unitCode: 'kg', minQty: 10, discountPct: 5, displayOrder: 0 },
+    { id: 'volume-50', productId, unitCode: 'kg', minQty: 50, discountPct: 8, displayOrder: 1 },
   ],
   customerTierAssignments: [
     { customerId: business.id, pricingTierId: 'wholesale-a' },
@@ -66,6 +74,17 @@ assert.equal(saved.rowVersion, 1);
 assert.equal(saved.volumeDiscountsEnabled, true);
 assert.deepEqual(saved.pricingTiers.map(tier => tier.id), ['wholesale-a', 'wholesale-b']);
 assert.deepEqual(saved.volumeDiscountRules.map(rule => rule.id), ['volume-50', 'volume-10']);
+assert.ok(saved.volumeDiscountRules.every(rule => rule.productId === productId && rule.unitCode === 'kg'));
+
+await assert.rejects(
+  () => upsertB2BPricingConfiguration(tenant.chatId, {
+    expectedVersion: 1, volumeDiscountsEnabled: true,
+    pricingTiers: saved.pricingTiers,
+    volumeDiscountRules: [{ id: 'wrong-unit', productId, unitCode: 'liter', minQty: 10, discountPct: 5 }],
+    customerTierAssignments: saved.customerTierAssignments,
+  }, actor),
+  error => error?.code === 'VOLUME_DISCOUNT_UNIT_MISMATCH' && error?.statusCode === 409
+);
 assert.deepEqual(saved.customerTierAssignments.map(item => [item.customerId, item.pricingTierId]), [
   [business.id, 'wholesale-a'],
 ]);
