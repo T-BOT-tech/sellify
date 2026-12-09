@@ -28,3 +28,14 @@ assert(store.includes('customer_pricing_rules') && store.includes('upsertCustome
 assert(store.includes('assertBusinessCustomer'), 'backend must validate canonical business customer identity');
 
 console.log('FUX-56 canonical B2B customer pricing frontend authority regression: PASS');
+
+
+// Legacy B2B account mapping is explicit and distinct from customer-pricing IDs.
+const b2bUi = fs.readFileSync('app/src/b2b/ui.js', 'utf8');
+assert(b2bUi.includes('accountEditCanonicalCustomer'), 'B2B account editor must expose an explicit canonical Customer link');
+assert(b2bUi.includes('/customers?status=active&limit=200'), 'B2B account mapping must load active tenant-scoped customers');
+assert(b2bUi.includes("customerType || customer?.customer_type"), 'B2B account mapping must restrict choices to business Customers');
+assert(b2bUi.includes('customer_id: canonicalCustomerId'), 'B2B account mapping must persist canonical customer IDs on local accounts');
+assert(b2bUi.includes('accountCustomerOptionsReady'), 'failed customer loading must preserve an existing link rather than silently clear it');
+assert(b2bUi.includes("String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token"), 'customer lookup must reject stale tenant/session responses');
+assert(html.includes('accountEditCanonicalCustomer'), 'account editor HTML must include the canonical customer selector');
