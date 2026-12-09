@@ -67,7 +67,7 @@ function seedDelivery(orderId, locationId, assignmentId, assignmentKey) {
     VALUES (?,?,?,?,?,?,?,1)
   `).run(
     tenant.chatId, `local-${orderId}`, orderId,
-    JSON.stringify({ fulfillment_type: 'delivery', items: [], delivery_address: { locationId } }),
+    JSON.stringify({ fulfillment_type: 'delivery', items: [], delivery_address: { locationId }, pricing_review: { schema_version: 1, status: 'APPROVED', source: 'CLIENT_REPORTED', verification_state: 'REVIEW_APPROVED', decision: 'ACCEPT_AS_SUBMITTED', reviewed_by: String(owner.id), reviewed_at: now, reason: 'Approved for courier authorization regression.' } }),
     0, Date.now(), 'pending',
   );
   db.prepare(`
