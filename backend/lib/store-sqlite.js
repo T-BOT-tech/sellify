@@ -11027,7 +11027,8 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
     assertLogisticsSchedulingAuthorization(actor, organizationId, locationId, 'logistics:scheduling:request');
 
     // A durable replay represents a command that already passed readiness.
-    // Enforce current readiness only for a new assignment, not for a retry.
+    // Enforce current commercial and service readiness only for a new assignment.
+    assertOrderPricingReadyForExecution(freshOrder, 'creating a delivery assignment');
     assertServiceDeliveryReadyForExecution(freshOrder);
     // Service request readiness is the primary gate for parcel requests; once
     // ready, retain the canonical delivery-type guard before mutating assignment.
