@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,7 +96,13 @@ await assert.rejects(
 );
 
 await rm(tmp, { recursive: true, force: true });
-await import('./b2b-pricing-config-regression.mjs');
-await import('./b2b-pricing-config-http-regression.mjs');
+for (const script of ['b2b-pricing-config-regression.mjs', 'b2b-pricing-config-http-regression.mjs']) {
+  const result = spawnSync(process.execPath, [path.join('phase0', script)], {
+    cwd: process.cwd(), env: process.env, encoding: 'utf8',
+  });
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  assert.equal(result.status, 0, script + ' failed: ' + (result.stderr || result.stdout));
+}
 
 console.log('Phase 11.3 B2B Custom Pricing Regression: PASS');

@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
-import {
-  getDatabaseForTests,
-  getOrCreateUserByTelegram,
-  createTenantForUser,
-  upsertCustomer,
-  getB2BPricingConfiguration,
-  upsertB2BPricingConfiguration,
-} from '../backend/lib/store-sqlite.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const dataDir = await mkdtemp(path.join(os.tmpdir(), 'sellify-pricing-config-store-'));
+process.env.SELLIFY_DATA_DIR = dataDir;
+process.env.SELLIFY_DB_PATH = path.join(dataDir, 'test.sqlite');
+process.env.SELLIFY_BACKUP_DIR = path.join(dataDir, 'backups');
+
+const store = await import('../backend/lib/store-sqlite.js');
+const {
+  getDatabaseForTests, getOrCreateUserByTelegram, createTenantForUser,
+  upsertCustomer, getB2BPricingConfiguration, upsertB2BPricingConfiguration,
+} = store;
 
 const db = getDatabaseForTests();
 const suffix = String(Date.now());
@@ -157,3 +163,4 @@ assert.equal(afterAuditFailure.pricingTiers.length, 2);
 assert.equal(afterAuditFailure.customerTierAssignments.length, 1);
 
 console.log('Canonical B2B Pricing Configuration Regression: PASS');
+await rm(dataDir, { recursive: true, force: true });

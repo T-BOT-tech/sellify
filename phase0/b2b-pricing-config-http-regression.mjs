@@ -5,6 +5,7 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { once } from 'node:events';
 
 const dataDir = await mkdtemp(path.join(tmpdir(), 'sellify-pricing-config-http-'));
 const port = await new Promise((resolve, reject) => {
@@ -15,6 +16,9 @@ const port = await new Promise((resolve, reject) => {
     probe.close(error => error ? reject(error) : resolve(value));
   });
 });
+process.env.SELLIFY_DATA_DIR = dataDir;
+process.env.SELLIFY_DB_PATH = path.join(dataDir, 'test.sqlite');
+process.env.SELLIFY_BACKUP_DIR = path.join(dataDir, 'backups');
 const env = {
   ...process.env,
   PORT: String(port),
@@ -146,6 +150,10 @@ try {
 
   console.log('B2B Pricing Configuration HTTP authorization and tenant isolation regression: PASS');
 } finally {
-  child.kill('SIGTERM');
+  if (child.exitCode === null) {
+    const exited = once(child, 'exit');
+    child.kill('SIGTERM');
+    await exited;
+  }
   await rm(dataDir, { recursive: true, force: true });
 }
