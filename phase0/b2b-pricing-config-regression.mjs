@@ -133,12 +133,12 @@ await assert.rejects(
   error => error?.code === 'CUSTOMER_NOT_FOUND' && error?.statusCode === 404
 );
 
-db.exec(\`
+db.exec(`
   CREATE TRIGGER fail_pricing_config_audit
   BEFORE INSERT ON audit_events
   WHEN NEW.action = 'b2b.pricing-config.updated'
   BEGIN SELECT RAISE(ABORT, 'injected pricing configuration audit failure'); END;
-\`);
+`);
 await assert.rejects(
   () => upsertB2BPricingConfiguration(tenant.chatId, {
     expectedVersion: 1,
