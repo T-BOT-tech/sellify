@@ -3830,6 +3830,57 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(86, nowIso());
   }
 
+  // Phase 4B — canonical organization-scoped B2B tier and volume pricing.
+  if (!applied.includes(87)) {
+    db.exec(\`
+      CREATE TABLE IF NOT EXISTS pricing_tiers (
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        discount_pct REAL NOT NULL CHECK (discount_pct >= 0 AND discount_pct <= 100),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
+        display_order INTEGER NOT NULL DEFAULT 0 CHECK (display_order >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (organization_id, id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_pricing_tiers_org_status_order
+        ON pricing_tiers(organization_id, status, display_order, id);
+      CREATE TABLE IF NOT EXISTS volume_discount_rules (
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        min_qty INTEGER NOT NULL CHECK (min_qty > 0),
+        discount_pct REAL NOT NULL CHECK (discount_pct >= 0 AND discount_pct <= 100),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
+        display_order INTEGER NOT NULL DEFAULT 0 CHECK (display_order >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (organization_id, id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_volume_discount_rules_org_status_order
+        ON volume_discount_rules(organization_id, status, min_qty DESC, display_order, id);
+      CREATE TABLE IF NOT EXISTS customer_pricing_tier_assignments (
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+        pricing_tier_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (organization_id, customer_id),
+        FOREIGN KEY (organization_id, pricing_tier_id)
+          REFERENCES pricing_tiers(organization_id, id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_customer_pricing_tier_assignments_org_tier
+        ON customer_pricing_tier_assignments(organization_id, pricing_tier_id);
+      CREATE TABLE IF NOT EXISTS pricing_settings (
+        organization_id TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+        volume_discounts_enabled INTEGER NOT NULL DEFAULT 0 CHECK (volume_discounts_enabled IN (0,1)),
+        row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version > 0),
+        updated_at TEXT NOT NULL
+      );
+    \`);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(87, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -5448,6 +5499,192 @@ export async function updateCustomerPricing(chatId, pricingId, input = {}, actor
   const current = await getCustomerPricing(chatId, pricingId);
   if (!current) throw Object.assign(new Error('Custom pricing rule not found'), { statusCode: 404, code: 'CUSTOM_PRICING_NOT_FOUND' });
   return upsertCustomerPricing(chatId, { ...input, id: current.id, customerId: current.customerId, productId: current.productId }, actor);
+}
+
+function pricingTierFromRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id, name: row.name, discountPct: Number(row.discount_pct),
+    status: row.status, displayOrder: Number(row.display_order || 0),
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+function volumeDiscountRuleFromRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id, minQty: Number(row.min_qty), discountPct: Number(row.discount_pct),
+    status: row.status, displayOrder: Number(row.display_order || 0),
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+export async function getB2BPricingConfiguration(chatId) {
+  const organizationId = await tenantOrganizationId(chatId);
+  const settings = db.prepare('SELECT * FROM pricing_settings WHERE organization_id = ?').get(organizationId);
+  const pricingTiers = db.prepare(
+    'SELECT * FROM pricing_tiers WHERE organization_id = ? ORDER BY display_order, id'
+  ).all(organizationId).map(pricingTierFromRow);
+  const volumeDiscountRules = db.prepare(
+    'SELECT * FROM volume_discount_rules WHERE organization_id = ? ORDER BY min_qty DESC, display_order, id'
+  ).all(organizationId).map(volumeDiscountRuleFromRow);
+  const customerTierAssignments = db.prepare(
+    'SELECT customer_id, pricing_tier_id, created_at, updated_at FROM customer_pricing_tier_assignments WHERE organization_id = ? ORDER BY customer_id'
+  ).all(organizationId).map(row => ({
+    customerId: row.customer_id, pricingTierId: row.pricing_tier_id,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  }));
+  return {
+    organizationId,
+    rowVersion: Number(settings?.row_version || 0),
+    volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
+    pricingTiers, volumeDiscountRules, customerTierAssignments,
+  };
+}
+
+export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = null) {
+  input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const organizationId = await tenantOrganizationId(chatId);
+  const expectedVersion = Number(input.expectedVersion ?? input.expected_version ?? 0);
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+    throw Object.assign(new Error('expectedVersion must be a non-negative integer'), {
+      statusCode: 400, code: 'PRICING_CONFIG_VERSION_REQUIRED',
+    });
+  }
+  if (typeof input.volumeDiscountsEnabled !== 'boolean') {
+    throw Object.assign(new Error('volumeDiscountsEnabled must be a boolean'), {
+      statusCode: 400, code: 'PRICING_CONFIG_INVALID',
+    });
+  }
+  const rawTiers = Array.isArray(input.pricingTiers) ? input.pricingTiers : null;
+  const rawVolumeRules = Array.isArray(input.volumeDiscountRules) ? input.volumeDiscountRules : null;
+  const rawAssignments = Array.isArray(input.customerTierAssignments) ? input.customerTierAssignments : null;
+  if (!rawTiers || rawTiers.length > 100 || !rawVolumeRules || rawVolumeRules.length > 100
+    || !rawAssignments || rawAssignments.length > 2000) {
+    throw Object.assign(new Error('Pricing configuration arrays are missing or exceed their limits'), {
+      statusCode: 400, code: 'PRICING_CONFIG_INVALID',
+    });
+  }
+
+  const tiers = [];
+  const tierIds = new Set();
+  for (let index = 0; index < rawTiers.length; index += 1) {
+    const raw = rawTiers[index] || {};
+    const id = String(raw.id || '').trim();
+    const name = String(raw.name || '').trim();
+    const discountPct = Number(raw.discountPct ?? raw.discount_pct);
+    const status = String(raw.status || 'active').trim().toLowerCase();
+    const displayOrder = Number(raw.displayOrder ?? raw.display_order ?? index);
+    if (!id || id.length > 128 || tierIds.has(id) || !name || name.length > 200
+      || !Number.isFinite(discountPct) || discountPct < 0 || discountPct > 100
+      || !['active','inactive'].includes(status)
+      || !Number.isInteger(displayOrder) || displayOrder < 0) {
+      throw Object.assign(new Error('A pricing tier has invalid fields'), {
+        statusCode: 400, code: 'PRICING_TIER_INVALID',
+      });
+    }
+    tierIds.add(id);
+    tiers.push({ id, name, discountPct, status, displayOrder });
+  }
+
+  const volumeRules = [];
+  const volumeIds = new Set();
+  for (let index = 0; index < rawVolumeRules.length; index += 1) {
+    const raw = rawVolumeRules[index] || {};
+    const id = String(raw.id || '').trim();
+    const minQty = Number(raw.minQty ?? raw.min_qty);
+    const discountPct = Number(raw.discountPct ?? raw.discount_pct);
+    const status = String(raw.status || 'active').trim().toLowerCase();
+    const displayOrder = Number(raw.displayOrder ?? raw.display_order ?? index);
+    if (!id || id.length > 128 || volumeIds.has(id)
+      || !Number.isSafeInteger(minQty) || minQty <= 0
+      || !Number.isFinite(discountPct) || discountPct < 0 || discountPct > 100
+      || !['active','inactive'].includes(status)
+      || !Number.isInteger(displayOrder) || displayOrder < 0) {
+      throw Object.assign(new Error('A volume discount rule has invalid fields'), {
+        statusCode: 400, code: 'VOLUME_DISCOUNT_RULE_INVALID',
+      });
+    }
+    volumeIds.add(id);
+    volumeRules.push({ id, minQty, discountPct, status, displayOrder });
+  }
+
+  const assignments = [];
+  const assignedCustomers = new Set();
+  for (const raw of rawAssignments) {
+    const customerId = String(raw?.customerId ?? raw?.customer_id ?? '').trim();
+    const pricingTierId = String(raw?.pricingTierId ?? raw?.pricing_tier_id ?? '').trim();
+    if (!customerId || !pricingTierId || assignedCustomers.has(customerId) || !tierIds.has(pricingTierId)) {
+      throw Object.assign(new Error('Customer tier assignment is invalid or duplicated'), {
+        statusCode: 400, code: 'CUSTOMER_PRICING_TIER_ASSIGNMENT_INVALID',
+      });
+    }
+    assertBusinessCustomer(organizationId, customerId);
+    assignedCustomers.add(customerId);
+    assignments.push({ customerId, pricingTierId });
+  }
+
+  const ownsTransaction = !db.isTransaction;
+  if (ownsTransaction) db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = db.prepare(
+      'SELECT row_version FROM pricing_settings WHERE organization_id = ?'
+    ).get(organizationId);
+    const currentVersion = Number(current?.row_version || 0);
+    if (currentVersion !== expectedVersion) {
+      throw Object.assign(new Error('Pricing configuration changed; reload before saving'), {
+        statusCode: 409, code: 'PRICING_CONFIG_VERSION_CONFLICT',
+        details: { expectedVersion, currentVersion },
+      });
+    }
+    const nextVersion = currentVersion + 1;
+    const now = nowIso();
+    db.prepare('DELETE FROM customer_pricing_tier_assignments WHERE organization_id = ?').run(organizationId);
+    db.prepare('DELETE FROM volume_discount_rules WHERE organization_id = ?').run(organizationId);
+    db.prepare('DELETE FROM pricing_tiers WHERE organization_id = ?').run(organizationId);
+
+    const insertTier = db.prepare(\`
+      INSERT INTO pricing_tiers
+        (organization_id, id, name, discount_pct, status, display_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    \`);
+    for (const tier of tiers) {
+      insertTier.run(organizationId, tier.id, tier.name, tier.discountPct, tier.status, tier.displayOrder, now, now);
+    }
+    const insertVolumeRule = db.prepare(\`
+      INSERT INTO volume_discount_rules
+        (organization_id, id, min_qty, discount_pct, status, display_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    \`);
+    for (const rule of volumeRules) {
+      insertVolumeRule.run(organizationId, rule.id, rule.minQty, rule.discountPct, rule.status, rule.displayOrder, now, now);
+    }
+    const insertAssignment = db.prepare(\`
+      INSERT INTO customer_pricing_tier_assignments
+        (organization_id, customer_id, pricing_tier_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    \`);
+    for (const assignment of assignments) {
+      insertAssignment.run(organizationId, assignment.customerId, assignment.pricingTierId, now, now);
+    }
+    db.prepare(\`
+      INSERT INTO pricing_settings (organization_id, volume_discounts_enabled, row_version, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(organization_id) DO UPDATE SET
+        volume_discounts_enabled = excluded.volume_discounts_enabled,
+        row_version = excluded.row_version,
+        updated_at = excluded.updated_at
+    \`).run(organizationId, input.volumeDiscountsEnabled ? 1 : 0, nextVersion, now);
+    audit(String(chatId), 'b2b.pricing-config.updated', 'pricing_configuration', organizationId,
+      { rowVersion: nextVersion, tierCount: tiers.length, volumeRuleCount: volumeRules.length,
+        customerAssignmentCount: assignments.length, volumeDiscountsEnabled: input.volumeDiscountsEnabled },
+      { organizationId, actorId: actor?.userId || null, reason: 'Pricing configuration updated' });
+    if (ownsTransaction) db.exec('COMMIT');
+    return getB2BPricingConfiguration(chatId);
+  } catch (error) {
+    if (ownsTransaction && db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 function quoteFromRow(row, items = []) {
