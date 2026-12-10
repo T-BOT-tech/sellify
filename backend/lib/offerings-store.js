@@ -531,7 +531,8 @@ export function createOfferingStore(dependencies) {
         const definition = normalizeOfferingDefinition(chatId, {
           name: input.name ?? version.name,
           description: input.description ?? version.description,
-          includedComponentPolicy: input.includedComponentPolicy ?? version.included_component_policy,
+          includedComponentPolicy: Object.prototype.hasOwnProperty.call(input, 'includedComponentPolicy')
+            ? input.includedComponentPolicy : version.included_component_policy,
           components: input.components,
           groups: input.groups || [],
         });
