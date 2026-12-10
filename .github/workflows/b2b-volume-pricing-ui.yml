@@ -7,6 +7,9 @@ on:
       - "app/src/b2b/**"
       - "backend/server.js"
       - "backend/lib/store-sqlite.js"
+      - "backend/lib/offerings-store.js"
+      - "app/src/catalog/offerings.js"
+      - "phase0/offering-included-component-pricing-regression.mjs"
       - "phase0/b2b-pos-pricing-snapshot-http-regression.mjs"
       - "phase0/b2b-pos-pricing-client-cache-regression.mjs"
       - "backend/lib/pricing-evaluator.js"
@@ -30,6 +33,8 @@ jobs:
         run: npm install --ignore-scripts
       - name: Run Product/unit volume pricing UI regression
         run: node phase0/b2b-volume-pricing-ui-regression.mjs
+      - name: Run Offering included-component pricing regression
+        run: node phase0/offering-included-component-pricing-regression.mjs
       - name: Run scoped POS pricing snapshot HTTP regression
         run: node phase0/b2b-pos-pricing-snapshot-http-regression.mjs
       - name: Run POS pricing snapshot client cache regression
