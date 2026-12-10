@@ -13219,10 +13219,11 @@ function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canoni
     ? db.prepare('SELECT id, customer_type, status FROM customers WHERE id = ? AND organization_id = ?')
       .get(customerId, String(organizationId))
     : null;
-  const isActiveBusinessCustomer = Boolean(customer
-    && String(customer.customer_type || '').toLowerCase() === 'business'
+  const hasBusinessCustomerRecord = Boolean(customer
+    && String(customer.customer_type || '').toLowerCase() === 'business');
+  const isActiveBusinessCustomer = Boolean(hasBusinessCustomerRecord
     && String(customer.status || '').toLowerCase() === 'active');
-  const isB2BPricingContext = localB2BContext || isActiveBusinessCustomer;
+  const isB2BPricingContext = localB2BContext || hasBusinessCustomerRecord;
 
   let settings = null;
   let customerTier = null;
@@ -13362,6 +13363,16 @@ function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canoni
       continue;
     }
 
+    if (isB2BPricingContext && !isActiveBusinessCustomer) {
+      lineAssessments.push({
+        item_id: itemId,
+        submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+        catalog_price_minor: Number.isInteger(catalogPriceMinor) ? catalogPriceMinor : null,
+        result: 'REVIEW_REQUIRED',
+        reason_code: explicitCustomerBinding ? 'B2B_CUSTOMER_BINDING_INVALID' : 'B2B_CUSTOMER_BINDING_REQUIRED',
+      });
+      continue;
+    }
     const matchesCatalog = catalogPriceMinor === submittedPriceMinor;
     if (!matchesCatalog) reasonCodes.add('CATALOG_PRICE_MISMATCH');
     lineAssessments.push({
