@@ -66,6 +66,10 @@ export function renderOrderAccountSelect() {
       const tierLabel = tier ? ` — ${tier.name} (${tier.discountPct}% off)` : '';
       return `<option value="${a.id}" ${a.id === selectedB2BAccountId ? 'selected' : ''}>${escapeHtml(a.business_name)}${escapeHtml(tierLabel)}</option>`;
     }).join('');
+  if (!selectedB2BAccountId) {
+    const status = document.getElementById('b2bPricingSnapshotStatus');
+    if (status) status.textContent = '';
+  }
 }
 
 export function onOrderAccountChange(val) {
@@ -257,6 +261,7 @@ export function saveAccountModal() {
   saveB2BAccounts();
   renderAccounts();
   renderOrderAccountSelect();
+  if (selectedB2BAccountId === accountModalEditingId) onOrderAccountChange(selectedB2BAccountId);
   closeAccountModal();
 }
 
