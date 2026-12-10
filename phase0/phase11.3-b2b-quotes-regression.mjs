@@ -272,7 +272,7 @@ assert.equal(poCementLine.quantityPrecision, 2);
 assert.equal(poCementLine.offeringId, publishedOffering.id);
 assert.equal(poCementLine.offeringVersionId, draftVersion.id);
 assert.equal(poCementLine.priceTreatment, 'CHARGEABLE');
-assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 91').get()?.version, 91);
+assert.equal(store.getDatabaseForTests().prepare('SELECT version FROM schema_migrations WHERE version = 91').get()?.version, 91);
 
 await assert.rejects(
   () => store.upsertCustomerPricing(chatId, {
