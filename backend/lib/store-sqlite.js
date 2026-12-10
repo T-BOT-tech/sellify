@@ -6646,8 +6646,9 @@ function assertOrderPricingReadyForExecution(order, action = 'execution') {
   const review = order?.pricing_review;
   const serverVerified = review?.schema_version === 1
     && review.status === 'VERIFIED'
-    && ['CATALOG_BASE', 'MARKETPLACE_CATALOG'].includes(review.source)
-    && review.verification_state === 'SERVER_VERIFIED';
+    && review.verification_state === 'SERVER_VERIFIED'
+    && (['CATALOG_BASE', 'MARKETPLACE_CATALOG'].includes(review.source)
+      || (review.source === 'SERVER_PRICING' && review.profile === 'POS' && Boolean(String(review.customer_id || '').trim())));
   const reviewerApproved = review?.schema_version === 1
     && review.status === 'APPROVED'
     && review.decision === 'ACCEPT_AS_SUBMITTED'
