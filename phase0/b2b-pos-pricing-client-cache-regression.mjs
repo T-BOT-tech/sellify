@@ -61,7 +61,7 @@ const fixedSnapshot = {
     ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 9000, status: 'active',
   }],
 };
-assert.equal(calculateServerPreviewUnitPrice(coffee, 5, fixedSnapshot), 9000,
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, price: 15000 }, 5, fixedSnapshot), 9000,
   'fixed Product/unit volume price overrides tier discount');
 
 const customerContractSnapshot = {
@@ -71,7 +71,7 @@ const customerContractSnapshot = {
     priceMinor: 7000, currency: 'ETB', status: 'active',
   }],
 };
-assert.equal(calculateServerPreviewUnitPrice(coffee, 5, customerContractSnapshot), 7000,
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, price: 15000 }, 5, customerContractSnapshot), 7000,
   'customer/Product contract price takes precedence over tier and volume rules');
 
 const wrongUnitSnapshot = {
