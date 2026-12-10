@@ -73,7 +73,7 @@ function lineTotal(unitPriceMinor, quantityUnits, precision) {
  * Evaluate one Catalog line.
  *
  * Profiles preserve the current channel contracts:
- * - QUOTE: canonical customer/product fixed price, otherwise Catalog base.
+ * - QUOTE: canonical customer/product fixed price first; otherwise server-owned tier then Product/unit volume pricing.
  * - POS: canonical customer/product fixed price first; otherwise the existing
  *   B2B tier discount followed by the best matching volume discount.
  * - STANDARD: Catalog base unless a canonical customer/product rule applies.
@@ -127,7 +127,7 @@ export function evaluatePrice(input = {}) {
       priceMinor: fixedPrice,
       currency,
     });
-  } else if (profile === 'POS') {
+  } else if (profile === 'POS' || profile === 'QUOTE') {
     const tier = input.customerTier && String(input.customerTier.status || 'active').toLowerCase() === 'active'
       ? input.customerTier : null;
     if (tier) {

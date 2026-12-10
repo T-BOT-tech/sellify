@@ -21,8 +21,8 @@ The evaluator must be reusable across POS, Quote, Offering and future commerce c
 - `customer_pricing_rules` is tenant-organization scoped and keyed by canonical `customers.id` plus `product_id`.
 - A rule supports fixed `price_minor`, currency, active/inactive status, `effective_from`, `effective_to`, reason and creator.
 - `upsertCustomerPricing` currently updates the same customer/product row on conflict; it is not an append-only pricing-rule history.
-- `createQuote` currently uses an active effective customer/product rule if found, otherwise Catalog base price. It ignores client-supplied unit-price claims.
-- The current Quote evaluator does not apply the legacy local B2B tier/volume rules and currently requires positive integer quantity.
+- `createQuote` now calls the shared server evaluator at one quote-creation instant. It applies an active effective customer/product fixed price first; otherwise it applies the assigned server-side customer tier and exact Product/unit volume rule when enabled. Client-supplied price/discount claims are ignored.
+- Quote quantities remain positive integers in this implementation slice. Fractional Quote/PO quantity storage remains a separate schema-compatible follow-up.
 
 ### 2.2 Legacy POS B2B tier and volume pricing
 
@@ -45,9 +45,11 @@ These are distinct current paths. The unified evaluator must preserve the tier a
 - Decimal-string inputs are parsed without floating-point conversion; excess fractional digits are accepted only when they are trailing zeroes. Numeric POS inputs normalize only harmless IEEE-754 representation noise within the existing 1e-8 step tolerance.
 - POS order JSON now retains `quantity_units` as a decimal string alongside the display-compatible `qty`, Catalog unit and `quantity_precision`.
 - POS line totals use exact BigInt multiplication and half-up rounding in integer minor units; money is never calculated with floating-point arithmetic.
-- Quote items still store integer `quantity`; fractional Catalog quantities are not yet represented in the Quote line schema.
+- Quote items still store integer `quantity`; fractional Catalog quantities are not yet represented in the Quote line schema. Product quantity precision is still passed to the evaluator for canonical rule matching and line-total rounding.
 
 This removes the duplicate Offering/POS quantity parsers. The Quote line schema remains the next quantity-compatibility gap.
+
+Quote and Quote-derived Purchase Order lines now persist the evaluator result JSON as accepted commercial evidence. This records the evaluation timestamp, profile, source, unit price, line total, quantity precision and applied rule identifiers without recalculating accepted documents later.
 
 ## 3. Pricing inputs and evaluation context
 
