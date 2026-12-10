@@ -1436,6 +1436,45 @@ async function handleCustomerPricing(req, res, chatId, pricingId = null) {
   sendJSON(res, pricingId ? 200 : 201, { pricing }, req);
 }
 
+async function handleB2BPricingPreview(req, res, chatId, customerId) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, tenant.chatId);
+  await requireAuthorization(session, tenant, 'b2b_pricing', 'b2b:pricing:preview', {
+    deniedMessage: 'B2B pricing preview permission required',
+  });
+  const customer = await getCustomer(chatId, customerId);
+  if (!customer || String(customer.customerType || '').toLowerCase() !== 'business'
+    || String(customer.status || '').toLowerCase() !== 'active') {
+    return sendJSON(res, 409, {
+      error: { message: 'Pricing preview requires an active canonical business customer', status: 409, code: 'B2B_CUSTOMER_BINDING_INVALID' },
+    }, req);
+  }
+  const [configuration, customerPricingRules] = await Promise.all([
+    getB2BPricingConfiguration(chatId),
+    listCustomerPricing(chatId, customerId, '', 'active', 500),
+  ]);
+  const assignment = (configuration.customerTierAssignments || [])
+    .find(item => String(item.customerId) === String(customerId));
+  const tier = assignment
+    ? (configuration.pricingTiers || []).find(item => String(item.id) === String(assignment.pricingTierId)
+      && String(item.status || '').toLowerCase() === 'active')
+    : null;
+  const preview = {
+    customerId: String(customerId),
+    rowVersion: Number(configuration.rowVersion || 0),
+    volumeDiscountsEnabled: Boolean(configuration.volumeDiscountsEnabled),
+    customerTier: tier ? {
+      id: tier.id, name: tier.name, discountPct: Number(tier.discountPct || 0),
+    } : null,
+    customerPricingRules: (customerPricingRules || []).filter(rule => String(rule.status || '').toLowerCase() === 'active'),
+    volumeDiscountRules: (configuration.volumeDiscountRules || []).filter(rule =>
+      String(rule.status || '').toLowerCase() === 'active' && rule.productId && rule.unitCode),
+    fetchedAt: new Date().toISOString(),
+  };
+  return sendJSON(res, 200, { pricingPreview: preview }, req);
+}
+
 async function handleB2BPricingConfiguration(req, res, chatId) {
   const tenant = await getTenant(chatId);
   if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
@@ -3997,6 +4036,7 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/customers$/, handler: (req, res, m) => handleCustomerCreate(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/customers\/([^/]+)$/, handler: (req, res, m) => handleCustomerGet(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/customers\/([^/]+)$/, handler: (req, res, m) => handleCustomerPatch(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/pricing-preview\/([^/]+)$/, handler: (req, res, m) => handleB2BPricingPreview(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/pricing-config$/, handler: (req, res, m) => handleB2BPricingConfiguration(req, res, decodeURIComponent(m[1])) },
   { method: 'PUT', pattern: /^\/tenants\/([^/]+)\/b2b\/pricing-config$/, handler: (req, res, m) => handleB2BPricingConfiguration(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/pricing$/, handler: (req, res, m) => handleCustomerPricing(req, res, decodeURIComponent(m[1])) },
