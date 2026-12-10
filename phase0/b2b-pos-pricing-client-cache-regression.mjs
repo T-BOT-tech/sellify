@@ -14,7 +14,7 @@ assert.equal(quantityToUnits('10.251', 2), null);
 assert.equal(quantityToUnits('-1', 2), null);
 
 const coffee = {
-  id: 'coffee', price: 1, unit: 'kg', quantity_precision: 2,
+  id: 'coffee', price: 100, unit: 'kg', quantity_precision: 2, currency: 'ETB',
 };
 const baseSnapshot = {
   schemaVersion: 1,
@@ -97,6 +97,18 @@ assert.equal(calculateServerPreviewUnitPrice(coffee, 1, wrongCurrencySnapshot), 
 assert.equal(calculateServerPreviewUnitPrice(coffee, 1, {
   ...baseSnapshot, products: [],
 }), null, 'missing snapshot Product leaves the caller on the explicit legacy fallback');
+
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, price: 101 }, 10, baseSnapshot), null,
+  'a changed Catalog price invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, unit: 'each' }, 10, baseSnapshot), null,
+  'a changed Catalog unit invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, quantity_precision: 3 }, 10, baseSnapshot), null,
+  'a changed Catalog quantity precision invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, currency: 'USD' }, 10, baseSnapshot), null,
+  'a changed Catalog currency invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice(coffee, '10.251', baseSnapshot), null,
+  'excess quantity precision never silently falls back to a tier-only server preview');
+
 
 assert.match(pricing, /\/b2b\/pos-pricing\//);
 assert.match(pricing, /product_ids=/);
