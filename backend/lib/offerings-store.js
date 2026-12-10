@@ -502,7 +502,8 @@ export function createOfferingStore(dependencies) {
       expectedRecordVersion,
       name: input.name,
       description: input.description,
-      includedComponentPolicy: input.includedComponentPolicy ?? null,
+      includedComponentPolicy: Object.prototype.hasOwnProperty.call(input, 'includedComponentPolicy')
+        ? input.includedComponentPolicy : '__PRESERVE_EXISTING__',
       components: input.components,
       groups: input.groups || [],
     };
