@@ -1247,6 +1247,50 @@
       </div>
     </div>
 
+    <div id="serverVolumePricingEditor" style="border:1px solid var(--line); border-radius:10px; padding:12px; margin:12px 0;">
+      <div class="settings-section-label">Server Product/unit volume pricing</div>
+      <div class="hint">These rules use canonical Catalog Product quantity precision and unit. They are managed on the server with version checks; legacy local quantity breaks above remain separate and are not automatically migrated.</div>
+      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:10px 0;">
+        <input type="checkbox" id="serverVolumeEnabled" style="width:auto;">
+        <span>Enable server-side volume discounts for verified pricing</span>
+      </label>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div style="grid-column:1 / -1;">
+          <label for="serverVolumeProduct">Catalog Product</label>
+          <select id="serverVolumeProduct" style="width:100%;"></select>
+        </div>
+        <div>
+          <label for="serverVolumeThreshold">Minimum quantity</label>
+          <input id="serverVolumeThreshold" type="text" inputmode="decimal" placeholder="e.g. 100 or 1.25">
+        </div>
+        <div>
+          <label for="serverVolumeType">Rule type</label>
+          <select id="serverVolumeType" style="width:100%;">
+            <option value="PERCENT_DISCOUNT">Percentage discount</option>
+            <option value="FIXED_UNIT_PRICE">Fixed unit price</option>
+          </select>
+        </div>
+        <div style="grid-column:1 / -1;">
+          <label id="serverVolumeValueLabel" for="serverVolumeValue">Discount percentage</label>
+          <input id="serverVolumeValue" type="number" min="0" step="0.01" placeholder="e.g. 10">
+        </div>
+      </div>
+      <button type="button" id="serverVolumeAdd" class="btn-secondary" style="width:100%; margin-top:8px;">Add Product/unit rule</button>
+      <div id="serverVolumeRules" style="margin:10px 0;"></div>
+      <div id="serverVolumeLegacyNotice" class="hint" role="note" hidden></div>
+      <div id="serverVolumeLegacyReviewWrap" hidden>
+        <label style="display:flex; align-items:flex-start; gap:8px; margin:8px 0;">
+          <input type="checkbox" id="serverVolumeLegacyReview" style="width:auto; margin-top:3px;">
+          <span>I reviewed the legacy unscoped server rules and authorize retiring them from active configuration. They will not be guessed or assigned to a Product/unit.</span>
+        </label>
+      </div>
+      <div id="serverVolumeVersion" class="hint" aria-live="polite"></div>
+      <div style="display:flex; gap:8px; margin-top:8px;">
+        <button type="button" id="serverVolumeSave" class="btn-primary" style="flex:1;">Save server rules</button>
+        <button type="button" id="serverVolumeReload" class="btn-secondary" style="width:auto;">Reload</button>
+      </div>
+    </div>
+
     <hr style="margin:18px 0; border:none; border-top:1px solid var(--line);">
 
     <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
