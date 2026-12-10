@@ -55,6 +55,12 @@ try {
     { id: 'b4-fractional', name: 'Bulk Grain Revised', price: 9000, currency: 'ETB', stock: 50, quantity_precision: 2, unit: 'kg' },
   ]);
   const db = store.getDatabaseForTests();
+  db.prepare(`INSERT INTO orders
+    (chat_id, local_id, server_order_id, order_json, total_minor, created_at, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(chatId, 'b2b-quote-' + quote.id, 'legacy-collision-' + quote.id,
+      JSON.stringify({ id: 'legacy-collision', server_order_id: 'legacy-collision-' + quote.id }),
+      0, Date.now(), 'synced');
   const serverSource = readFileSync(new URL('../backend/server.js', import.meta.url), 'utf8');
   assert.match(serverSource, /handleB2BQuoteConversion/);
   assert.match(serverSource, /requireAuthorization\(session, tenant, 'b2b_quotes', 'b2b:quotes:manage'/);
@@ -78,6 +84,9 @@ try {
   assert.equal(first.order.source_type, 'B2B_QUOTE');
   assert.equal(first.order.source_quote_id, quote.id);
   assert.equal(first.order.customer_id, customer.id);
+  assert.notEqual(first.order.id, 'b2b-quote-' + quote.id,
+    'conversion local ID must not collide with the legacy deterministic Quote key');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE server_order_id = ?').get(first.order.server_order_id).n, 1);
   assert.ok((await store.getOrders(chatId)).some(order => order.server_order_id === first.order.server_order_id),
     'converted seller Order must appear in the canonical Orders projection');
   const convertedQuote = await store.getQuote(chatId, quote.id);
@@ -142,6 +151,8 @@ try {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM b2b_quote_order_conversions WHERE quote_id = ?').get(concurrentQuote.id).n, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE server_order_id = ?').get(concurrentResults[0].order.server_order_id).n, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE order_id = ?').get(concurrentResults[0].order.server_order_id).n, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'b2b.quote.converted_to_order' AND entity_id = ?").get(concurrentResults[0].order.server_order_id).n, 1,
+    'concurrent retries must produce exactly one conversion audit event');
 
   // Audit failure must roll back the Order, payment shell, and conversion row.
   const rollbackQuote = await store.createQuote(chatId, {
