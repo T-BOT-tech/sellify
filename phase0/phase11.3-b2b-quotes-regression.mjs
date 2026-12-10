@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -389,6 +390,15 @@ await assert.rejects(
   () => store.transitionQuote(chatId, invalidExpiryQuote.id, 'ACCEPTED', { userId: user.id }),
   error => error?.code === 'QUOTE_EXPIRED'
 );
+
+const quoteUi = readFileSync(new URL('../app/src/b2b/quotes.js', import.meta.url), 'utf8');
+const quoteHtml = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+assert.match(quoteUi, /\/offerings\?status=PUBLISHED/);
+assert.match(quoteUi, /payload\.offerings =/);
+assert.match(quoteUi, /collectOfferingComponentSelection/);
+assert.match(quoteUi, /b2b:offerings:view/);
+assert.match(quoteHtml, /id="b2bQuoteSourceMode"/);
+assert.match(quoteHtml, /id="b2bQuoteOfferingComponents"/);
 
 const listed = await store.listQuotes(chatId, { customerId: customer.id });
 assert.ok(listed.some(item => item.id === quote.id), 'original quote remains listable');
