@@ -53,6 +53,19 @@ function legacyRules() {
   return draftRules.filter(rule => !rule.productId || !rule.unitCode);
 }
 
+function renderActivationStatus(unsaved = false) {
+  const toggle = document.getElementById('serverVolumeEnabled');
+  const status = document.getElementById('serverVolumeActivationStatus');
+  if (!status) return;
+  const enabled = toggle ? toggle.checked : Boolean(serverConfig?.volumeDiscountsEnabled);
+  const persisted = Boolean(serverConfig?.volumeDiscountsEnabled);
+  const changed = unsaved && enabled !== persisted;
+  status.textContent = (changed ? 'Unsaved change: ' : 'Saved server setting: ')
+    + (enabled ? 'enabled. ' : 'disabled. ')
+    + 'When enabled, the server applies Product/unit volume rules during B2B Quote creation and verifies B2B POS prices at order sync. '
+    + 'Offline POS amounts are not silently rewritten; price mismatches require authorized review.';
+}
+
 function renderRules() {
   const list = document.getElementById('serverVolumeRules');
   if (!list) return;
@@ -80,6 +93,7 @@ function renderRules() {
   if (review) review.hidden = legacyServerRuleCount === 0;
   const reviewInput = document.getElementById('serverVolumeLegacyReview');
   if (reviewInput && legacy.length) reviewInput.checked = false;
+  renderActivationStatus();
 }
 
 function renderProductOptions() {
@@ -116,12 +130,13 @@ export async function loadServerVolumePricing() {
     catalogProducts = (catalogData.products || []).filter(product => product && product.id && product.unit);
     serverConfig = pricingData.pricingConfiguration;
     if (!serverConfig || !Number.isInteger(serverConfig.rowVersion)) throw new Error('Server pricing configuration is incomplete.');
+    const enabledToggle = document.getElementById('serverVolumeEnabled');
+    if (enabledToggle) enabledToggle.checked = Boolean(serverConfig.volumeDiscountsEnabled);
     draftRules = Array.isArray(serverConfig.volumeDiscountRules) ? serverConfig.volumeDiscountRules.map(rule => ({ ...rule })) : [];
     legacyServerRuleCount = draftRules.filter(rule => !rule.productId || !rule.unitCode).length;
     renderProductOptions();
     renderRules();
-    const activation = document.getElementById('serverVolumeActivationStatus');
-    if (activation) activation.textContent = 'Server configuration flag: ' + (serverConfig.volumeDiscountsEnabled ? 'enabled' : 'disabled') + '. This editor only manages rule configuration; POS and Quote activation remain a separate integration step.';
+    renderActivationStatus();
     root.dataset.loading = 'false';
     const version = document.getElementById('serverVolumeVersion');
     if (version) version.textContent = 'Server configuration version ' + serverConfig.rowVersion;
@@ -191,7 +206,7 @@ export async function saveServerVolumePricing() {
   try {
     const payload = {
       expectedVersion: serverConfig.rowVersion,
-      volumeDiscountsEnabled: Boolean(serverConfig.volumeDiscountsEnabled),
+      volumeDiscountsEnabled: Boolean(document.getElementById('serverVolumeEnabled')?.checked),
       pricingTiers: serverConfig.pricingTiers || [],
       volumeDiscountRules: draftRules,
       customerTierAssignments: serverConfig.customerTierAssignments || [],
@@ -202,6 +217,8 @@ export async function saveServerVolumePricing() {
     });
     if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
     serverConfig = saved.pricingConfiguration;
+    const enabledToggle = document.getElementById('serverVolumeEnabled');
+    if (enabledToggle) enabledToggle.checked = Boolean(serverConfig.volumeDiscountsEnabled);
     draftRules = (serverConfig.volumeDiscountRules || []).map(rule => ({ ...rule }));
     legacyServerRuleCount = draftRules.filter(rule => !rule.productId || !rule.unitCode).length;
     const review = document.getElementById('serverVolumeLegacyReview');
@@ -229,6 +246,7 @@ export function bindServerVolumePricingUI() {
     draftRules.splice(index, 1);
     renderRules();
   });
+  document.getElementById('serverVolumeEnabled')?.addEventListener('change', () => renderActivationStatus(true));
   document.getElementById('serverVolumeType')?.addEventListener('change', event => {
     const label = document.getElementById('serverVolumeValueLabel');
     if (label) label.textContent = event.target.value === 'FIXED_UNIT_PRICE'
