@@ -100,7 +100,8 @@ export async function loadServerVolumePricing() {
   const root = document.getElementById('serverVolumePricingEditor');
   if (!root) return;
   if (!canManage()) {
-    root.innerHTML = '<div class="hint">Sign in with B2B pricing management permission to manage server Product/unit volume rules.</div>';
+    const status = document.getElementById('serverVolumeVersion');
+    if (status) status.textContent = 'Sign in with B2B pricing management permission, then select Reload to manage server Product/unit volume rules.';
     return;
   }
   const tenantId = String(config.chatId);
