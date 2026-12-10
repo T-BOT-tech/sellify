@@ -11,6 +11,9 @@ const evaluator = read('backend/lib/pricing-evaluator.js');
 assert.match(ui, /\/catalog\/.*encodeURIComponent\(tenantId\)/);
 assert.match(ui, /\/b2b\/pricing-config/);
 assert.match(ui, /expectedVersion:\s*serverConfig\.rowVersion/);
+assert.match(ui, /volumeDiscountsEnabled:\s*Boolean\(serverConfig\.volumeDiscountsEnabled\)/);
+assert.match(ui, /POS and Quote activation remain a separate integration step/);
+assert.doesNotMatch(ui, /serverVolumeEnabled/);
 assert.match(ui, /pricingTiers:\s*serverConfig\.pricingTiers/);
 assert.match(ui, /customerTierAssignments:\s*serverConfig\.customerTierAssignments/);
 assert.match(ui, /productId:\s*String\(product\.id\)/);
@@ -31,6 +34,8 @@ assert.match(html, /id="serverVolumeProduct"/);
 assert.match(html, /id="serverVolumeThreshold"/);
 assert.match(html, /id="serverVolumeType"/);
 assert.match(html, /id="serverVolumeLegacyReview"/);
+assert.match(html, /id="serverVolumeActivationStatus"/);
+assert.doesNotMatch(html, /id="serverVolumeEnabled"/);
 assert.match(html, /id="serverVolumeSave"/);
 
 assert.match(store, /unitCode, minQty, minQtyUnits, quantityPrecision/);
