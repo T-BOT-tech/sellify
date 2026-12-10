@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { calculateServerPreviewUnitPrice } from '../app/src/b2b/server-pricing-preview.js';
 import { readFileSync } from 'node:fs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -11,6 +12,7 @@ const pricing = read('app/src/b2b/pricing.js');
 const constants = read('app/src/constants.js');
 const server = read('backend/server.js');
 const authorization = read('backend/lib/authorization.js');
+const previewMath = read('app/src/b2b/server-pricing-preview.js');
 
 assert.match(ui, /\/catalog\/.*encodeURIComponent\(tenantId\)/);
 assert.match(ui, /\/b2b\/pricing-config/);
@@ -64,6 +66,35 @@ assert.match(constants, /serverB2BPricingPreviews: 'ledger_server_b2b_pricing_pr
 assert.match(b2bUi, /b2bPricingPreviewStatus/);
 assert.match(b2bUi, /refreshServerB2BPricingPreview/);
 assert.match(html, /id="b2bPricingPreviewStatus"/);
+
+assert.match(pricing, /calculateServerPreviewUnitPrice/);
+assert.match(previewMath, /quantityToUnits/);
+assert.equal(calculateServerPreviewUnitPrice(
+  { id: 'coffee', price: 100, unit: 'kg', quantity_precision: 2, currency: 'ETB' },
+  10,
+  { customerTier: { discountPct: 10 }, volumeDiscountsEnabled: true, customerPricingRules: [],
+    volumeDiscountRules: [{ productId: 'coffee', unitCode: 'kg', quantityPrecision: 2, minQtyUnits: '1000', ruleType: 'PERCENT_DISCOUNT', discountPct: 5, status: 'active' }] },
+), 86, 'server preview applies tier then exact Product/unit percentage volume pricing');
+assert.equal(calculateServerPreviewUnitPrice(
+  { id: 'coffee', price: 15000, unit: 'kg', quantity_precision: 2, currency: 'ETB' },
+  5,
+  { customerTier: { discountPct: 10 }, volumeDiscountsEnabled: true, customerPricingRules: [],
+    volumeDiscountRules: [{ productId: 'coffee', unitCode: 'kg', quantityPrecision: 2, minQtyUnits: '500', ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 9000, status: 'active' }] },
+), 9000, 'fixed Product/unit volume price overrides tier preview');
+assert.equal(calculateServerPreviewUnitPrice(
+  { id: 'coffee', price: 15000, unit: 'kg', quantity_precision: 2, currency: 'ETB' },
+  1,
+  { customerTier: { discountPct: 10 }, volumeDiscountsEnabled: true,
+    customerPricingRules: [{ productId: 'coffee', priceMinor: 7000, currency: 'ETB', status: 'active' }],
+    volumeDiscountRules: [{ productId: 'coffee', unitCode: 'kg', quantityPrecision: 2, minQtyUnits: '100', ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 9000, status: 'active' }] },
+), 7000, 'customer/Product contract price takes precedence over tier and volume rules');
+assert.equal(calculateServerPreviewUnitPrice(
+  { id: 'coffee', price: 100, unit: 'kg', quantity_precision: 2, currency: 'ETB' },
+  1,
+  { customerTier: { discountPct: 10 }, volumeDiscountsEnabled: true, customerPricingRules: [],
+    volumeDiscountRules: [{ productId: 'coffee', unitCode: 'each', quantityPrecision: 2, minQtyUnits: '100', ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 1, status: 'active' }] },
+), 90, 'non-matching unit rules remain inert');
+
 
 
 console.log('B2B Product/unit volume pricing UI regression passed.');
