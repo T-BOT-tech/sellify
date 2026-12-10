@@ -31,7 +31,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'inventory:add', 'inventory:edit', 'sync:manual',
     'settings:configure', 'paymethods:manage',
     'tables:manage', 'tables:status', 'kitchen:manage', 'restaurant:recipes:view', 'restaurant:recipes:manage',
-    'b2b:manage', 'b2b:invoice:view', 'b2b:invoice:create', 'b2b:invoice:manage', 'b2b:ar:view', 'b2b:ar:create', 'b2b:ar:manage', 'b2b:ar:allocate', 'b2b:pricing:view', 'b2b:pricing:manage', 'b2b:quotes:view', 'b2b:quotes:manage', 'b2b:offerings:view', 'b2b:offerings:manage', 'b2b:offerings:publish', 'b2b:po:view', 'b2b:po:create', 'b2b:po:approve', 'b2b:credit:view', 'b2b:credit:create', 'b2b:credit:manage', 'b2b:credit:approve', 'devices:manage',
+    'b2b:manage', 'b2b:invoice:view', 'b2b:invoice:create', 'b2b:invoice:manage', 'b2b:ar:view', 'b2b:ar:create', 'b2b:ar:manage', 'b2b:ar:allocate', 'b2b:pricing:view', 'b2b:pricing:manage', 'b2b:pricing:preview', 'b2b:quotes:view', 'b2b:quotes:manage', 'b2b:offerings:view', 'b2b:offerings:manage', 'b2b:offerings:publish', 'b2b:po:view', 'b2b:po:create', 'b2b:po:approve', 'b2b:credit:view', 'b2b:credit:create', 'b2b:credit:manage', 'b2b:credit:approve', 'devices:manage',
     'locations:view', 'locations:manage', 'audit:view',
     'pack:lifecycle:view', 'pack:lifecycle:install', 'pack:lifecycle:activate', 'pack:lifecycle:deactivate', 'pack:lifecycle:upgrade', 'pack:lifecycle:recover', 'membership:role:manage',
     'marketplace_orders:view', 'marketplace_orders:update',
@@ -49,7 +49,7 @@ const ROLE_PERMISSIONS = Object.freeze({
   ]),
   cashier: new Set([
     'orders:create', 'orders:view', 'fulfillment:view', 'fulfillment:update', 'payments:accept', 'payments:view',
-    'tables:status', 'kitchen:manage', 'locations:view',
+    'tables:status', 'kitchen:manage', 'locations:view', 'b2b:pricing:preview',
     'customers:view', 'customers:manage',
     'marketplace_orders:view', 'marketplace_orders:update',
     'inventory:view',
@@ -85,7 +85,7 @@ const ROLE_PERMISSIONS = Object.freeze({
   // reconciled to canonical owner/manager; only scoped operational roles
   // need explicit contextual IDs here.
   retail_cashier: new Set([
-    'orders:create', 'orders:view', 'payments:accept', 'payments:view', 'inventory:view', 'locations:view', 'customers:view',
+    'orders:create', 'orders:view', 'payments:accept', 'payments:view', 'inventory:view', 'locations:view', 'customers:view', 'b2b:pricing:preview',
   ]),
   retail_stock_staff: new Set([
     'inventory:view', 'inventory:add', 'inventory:edit', 'orders:view', 'locations:view',
