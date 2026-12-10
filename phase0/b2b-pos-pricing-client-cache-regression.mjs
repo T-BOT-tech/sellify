@@ -117,6 +117,10 @@ assert.match(pricing, /customerProductRules/);
 assert.match(pricing, /cachedCurrency === expectedCurrency/);
 assert.match(pricing, /snapshotIsFresh\(snapshot\)/);
 assert.match(pricing, /SNAPSHOT_TTL_MS/);
+assert.match(pricing, /cacheAge >= 0 && cacheAge < SNAPSHOT_TTL_MS/,
+  'future-dated cache timestamps are not treated as fresh');
+assert.match(pricing, /cached && snapshotIsFresh\(cached\) && snapshotCoversProducts\(cached, catalogProducts\)/,
+  'offline cache is surfaced as usable only while fresh and Catalog-compatible');
 assert.match(pricing, /snapshot\.currency \|\| ''/);
 assert.match(pricing, /snapshotRefreshAttemptedAt/);
 assert.match(pricing, /SNAPSHOT_REFRESH_BACKOFF_MS/);
