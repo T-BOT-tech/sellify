@@ -12,9 +12,13 @@ assert.equal(quantityToUnits('10.25', 2), 1025n);
 assert.equal(quantityToUnits('10.250', 2), 1025n);
 assert.equal(quantityToUnits('10.251', 2), null);
 assert.equal(quantityToUnits('-1', 2), null);
+assert.equal(quantityToUnits(9007199254740992, 2), null,
+  'unsafe JavaScript numeric quantities are rejected rather than rounded');
+assert.equal(quantityToUnits('900719925474099200.25', 2), 90071992547409920025n,
+  'string quantities retain exact scaled units beyond Number safe-integer precision');
 
 const coffee = {
-  id: 'coffee', price: 1, unit: 'kg', quantity_precision: 2,
+  id: 'coffee', price: 100, currency: 'ETB', unit: 'kg', quantity_precision: 2,
 };
 const baseSnapshot = {
   schemaVersion: 1,
@@ -37,6 +41,14 @@ const baseSnapshot = {
 
 assert.equal(calculateServerPreviewUnitPrice(coffee, 10, baseSnapshot), 86,
   'server preview applies tier then exact Product/unit percentage volume pricing');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, currency: 'USD' }, 10, baseSnapshot), null,
+  'a Catalog currency mismatch disables the server snapshot preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, unit: 'each' }, 10, baseSnapshot), null,
+  'a Catalog unit mismatch disables the server snapshot preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, quantity_precision: 3 }, 10, baseSnapshot), null,
+  'a Catalog precision mismatch disables the server snapshot preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, price: 101 }, 10, baseSnapshot), null,
+  'a changed Catalog price disables the stale server snapshot preview');
 assert.equal(calculateServerPreviewUnitPrice(coffee, 9.99, baseSnapshot), 90,
   'volume pricing activates only at the exact canonical quantity threshold');
 
@@ -101,6 +113,11 @@ assert.equal(calculateServerPreviewUnitPrice(coffee, 1, {
 assert.match(pricing, /\/b2b\/pos-pricing\//);
 assert.match(pricing, /product_ids=/);
 assert.match(pricing, /pricingConfigRowVersion/);
+assert.match(pricing, /cachedCurrency === expectedCurrency/,
+  'snapshot coverage must invalidate when Catalog currency changes');
+assert.match(pricing, /snapshotRefreshCooldown/,
+  'Catalog drift must trigger a bounded background snapshot refresh');
+assert.match(pricing, /snapshotMatchesProduct/);
 assert.match(pricing, /customerProductRules/);
 assert.match(pricing, /MAX_PRODUCTS_PER_SNAPSHOT = 100/);
 assert.match(pricing, /offlineFallback/);
