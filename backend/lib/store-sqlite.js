@@ -3951,6 +3951,78 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(90, nowIso());
   }
 
+  // Phase 23 — Offering-aware commercial quote line snapshots.
+  // Exact scaled quantity units are authoritative; the legacy quantity column
+  // remains a numeric display/compatibility projection.
+  if (!applied.includes(91)) {
+    db.exec(`
+      ALTER TABLE quote_items ADD COLUMN quantity_units INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE quote_items ADD COLUMN quantity_precision INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE quote_items ADD COLUMN unit_code TEXT NOT NULL DEFAULT '';
+      ALTER TABLE quote_items ADD COLUMN catalog_item_type TEXT NOT NULL DEFAULT 'product';
+      ALTER TABLE quote_items ADD COLUMN offering_selection_id TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_id TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_version_id TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_version_number INTEGER;
+      ALTER TABLE quote_items ADD COLUMN offering_component_key TEXT;
+      ALTER TABLE quote_items ADD COLUMN price_treatment TEXT NOT NULL DEFAULT 'CHARGEABLE';
+
+      ALTER TABLE purchase_order_items ADD COLUMN quantity_units INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchase_order_items ADD COLUMN quantity_precision INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchase_order_items ADD COLUMN unit_code TEXT NOT NULL DEFAULT '';
+      ALTER TABLE purchase_order_items ADD COLUMN catalog_item_type TEXT NOT NULL DEFAULT 'product';
+      ALTER TABLE purchase_order_items ADD COLUMN offering_selection_id TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_id TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_version_id TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_version_number INTEGER;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_component_key TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN price_treatment TEXT NOT NULL DEFAULT 'CHARGEABLE';
+
+      CREATE INDEX IF NOT EXISTS idx_quote_items_offering_component
+        ON quote_items (offering_id, offering_version_id, offering_component_key);
+      CREATE INDEX IF NOT EXISTS idx_purchase_order_items_offering_component
+        ON purchase_order_items (offering_id, offering_version_id, offering_component_key);
+    `);
+
+    const quoteRows = db.prepare('SELECT id, quantity, pricing_evaluation_json FROM quote_items').all();
+    const updateQuoteQuantity = db.prepare(
+      'UPDATE quote_items SET quantity_units = ?, quantity_precision = ? WHERE id = ?'
+    );
+    for (const row of quoteRows) {
+      const evaluation = parseJSON(row.pricing_evaluation_json, {});
+      let precision = Number(evaluation.quantityPrecision ?? 0);
+      let units;
+      try {
+        units = parseQuantityUnits(evaluation.quantity ?? String(row.quantity), precision, { label: 'Legacy quote quantity' });
+      } catch {
+        precision = 0;
+        units = parseQuantityUnits(String(row.quantity), precision, { label: 'Legacy quote quantity' });
+      }
+      updateQuoteQuantity.run(units, precision, String(row.id));
+    }
+
+    const purchaseOrderRows = db.prepare(
+      'SELECT id, quantity, pricing_evaluation_json FROM purchase_order_items'
+    ).all();
+    const updatePurchaseOrderQuantity = db.prepare(
+      'UPDATE purchase_order_items SET quantity_units = ?, quantity_precision = ? WHERE id = ?'
+    );
+    for (const row of purchaseOrderRows) {
+      const evaluation = parseJSON(row.pricing_evaluation_json, {});
+      let precision = Number(evaluation.quantityPrecision ?? 0);
+      let units;
+      try {
+        units = parseQuantityUnits(evaluation.quantity ?? String(row.quantity), precision, { label: 'Legacy purchase-order quantity' });
+      } catch {
+        precision = 0;
+        units = parseQuantityUnits(String(row.quantity), precision, { label: 'Legacy purchase-order quantity' });
+      }
+      updatePurchaseOrderQuantity.run(units, precision, String(row.id));
+    }
+
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(91, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
