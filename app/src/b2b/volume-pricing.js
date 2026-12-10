@@ -120,8 +120,8 @@ export async function loadServerVolumePricing() {
     legacyServerRuleCount = draftRules.filter(rule => !rule.productId || !rule.unitCode).length;
     renderProductOptions();
     renderRules();
-    const enabled = document.getElementById('serverVolumeEnabled');
-    if (enabled) enabled.checked = Boolean(serverConfig.volumeDiscountsEnabled);
+    const activation = document.getElementById('serverVolumeActivationStatus');
+    if (activation) activation.textContent = 'Server configuration flag: ' + (serverConfig.volumeDiscountsEnabled ? 'enabled' : 'disabled') + '. This editor only manages rule configuration; POS and Quote activation remain a separate integration step.';
     root.dataset.loading = 'false';
     const version = document.getElementById('serverVolumeVersion');
     if (version) version.textContent = 'Server configuration version ' + serverConfig.rowVersion;
@@ -191,7 +191,7 @@ export async function saveServerVolumePricing() {
   try {
     const payload = {
       expectedVersion: serverConfig.rowVersion,
-      volumeDiscountsEnabled: document.getElementById('serverVolumeEnabled')?.checked === true,
+      volumeDiscountsEnabled: Boolean(serverConfig.volumeDiscountsEnabled),
       pricingTiers: serverConfig.pricingTiers || [],
       volumeDiscountRules: draftRules,
       customerTierAssignments: serverConfig.customerTierAssignments || [],
