@@ -41,6 +41,23 @@ try {
   }, { userId: user.id });
   await store.transitionCreditTerms(tenant.chatId, terms.id, 'APPROVED', { userId: user.id });
 
+  const [serverVerifiedResult] = await store.saveQueuedOrders(tenant.chatId, [{
+    id: 'ar-gate-server-verified-b2b',
+    customer_id: customer.id,
+    currency: 'ETB',
+    items: [{ id: 'ar-gate-product', name: 'AR Gate Product', price: 250, qty: 1, currency: 'ETB' }],
+  }]);
+  assert.equal(serverVerifiedResult.status, 'synced');
+  assert.equal(serverVerifiedResult.pricing_review_status, 'VERIFIED');
+  const serverVerifiedOrder = (await store.getOrders(tenant.chatId))
+    .find(order => order.id === 'ar-gate-server-verified-b2b');
+  assert.equal(serverVerifiedOrder.pricing_review.source, 'SERVER_PRICING');
+  assert.equal(serverVerifiedOrder.pricing_review.profile, 'POS');
+  const serverVerifiedReceivable = await store.createReceivable(
+    tenant.chatId, { sourceType: 'order', sourceId: serverVerifiedResult.order_id }, actor,
+  );
+  assert.equal(serverVerifiedReceivable.amountMinor, 250);
+
   async function createMismatchedOrder(id, price) {
     const [result] = await store.saveQueuedOrders(tenant.chatId, [{
       id,
@@ -135,8 +152,8 @@ try {
 
   assert.equal(
     db.prepare('SELECT COUNT(*) AS n FROM accounts_receivable WHERE organization_id = ?').get(tenantRecord.organizationId).n,
-    2,
-    'only the explicitly approved orders should create receivables',
+    3,
+    'only server-verified or explicitly approved orders should create receivables',
   );
   const audit = db.prepare(
     "SELECT COUNT(*) AS n FROM audit_events WHERE action = 'order.pricing_reviewed' AND entity_id IN (?, ?, ?)"
