@@ -63,7 +63,6 @@ export function calculateServerPreviewUnitPrice(product, quantity, snapshot) {
 
   const quantityUnits = quantityToUnits(quantity || 0, precision);
   if (quantityUnits == null) return price;
-  const unitCode = String(canonical.unitCode || '').trim().toLowerCase();
   const eligible = [];
   for (const rule of snapshot.volumeDiscountRules || []) {
     if (String(rule.productId) !== productId || !activeAt(rule, now)) continue;
