@@ -302,7 +302,7 @@ export function bindQuoteUI() {
           'telegram_confirmation',
         );
         if (evidenceType == null) return;
-        const evidenceReference = window.prompt('Evidence reference (message ID, signed document reference, or recorded consent reference):');
+        const evidenceReference = window.prompt('Recorded customer-acceptance reference (message/document/recording ID). This is an operator attestation, not independently verified proof:');
         if (evidenceReference == null) return;
         if (!window.confirm('Create the seller Commerce Order from this accepted Quote? Payment will remain UNPAID.')) return;
         convertButton.disabled = true;
