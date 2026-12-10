@@ -6330,7 +6330,7 @@ export async function createQuote(chatId, input = {}, actor = null) {
             includedComponentPolicy: offering.includedComponentPolicy,
             currency, evaluatedAt: pricingAt, quantity: quantityText, quantityPrecision,
             unitPriceMinor: 0, lineTotalMinor: 0,
-            appliedRules: standaloneEvaluation.appliedRules || [],
+            appliedRules: [{ type: 'OFFERING_INCLUDED_ZERO_INCREMENTAL', policy: offering.includedComponentPolicy }],
             referenceEvaluation: standaloneEvaluation,
           }
           : standaloneEvaluation;
@@ -6341,7 +6341,8 @@ export async function createQuote(chatId, input = {}, actor = null) {
         description: String(raw.description ?? product.name ?? productId),
         quantity, quantityUnits, quantityPrecision, unitCode, catalogItemType,
         unitPriceMinor: evaluation.unitPriceMinor, currency,
-        lineTotalMinor: evaluation.lineTotalMinor, pricingRuleId: rule?.id || null,
+        lineTotalMinor: evaluation.lineTotalMinor,
+        pricingRuleId: priceTreatment === 'CHARGEABLE' ? rule?.id || null : null,
         pricingEvaluation: evaluation, priceTreatment,
         offeringSelectionId: offering?.selectionId || null,
         offeringId: offering?.offeringId || null,
