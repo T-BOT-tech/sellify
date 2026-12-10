@@ -72,6 +72,7 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
             + '/b2b/pos-pricing/' + encodeURIComponent(canonicalCustomerId)
             + '?product_ids=' + encodeURIComponent(chunk.join(','));
           const response = await fetch(endpoint, {
+            cache: 'no-store',
             headers: { Authorization: 'Bearer ' + token },
           });
           const body = await response.json().catch(() => ({}));
