@@ -6002,8 +6002,9 @@ function quoteFromRow(row, items = []) {
     createdByUserId: row.created_by_user_id, sentAt: row.sent_at, acceptedAt: row.accepted_at,
     rejectedAt: row.rejected_at, cancelledAt: row.cancelled_at, createdAt: row.created_at, updatedAt: row.updated_at,
     items: items.map(item => {
-      const quantityPrecision = Number(item.quantity_precision || 0);
-      const quantityUnits = Number(item.quantity_units ?? item.quantity);
+      const hasExactQuantityUnits = Number(item.quantity_units) > 0;
+      const quantityPrecision = hasExactQuantityUnits ? Number(item.quantity_precision || 0) : 0;
+      const quantityUnits = hasExactQuantityUnits ? Number(item.quantity_units) : Number(item.quantity);
       return {
         id: item.id, quoteId: item.quote_id, productId: item.product_id,
         description: item.description || '',
@@ -6421,8 +6422,9 @@ function purchaseOrderFromRow(row, items = []) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     items: items.map(item => {
-      const quantityPrecision = Number(item.quantity_precision || 0);
-      const quantityUnits = Number(item.quantity_units ?? item.quantity);
+      const hasExactQuantityUnits = Number(item.quantity_units) > 0;
+      const quantityPrecision = hasExactQuantityUnits ? Number(item.quantity_precision || 0) : 0;
+      const quantityUnits = hasExactQuantityUnits ? Number(item.quantity_units) : Number(item.quantity);
       return {
         id: item.id, purchaseOrderId: item.purchase_order_id, productId: item.product_id,
         description: item.description || '',
