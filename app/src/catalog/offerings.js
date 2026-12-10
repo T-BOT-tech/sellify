@@ -230,7 +230,8 @@ function collectDraftDefinition() {
     }
     return component;
   });
-  return { components, groups: [...groupMap.values()] };
+  const includedComponentPolicy = document.getElementById('offeringIncludedComponentPolicy')?.value || null;
+  return { components, groups: [...groupMap.values()], includedComponentPolicy };
 }
 
 function renderOfferingList() {
@@ -343,6 +344,8 @@ function resetBuilder() {
   if (description) description.value = '';
   const components = document.getElementById('offeringComponents');
   if (components) components.innerHTML = '';
+  const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
+  if (includedPolicy) includedPolicy.value = '';
   setMessage('');
 }
 
@@ -377,6 +380,8 @@ function openDraftEditor(offeringId) {
   document.getElementById('offeringRecordVersion').value = String(draft.recordVersion);
   document.getElementById('offeringName').value = draft.name || '';
   document.getElementById('offeringDescription').value = draft.description || '';
+  const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
+  if (includedPolicy) includedPolicy.value = draft.includedComponentPolicy || '';
   const groups = new Map((draft.groups || []).map(group => [group.groupKey, group]));
   const container = document.getElementById('offeringComponents');
   container.innerHTML = '';
@@ -396,6 +401,7 @@ async function saveDraft() {
     idempotencyKey: uid(),
     name,
     description,
+    includedComponentPolicy: definition.includedComponentPolicy,
     components: definition.components,
     groups: definition.groups,
   };
