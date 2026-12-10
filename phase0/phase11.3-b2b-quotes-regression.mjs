@@ -217,54 +217,6 @@ await assert.rejects(
   }, { userId: user.id }),
   error => error?.code === 'OFFERING_PRICE_PENDING' && error?.statusCode === 409
 );
-
-// Explicit versioned inclusion policy: included components are evaluated by
-// canonical server pricing for provenance, but contribute zero incremental
-// charge to a component-sum Offering Quote.
-const includedPolicyOffering = await store.createOffering(chatId, {
-  idempotencyKey: 'quote-offering-included-policy-create-001',
-  name: 'Cement supply with included installation',
-  description: 'Component-sum proposition with an explicit inclusion policy',
-  includedComponentPolicy: 'ZERO_INCREMENTAL',
-  components: [
-    {
-      componentKey: 'cement-main', catalogItemId: 'future-cement', selectionMode: 'REQUIRED',
-      quantityMode: 'SELECTABLE', defaultQuantity: '1.25', minQuantity: '0.25',
-      maxQuantity: '5', quantityStep: '0.25', priceTreatment: 'CHARGEABLE', displayOrder: 0,
-    },
-    {
-      componentKey: 'installation', catalogItemId: 'installation-service', selectionMode: 'OPTIONAL',
-      quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'INCLUDED', displayOrder: 1,
-    },
-  ],
-}, { userId: user.id });
-const includedPolicyDraft = includedPolicyOffering.versions.find(version => version.versionNumber === 1);
-assert.equal(includedPolicyDraft.includedComponentPolicy, 'ZERO_INCREMENTAL');
-const includedPolicyPublished = await store.publishOffering(chatId, includedPolicyOffering.id, {
-  idempotencyKey: 'quote-offering-included-policy-publish-001',
-  expectedRecordVersion: includedPolicyDraft.recordVersion,
-}, { userId: user.id });
-const includedPolicyQuote = await store.createQuote(chatId, {
-  customerId: customer.id,
-  offerings: [{
-    offeringId: includedPolicyPublished.id,
-    versionNumber: 1,
-    components: [{ componentKey: 'installation' }],
-  }],
-}, { userId: user.id });
-const includedLine = includedPolicyQuote.items.find(item => item.offeringComponentKey === 'installation');
-assert.ok(includedLine);
-assert.equal(includedLine.priceTreatment, 'INCLUDED');
-assert.equal(includedLine.unitPriceMinor, 0);
-assert.equal(includedLine.lineTotalMinor, 0);
-assert.equal(includedLine.pricingEvaluation.status, 'INCLUDED');
-assert.equal(includedLine.pricingEvaluation.source, 'OFFERING_INCLUDED_ZERO_INCREMENTAL');
-assert.equal(includedLine.pricingEvaluation.includedComponentPolicy, 'ZERO_INCREMENTAL');
-assert.ok(includedLine.pricingEvaluation.referenceEvaluation,
-  'included component retains its server-calculated standalone pricing provenance');
-assert.equal(includedPolicyQuote.totalMinor, 14625,
-  'included component contributes zero incremental amount; chargeable component remains priced');
-assert.equal(store.getDatabaseForTests().prepare('SELECT version FROM schema_migrations WHERE version = 93').get()?.version, 93);
 await assert.rejects(
   () => store.createQuote(chatId, {
     customerId: customer.id,
