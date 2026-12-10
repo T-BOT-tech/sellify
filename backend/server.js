@@ -127,7 +127,7 @@ import {
   recordAuditEvent, getAuditRetentionPolicy, setAuditRetentionPolicy,
   createComplianceRequest, getComplianceRequest, listComplianceRequests, resolveComplianceRequest, buildComplianceExport,
   listPaymentAccounts, createPaymentAccount, createPayment, createPaymentWithIntent, getPayment, getPaymentIdempotency, insertPaymentIdempotency, updatePaymentIdempotencyProgress, completePaymentIdempotency, getPaymentIntent, getOrderPaymentSummary, getPaymentRefundByIdempotencyKey, getPaymentRefunds, createPaymentRefundRequest, finalizePaymentRefund, listPayments, listPaymentLedger, listPaymentEvidence, listPaymentVerifications, listPaymentDecisions, reconcilePayment, recordPaymentReconciliation, listPaymentReconciliations, insertPaymentEvidence, insertProviderNotificationEvidence, getPaymentAccountForProviderNotification, resolvePaymentIntentForProviderEvidence, createPaymentConfirmationAttempt, updatePaymentConfirmationAttempt, getPaymentConfirmationAttempt, getPaymentConfirmationAttemptByProviderTransaction, insertPaymentVerification, insertPaymentDecision, commitPaymentDecision, beginPaymentStatusQuery, markPaymentStatusQueryProviderStarted, completePaymentStatusQuery, listPaymentOutboundIntents, getPaymentOutboundIntent, createPaymentOutboundIntent, transitionPaymentOutboundIntent, createProcurementPaymentIntent, getProcurementSettlement, listProcurementSettlements, listProcurementSettlementAllocations, allocateConfirmedOutboundPaymentToProcurementSettlement,
-  listCustomerPricing, getCustomerPricing, upsertCustomerPricing, updateCustomerPricing, getB2BPricingConfiguration, upsertB2BPricingConfiguration,
+  listCustomerPricing, getCustomerPricing, upsertCustomerPricing, updateCustomerPricing, getB2BPricingConfiguration, getPosPricingSnapshot, upsertB2BPricingConfiguration,
   listQuotes, getQuote, createQuote, transitionQuote,
   listPurchaseOrders, getPurchaseOrder, createPurchaseOrder, createPurchaseOrderFromProcurementAward, transitionPurchaseOrder,
   getProcurementReceipt, listProcurementReceipts, createProcurementReceipt,
@@ -1434,6 +1434,26 @@ async function handleCustomerPricing(req, res, chatId, pricingId = null) {
     ? await updateCustomerPricing(chatId, pricingId, body, session)
     : await upsertCustomerPricing(chatId, body, session);
   sendJSON(res, pricingId ? 200 : 201, { pricing }, req);
+}
+
+async function handleB2BPosPricingSnapshot(req, res, chatId, customerId) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, tenant.chatId);
+  // POS order creators receive only the requested customer's selected-product
+  // pricing snapshot; the broader organization pricing configuration remains
+  // restricted to b2b:pricing:view.
+  await requireAuthorization(session, tenant, 'orders', 'orders:create', {
+    deniedMessage: 'Order creation permission is required to use POS pricing',
+  });
+  if (req.method !== 'GET') {
+    return sendJSON(res, 405, { error: { message: 'Method not allowed', status: 405 } }, req);
+  }
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  const rawIds = String(url.searchParams.get('product_ids') || '');
+  const productIds = rawIds.split(',').map(value => value.trim()).filter(Boolean);
+  const snapshot = await getPosPricingSnapshot(chatId, customerId, productIds);
+  return sendJSON(res, 200, { pricingSnapshot: snapshot }, req);
 }
 
 async function handleB2BPricingConfiguration(req, res, chatId) {
@@ -3997,6 +4017,7 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/customers$/, handler: (req, res, m) => handleCustomerCreate(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/customers\/([^/]+)$/, handler: (req, res, m) => handleCustomerGet(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/customers\/([^/]+)$/, handler: (req, res, m) => handleCustomerPatch(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/pos-pricing\/([^/]+)$/, handler: (req, res, m) => handleB2BPosPricingSnapshot(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/pricing-config$/, handler: (req, res, m) => handleB2BPricingConfiguration(req, res, decodeURIComponent(m[1])) },
   { method: 'PUT', pattern: /^\/tenants\/([^/]+)\/b2b\/pricing-config$/, handler: (req, res, m) => handleB2BPricingConfiguration(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/pricing$/, handler: (req, res, m) => handleCustomerPricing(req, res, decodeURIComponent(m[1])) },
