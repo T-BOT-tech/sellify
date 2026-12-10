@@ -178,6 +178,11 @@ export function evaluatePrice(input = {}) {
       });
       const volumeRule = eligible[0] || null;
       if (volumeRule?.ruleType === 'FIXED_UNIT_PRICE') {
+        // A fixed volume price replaces the generic tier price; do not report
+        // the superseded tier as an applied rule in the evaluation result.
+        for (let index = appliedRules.length - 1; index >= 0; index -= 1) {
+          if (appliedRules[index].type === 'B2B_TIER') appliedRules.splice(index, 1);
+        }
         const fixedPrice = Number(volumeRule.fixedUnitPriceMinor);
         if (!Number.isSafeInteger(fixedPrice) || fixedPrice < 0) {
           throw pricingError('Fixed volume unit price must be a non-negative integer minor-unit amount', 'PRICING_VOLUME_FIXED_PRICE_INVALID');
