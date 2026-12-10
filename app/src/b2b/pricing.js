@@ -1,14 +1,131 @@
 // b2b/pricing.js
-// Phase 6 extraction (see modularization plan §5): pricing-tier and
-// volume-discount lookups plus effectiveUnitPrice() — the function
-// products/render.js, orders/cart.js, and orders/checkout.js all call on
-// every render/checkout — moved out of main.js unchanged. pricingTiers and
-// volumeDiscountTiers themselves already live in state.js (Phase 2).
+// Canonical server pricing snapshots are provisional offline display inputs.
+// The server remains authoritative when POS orders synchronize.
 import { STORAGE_KEYS } from '../constants.js';
-import { config, pricingTiers, volumeDiscountTiers } from '../state.js';
-import { saveJSON } from '../storage/json.js';
+import { config, products, pricingTiers, volumeDiscountTiers } from '../state.js';
+import { loadJSON, saveJSON } from '../storage/json.js';
 import { applyPercentDiscount } from '../utils/money.js';
 import { isWholesaleEnabled, selectedB2BAccountId, getB2BAccountById } from './accounts.js';
+import { calculateServerPreviewUnitPrice } from './server-pricing-preview.js';
+
+const serverB2BPricingSnapshots = loadJSON(STORAGE_KEYS.serverB2BPricingSnapshots, {});
+const snapshotRequests = new Map();
+const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+const MAX_PRODUCTS_PER_SNAPSHOT = 100;
+
+function snapshotCacheKey(tenantId, customerId) {
+  return String(tenantId || '') + ':' + String(customerId || '');
+}
+
+function snapshotCoversProducts(snapshot, productIds) {
+  const cachedIds = new Set((snapshot?.products || []).map(product => String(product.id)));
+  return productIds.every(id => cachedIds.has(id));
+}
+
+function persistServerSnapshots() {
+  saveJSON(STORAGE_KEYS.serverB2BPricingSnapshots, serverB2BPricingSnapshots);
+}
+
+export function getServerB2BPricingSnapshot(customerId) {
+  const tenantId = String(config.chatId || '');
+  if (!tenantId || !customerId) return null;
+  return serverB2BPricingSnapshots[snapshotCacheKey(tenantId, customerId)] || null;
+}
+
+export async function refreshServerB2BPricingSnapshot(customerId, { force = false } = {}) {
+  const tenantId = String(config.chatId || '');
+  const token = String(config.sessionToken || '');
+  const canonicalCustomerId = String(customerId || '').trim();
+  if (!tenantId || !canonicalCustomerId) return null;
+
+  const productIds = [...new Set((products || [])
+    .map(product => String(product?.id || '').trim())
+    .filter(Boolean))];
+  if (!productIds.length) return null;
+
+  const key = snapshotCacheKey(tenantId, canonicalCustomerId);
+  const cached = serverB2BPricingSnapshots[key] || null;
+  const fetchedAt = Date.parse(cached?.fetchedAt || '');
+  const cacheFresh = Number.isFinite(fetchedAt) && Date.now() - fetchedAt < SNAPSHOT_TTL_MS;
+  if (!force && cacheFresh && snapshotCoversProducts(cached, productIds)) return cached;
+  if (!token) return cached ? { ...cached, offlineFallback: true } : null;
+  if (snapshotRequests.has(key)) return snapshotRequests.get(key);
+
+  const request = (async () => {
+    try {
+      const base = String(config.syncUrl || window.location.origin).replace(/\/$/, '');
+      const chunks = [];
+      for (let index = 0; index < productIds.length; index += MAX_PRODUCTS_PER_SNAPSHOT) {
+        chunks.push(productIds.slice(index, index + MAX_PRODUCTS_PER_SNAPSHOT));
+      }
+
+      let responses = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        responses = await Promise.all(chunks.map(async chunk => {
+          const endpoint = base + '/tenants/' + encodeURIComponent(tenantId)
+            + '/b2b/pos-pricing/' + encodeURIComponent(canonicalCustomerId)
+            + '?product_ids=' + encodeURIComponent(chunk.join(','));
+          const response = await fetch(endpoint, {
+            headers: { Authorization: 'Bearer ' + token },
+          });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            const error = new Error(body?.error?.message || 'Server POS pricing snapshot failed (' + response.status + ').');
+            error.status = response.status;
+            throw error;
+          }
+          const snapshot = body.pricingSnapshot;
+          if (!snapshot || snapshot.schemaVersion !== 1
+            || String(snapshot.customerId) !== canonicalCustomerId
+            || !Number.isInteger(snapshot.pricingConfigRowVersion)
+            || !Array.isArray(snapshot.products)) {
+            throw new Error('Server POS pricing snapshot response is incomplete.');
+          }
+          const returnedIds = new Set(snapshot.products.map(product => String(product.id)));
+          if (!chunk.every(id => returnedIds.has(id))) {
+            throw new Error('Server POS pricing snapshot omitted a requested Catalog Product.');
+          }
+          return snapshot;
+        }));
+        const first = responses[0];
+        const consistent = responses.every(snapshot =>
+          String(snapshot.organizationId) === String(first.organizationId)
+          && String(snapshot.customerId) === String(first.customerId)
+          && snapshot.pricingConfigRowVersion === first.pricingConfigRowVersion
+        );
+        if (consistent) break;
+        if (attempt === 1) throw new Error('Pricing configuration changed while the offline snapshot was being assembled.');
+      }
+
+      if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return null;
+      const first = responses[0];
+      const merged = {
+        ...first,
+        products: [...new Map(responses.flatMap(snapshot => snapshot.products).map(item => [String(item.id), item])).values()],
+        customerProductRules: [...new Map(responses.flatMap(snapshot => snapshot.customerProductRules || [])
+          .map(rule => [String(rule.id || rule.productId), rule])).values()],
+        volumeDiscountRules: [...new Map(responses.flatMap(snapshot => snapshot.volumeDiscountRules || [])
+          .map(rule => [String(rule.id || rule.productId + ':' + rule.unitCode + ':' + rule.minQtyUnits), rule])).values()],
+        offlineFallback: false,
+      };
+      serverB2BPricingSnapshots[key] = merged;
+      persistServerSnapshots();
+      return merged;
+    } catch (error) {
+      if ([401, 403, 404, 409].includes(Number(error?.status))) {
+        delete serverB2BPricingSnapshots[key];
+        persistServerSnapshots();
+        throw error;
+      }
+      if (cached) return { ...cached, offlineFallback: true };
+      throw error;
+    } finally {
+      snapshotRequests.delete(key);
+    }
+  })();
+  snapshotRequests.set(key, request);
+  return request;
+}
 
 export function isVolumeDiscountEnabled() {
   return !!config.volumeDiscountEnabled;
@@ -32,14 +149,19 @@ export function getVolumeDiscountForQty(qty) {
   }
   return best;
 }
-// Returns what this product should cost right now, given the currently selected
-// B2B account's pricing tier and how many units of it are in the order — both
-// discounts apply together (tier % first, then volume % on the result).
-// Phase 4: p.price is an integer minor-unit amount (see utils/money.js) —
-// discounts are applied and rounded in integer minor units the whole way
-// through (applyPercentDiscount), never as an intermediate float, so a
-// tier-then-volume discount chain can't drift by a fractional cent.
+// The server snapshot controls the preview when present. The local fallback
+// remains for retail, unlinked accounts, and offline catalogs not yet cached.
+// Synchronization always re-evaluates pricing against canonical server data.
 export function effectiveUnitPrice(p, qty) {
+  if (isWholesaleEnabled() && selectedB2BAccountId) {
+    const account = getB2BAccountById(selectedB2BAccountId);
+    if (account?.customer_id) {
+      const snapshot = getServerB2BPricingSnapshot(account.customer_id);
+      const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
+      if (Number.isSafeInteger(serverPrice) && serverPrice >= 0) return serverPrice;
+    }
+  }
+
   let price = p.price;
   if (isWholesaleEnabled() && selectedB2BAccountId) {
     const account = getB2BAccountById(selectedB2BAccountId);
