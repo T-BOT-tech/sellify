@@ -44,7 +44,7 @@ export function calculateServerPreviewUnitPrice(product, quantity, snapshot) {
   if (!currency || localCurrency !== currency
     || !Number.isInteger(precision) || precision < 0 || precision > 6
     || localPrecision !== precision
-    || (localUnitCode && localUnitCode !== unitCode)) return null;
+    || localUnitCode !== unitCode) return null;
   const now = Date.now();
 
   const customerRule = (snapshot.customerProductRules || []).find(rule => {
