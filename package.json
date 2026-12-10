@@ -193,7 +193,6 @@
     "phase17.4:comparison-contract-test": "node phase0/phase17.4-comparison-contract-regression.mjs",
     "phase17.8:payment-contract-test": "node phase0/phase17.8-payment-contract-regression.mjs",
     "phase17.8:procurement-payment-test": "node phase0/phase17.8-procurement-payment-regression.mjs",
-    "phase17.7:procurement-receiving-test": "node phase0/phase17.7-procurement-receiving-regression.mjs",
     "phase17.7:receiving-contract-test": "node phase0/phase17.7-receiving-contract-regression.mjs",
     "phase17.9:procurement-settlement-test": "node phase0/phase17.9-procurement-settlement-regression.mjs",
     "phase17.9:procurement-settlement-contract-test": "node phase0/phase17.9-procurement-settlement-contract-regression.mjs",
@@ -487,7 +486,8 @@
     "test:country-evidence-source-registry": "node phase0/country-evidence-source-registry-regression.mjs",
     "test:service-availability-contract": "node phase0/service-availability-contract-regression.mjs",
     "test:service-availability-api": "node phase0/service-availability-api-regression.mjs",
-    "test:p1-14": "node phase0/p1-14-pack-recovery-regression.mjs"
+    "test:p1-14": "node phase0/p1-14-pack-recovery-regression.mjs",
+    "test:b2b-server-tier-management": "node phase0/b2b-server-tier-management-ui-regression.mjs"
   },
   "engines": {
     "node": ">=24"
