@@ -25,6 +25,8 @@ try {
   await store.saveCatalog(chatId, [
     { id: 'b4-item', name: 'B4 Item', price: 12500, currency: 'ETB', stock: 25 },
     { id: 'b4-fractional', name: 'Bulk Grain', price: 2000, currency: 'ETB', stock: 50, quantity_precision: 2, unit: 'kg' },
+    { id: 'b4-installation', name: 'Installation Service', price: 5000, currency: 'ETB', stock: 0, item_type: 'service', unit: 'visit' },
+    { id: 'b4-service-info', name: 'Service information', price: 0, currency: 'ETB', stock: 0, item_type: 'service', unit: 'visit' },
   ]);
   await store.upsertCustomerPricing(chatId, {
     customerId: customer.id, productId: 'b4-item', priceMinor: 11000, currency: 'ETB',
@@ -153,6 +155,87 @@ try {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE order_id = ?').get(concurrentResults[0].order.server_order_id).n, 1);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'b2b.quote.converted_to_order' AND entity_id = ?").get(concurrentResults[0].order.server_order_id).n, 1,
     'concurrent retries must produce exactly one conversion audit event');
+
+
+  // Offering-based conversion preserves component provenance for Product and
+  // Service lines. DISPLAY_ONLY is informational; conversion creates no
+  // booking, stock movement, or financial-ledger transition.
+  const hybridOfferingDraft = await store.createOffering(chatId, {
+    idempotencyKey: 'b4-hybrid-offering-create-0001',
+    name: 'Product with installation',
+    description: 'B4 hybrid product and service conversion fixture',
+    groups: [],
+    components: [
+      { componentKey: 'main-product', catalogItemId: 'b4-item', selectionMode: 'REQUIRED',
+        quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 0 },
+      { componentKey: 'installation-service', catalogItemId: 'b4-installation', selectionMode: 'REQUIRED',
+        quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 1 },
+      { componentKey: 'service-info', catalogItemId: 'b4-service-info', selectionMode: 'OPTIONAL',
+        quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'DISPLAY_ONLY', displayOrder: 2 },
+    ],
+  }, actor);
+  const hybridDraftVersion = hybridOfferingDraft.versions.find(version => version.versionNumber === 1);
+  const hybridOffering = await store.publishOffering(chatId, hybridOfferingDraft.id, {
+    idempotencyKey: 'b4-hybrid-offering-publish-0001',
+    expectedRecordVersion: hybridDraftVersion.recordVersion,
+  }, actor);
+  const hybridQuote = await store.createQuote(chatId, {
+    customerId: customer.id,
+    offerings: [{
+      offeringId: hybridOffering.id,
+      versionNumber: 1,
+      components: [{ componentKey: 'service-info' }],
+    }],
+    notes: 'B4 hybrid Offering conversion snapshot',
+  }, actor);
+  assert.equal(hybridQuote.items.length, 3);
+  const hybridProductSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'main-product');
+  const hybridServiceSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'installation-service');
+  const hybridInfoSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'service-info');
+  assert.equal(hybridProductSnapshot.catalogItemType, 'product');
+  assert.equal(hybridServiceSnapshot.catalogItemType, 'service');
+  assert.equal(hybridInfoSnapshot.priceTreatment, 'DISPLAY_ONLY');
+  assert.equal(hybridInfoSnapshot.unitPriceMinor, 0);
+  assert.equal(hybridInfoSnapshot.lineTotalMinor, 0);
+  await store.transitionQuote(chatId, hybridQuote.id, 'SENT', actor);
+  await store.transitionQuote(chatId, hybridQuote.id, 'ACCEPTED', actor);
+
+  // Mutate Catalog after acceptance. Conversion must preserve the accepted
+  // Quote's snapshot, not substitute current Catalog names or prices.
+  await store.saveCatalog(chatId, [
+    { id: 'b4-item', name: 'B4 Item Revised After Acceptance', price: 99000, currency: 'ETB', stock: 25 },
+    { id: 'b4-fractional', name: 'Bulk Grain Revised', price: 9000, currency: 'ETB', stock: 50, quantity_precision: 2, unit: 'kg' },
+    { id: 'b4-installation', name: 'Installation Revised After Acceptance', price: 88000, currency: 'ETB', stock: 0, item_type: 'service', unit: 'visit' },
+    { id: 'b4-service-info', name: 'Service information revised', price: 7000, currency: 'ETB', stock: 0, item_type: 'service', unit: 'visit' },
+  ]);
+  const hybridBookingsBefore = db.prepare('SELECT COUNT(*) AS n FROM service_bookings').get().n;
+  const hybridInventoryBefore = db.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n;
+  const hybridLedgerBefore = db.prepare('SELECT COUNT(*) AS n FROM payment_ledger_entries').get().n;
+  const hybridConverted = await store.createOrderFromAcceptedQuote(chatId, hybridQuote.id, {
+    idempotencyKey: 'b4-hybrid-convert-0001',
+    acceptanceEvidence: evidence,
+  }, actor);
+  assert.equal(hybridConverted.order.items.length, hybridQuote.items.length);
+  const convertedProduct = hybridConverted.order.items.find(item => item.offeringComponentKey === 'main-product');
+  const convertedService = hybridConverted.order.items.find(item => item.offeringComponentKey === 'installation-service');
+  const convertedInfo = hybridConverted.order.items.find(item => item.offeringComponentKey === 'service-info');
+  assert.equal(convertedProduct.price, hybridProductSnapshot.unitPriceMinor);
+  assert.equal(convertedProduct.description, hybridProductSnapshot.description);
+  assert.equal(convertedProduct.offeringId, hybridProductSnapshot.offeringId);
+  assert.equal(convertedProduct.offeringVersionId, hybridProductSnapshot.offeringVersionId);
+  assert.equal(convertedService.catalogItemType, 'service');
+  assert.equal(convertedService.price, hybridServiceSnapshot.unitPriceMinor);
+  assert.equal(convertedService.offeringComponentKey, hybridServiceSnapshot.offeringComponentKey);
+  assert.equal(convertedService.offeringVersionId, hybridServiceSnapshot.offeringVersionId);
+  assert.equal(convertedInfo.priceTreatment, 'DISPLAY_ONLY');
+  assert.equal(convertedInfo.price, 0);
+  assert.equal(hybridConverted.paymentState, 'UNPAID');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM service_bookings').get().n, hybridBookingsBefore,
+    'Quote conversion must not create a Service Booking');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n, hybridInventoryBefore,
+    'Quote conversion must not reserve or move Inventory');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payment_ledger_entries').get().n, hybridLedgerBefore,
+    'creating an UNPAID Payment shell must not post a financial ledger entry');
 
   // Audit failure must roll back the Order, payment shell, and conversion row.
   const rollbackQuote = await store.createQuote(chatId, {
