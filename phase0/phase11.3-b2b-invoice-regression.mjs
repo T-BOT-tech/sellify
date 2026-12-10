@@ -17,7 +17,9 @@ const terms = await store.createCreditTerms(chatId, { customerId: customer.id, c
 await store.transitionCreditTerms(chatId, terms.id, 'APPROVED', { userId: user.id });
 const sync = await store.saveQueuedOrders(chatId, [{ id: `local-${Date.now()}`, customer_id: customer.id, currency: 'ETB', items: [{ id: 'p1', name: 'Invoice Product', price: 250, qty: 2 }], total: 500 }]);
 assert.equal(sync[0].status, 'synced');
-console.log('Invoice source order pricing review:', JSON.stringify((await store.getOrders(chatId)).find(order => order.id === sync[0].local_id)?.pricing_review || null));
+const syncedOrder = (await store.getOrders(chatId)).find(order => order.id === sync[0].local_id);
+assert.equal(syncedOrder.pricing_review.status, 'VERIFIED');
+assert.equal(syncedOrder.pricing_review.source, 'SERVER_PRICING');
 const ar = await store.createReceivable(chatId, { sourceType: 'order', sourceId: sync[0].order_id }, { userId: user.id });
 const invoice = await store.createInvoice(chatId, { receivableId: ar.id, notes: 'Net 30 invoice' }, { userId: user.id });
 assert.equal(invoice.status, 'DRAFT');
