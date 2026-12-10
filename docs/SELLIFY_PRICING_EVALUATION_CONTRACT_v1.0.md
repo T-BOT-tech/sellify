@@ -217,3 +217,12 @@ The existing `min_qty` column remains as a compatibility/sort projection. Existi
 A fixed quantity unit price is an explicit override of generic tier/percentage discounts at its threshold. It is not silently stacked with those discounts. Percentage rules retain the established tier-then-volume order. Where multiple rules qualify at the same threshold, fixed unit price takes precedence, then configured display order determines a stable choice. A rule threshold must use the same quantity precision as its canonical Product.
 
 The Product/unit-scoped rule editor manages these rules through the versioned server configuration API. When the server volume-pricing flag is enabled, the trusted B2B Quote path uses the rules to calculate and snapshot Quote prices; the B2B POS order-sync path uses them to verify submitted offline prices and records expected price, source and applied-rule evidence. A mismatch remains REVIEW_REQUIRED and is not automatically repriced. Offline POS display and checkout still use their local cached/legacy calculation path; a versioned server-policy cache and conflict-aware offline pricing handoff remain follow-up work.
+
+
+## Scoped POS pricing policy snapshot
+
+The authenticated POS pricing snapshot endpoint provides a read-only, tenant-scoped cache payload for one active canonical business Customer and an explicit list of Catalog Products. It returns only that customer's active Product fixed-price rules, assigned active tier, and active Product/unit volume rules matching the selected Products' canonical units, together with Catalog price/currency/quantity precision and the server pricing configuration row version.
+
+The endpoint requires the existing `orders:create` permission because it is a narrowly scoped pricing-use operation for a POS order creator. It does not expose the organization-wide pricing configuration or other customers' pricing rules. The broader configuration and customer-pricing management/read endpoints retain their existing `b2b:pricing:view` / `b2b:pricing:manage` authorization.
+
+This snapshot is a provisional offline display input, not canonical order evidence. On synchronization, the server independently recomputes the B2B POS price using its current authoritative records. A stale or mismatched offline amount remains subject to the existing pricing-review gate; the snapshot never authorizes the client to overwrite server prices or rewrite accepted Order amounts.
