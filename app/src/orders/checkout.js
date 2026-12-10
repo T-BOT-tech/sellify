@@ -225,6 +225,8 @@ export function saveOrder(payMethodId, proofMeta) {
       const tier = getPricingTierById(account.pricing_tier_id);
       order.b2b_account_id = account.id;
       order.b2b_account_name = account.business_name;
+      // This explicit link is revalidated as an active business Customer by the server.
+      if (account.customer_id) order.customer_id = String(account.customer_id);
       order.pricing_tier_id = tier ? tier.id : undefined;
       order.pricing_tier_name = tier ? tier.name : undefined;
     }
