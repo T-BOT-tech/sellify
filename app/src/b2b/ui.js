@@ -17,7 +17,7 @@ import {
   getB2BAccountById, saveB2BAccounts
 } from './accounts.js';
 import {
-  getPricingTierById, savePricingTiers, saveVolumeDiscountTiers
+  getPricingTierById, savePricingTiers, saveVolumeDiscountTiers, refreshServerB2BPricingPreview, getServerB2BPricingPreview
 } from './pricing.js';
 // Phase 8 fix (see modularization plan §5, Phase 8): these used to come
 // from '../main.js', which only re-exported them from their real owning
@@ -68,7 +68,24 @@ export function renderOrderAccountSelect() {
 
 export function onOrderAccountChange(val) {
   setSelectedB2BAccountId(val || null);
-  renderProducts(); // recomputes prices for the newly selected account's tier and re-renders the summary
+  renderProducts();
+  const account = getB2BAccountById(val);
+  const status = document.getElementById('b2bPricingPreviewStatus');
+  if (!account?.customer_id) {
+    if (status) status.textContent = account ? 'No canonical business customer link. Local B2B prices are provisional and server sync will require review.' : '';
+    return;
+  }
+  if (status) status.textContent = 'Refreshing server pricing…';
+  refreshServerB2BPricingPreview(account.customer_id).then(preview => {
+    if (String(selectedB2BAccountId || '') !== String(val || '')) return;
+    if (status) status.textContent = preview
+      ? (preview.offlineFallback ? 'Using cached server pricing version ' : 'Server pricing version ') + preview.rowVersion
+      : 'Server pricing is unavailable. Local prices are provisional and may require review.';
+    renderProducts();
+  }).catch(() => {
+    if (String(selectedB2BAccountId || '') !== String(val || '')) return;
+    if (status) status.textContent = 'Server pricing unavailable. Local prices are provisional and may require review.';
+  });
 }
 
 export function renderAccountTierOptions(selectEl, selectedTierId) {
