@@ -151,6 +151,8 @@ jobs:
         run: npm run phase11.3:b2b-test
       - name: B2B purchase order creation and approval regression
         run: npm run phase11.3:po-test
+      - name: B4 accepted Quote to seller Commerce Order conversion regression
+        run: npm run test:b4-quote-order
       - name: Phase 17.7 Procurement receiving reservation and atomic posting regression
         run: npm run phase17.7:procurement-receiving-test
       - name: B2B credit terms regression
