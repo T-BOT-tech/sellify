@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { createOfferingStore } from './offerings-store.js';
 import { parseQuantityUnits, formatQuantityUnits, quantityUnitsToNumber, multiplyMinorByQuantityUnits } from './quantity.js';
+import { evaluatePrice } from './pricing-evaluator.js';
 import { normalizeWorkingHours, normalizeAvailabilityExceptions, isIanaTimeZone } from './service-availability-contract.js';
 import { assessServiceResourceDeclaredWindow } from '../../app/src/verticals/services/service-window-assessment-contract.js';
 import { resolveOnboardingCountry } from './country-pack-onboarding.js';
@@ -3940,6 +3941,16 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(89, nowIso());
   }
 
+  // Pricing evaluation evidence is snapshotted on Quote lines and carried into
+  // Quote-derived Purchase Orders; accepted commercial values remain immutable.
+  if (!applied.includes(90)) {
+    db.exec(`
+      ALTER TABLE quote_items ADD COLUMN pricing_evaluation_json TEXT NOT NULL DEFAULT '{}';
+      ALTER TABLE purchase_order_items ADD COLUMN pricing_evaluation_json TEXT NOT NULL DEFAULT '{}';
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(90, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -5818,7 +5829,7 @@ function quoteFromRow(row, items = []) {
     rejectedAt: row.rejected_at, cancelledAt: row.cancelled_at, createdAt: row.created_at, updatedAt: row.updated_at,
     items: items.map(item => ({ id: item.id, quoteId: item.quote_id, productId: item.product_id,
       description: item.description || '', quantity: Number(item.quantity), unitPriceMinor: Number(item.unit_price_minor),
-      currency: normaliseCurrency(item.currency, row.currency), lineTotalMinor: Number(item.line_total_minor), pricingRuleId: item.pricing_rule_id || null, createdAt: item.created_at }))
+      currency: normaliseCurrency(item.currency, row.currency), lineTotalMinor: Number(item.line_total_minor), pricingRuleId: item.pricing_rule_id || null, pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at }))
   };
 }
 
@@ -5864,19 +5875,32 @@ export async function createQuote(chatId, input = {}, actor = null) {
   if (!rawItems.length) throw Object.assign(new Error('At least one quote item is required'), { statusCode: 400, code: 'QUOTE_ITEMS_REQUIRED' });
   const currency = tenantCurrency(chatId);
   const items = [];
-  // Resolve every line against one quote-creation instant so a rule boundary
-  // cannot produce mixed effective prices within a single quote.
+  // All quote lines use one evaluation instant and one server-owned pricing
+  // configuration snapshot. Browser-supplied price/discount fields are ignored.
   const pricingAt = nowIso();
+  const settings = db.prepare('SELECT volume_discounts_enabled FROM pricing_settings WHERE organization_id = ?').get(organizationId);
+  const assignedTier = db.prepare(`
+    SELECT pt.* FROM customer_pricing_tier_assignments a
+    JOIN pricing_tiers pt ON pt.organization_id = a.organization_id AND pt.id = a.pricing_tier_id
+    WHERE a.organization_id = ? AND a.customer_id = ? AND pt.status = 'active'
+    LIMIT 1
+  `).get(organizationId, customerId);
+  const customerTier = assignedTier ? pricingTierFromRow(assignedTier) : null;
+  const volumeDiscountRules = db.prepare(
+    'SELECT * FROM volume_discount_rules WHERE organization_id = ? ORDER BY min_qty_units DESC, display_order, id'
+  ).all(organizationId).map(volumeDiscountRuleFromRow);
   for (const raw of rawItems) {
     const productId = String(raw.productId ?? raw.product_id ?? '').trim();
     const quantity = Number(raw.quantity ?? raw.qty);
-    if (!productId || !Number.isInteger(quantity) || quantity <= 0) throw Object.assign(new Error('Quote items require productId and positive integer quantity'), { statusCode: 400, code: 'INVALID_QUOTE_ITEM' });
-    const product = assertCatalogProductForOrganization(chatId, productId, organizationId);
-    const productCurrency = normaliseCurrency(product.currency, currency);
+    if (!productId || !Number.isInteger(quantity) || quantity <= 0) {
+      throw Object.assign(new Error('Quote items require productId and positive integer quantity'), { statusCode: 400, code: 'INVALID_QUOTE_ITEM' });
+    }
+    const productRow = assertCatalogProductForOrganization(chatId, productId, organizationId);
+    const product = parseJSON(productRow.product_json, {});
+    const productCurrency = normaliseCurrency(productRow.currency, currency);
     if (productCurrency !== currency) throw Object.assign(new Error('Quote item currency must match tenant currency'), { statusCode: 409, code: 'CURRENCY_MISMATCH' });
-    // Quote prices are resolved from canonical server-side pricing only.
-    // Client-supplied unitPriceMinor/unit_price_minor values are untrusted and
-    // must never override a customer pricing rule or the catalog price.
+    // Customer/Product contract price has precedence. Otherwise the canonical
+    // server tier and exact Product/unit volume rules are evaluated centrally.
     const rule = db.prepare(`
       SELECT * FROM customer_pricing_rules
       WHERE organization_id = ? AND customer_id = ? AND product_id = ? AND status = 'active'
@@ -5884,12 +5908,35 @@ export async function createQuote(chatId, input = {}, actor = null) {
         AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
       LIMIT 1
     `).get(organizationId, customerId, productId, pricingAt, pricingAt);
-    const unitPriceMinor = rule ? Number(rule.price_minor) : Number(product.price_minor);
-    const pricingRuleId = rule?.id || null;
-    if (!Number.isInteger(unitPriceMinor) || unitPriceMinor < 0) throw Object.assign(new Error('Canonical quote unit price must be a non-negative integer minor amount'), { statusCode: 409, code: 'INVALID_CANONICAL_QUOTE_PRICE' });
-    items.push({ id: crypto.randomUUID(), productId, description: String(raw.description ?? parseJSON(product.product_json, {}).name ?? productId), quantity, unitPriceMinor, currency, lineTotalMinor: quantity * unitPriceMinor, pricingRuleId });
+    const quantityPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+    const unitCode = String(product.unit || '').trim();
+    const evaluation = evaluatePrice({
+      profile: 'QUOTE',
+      catalogPriceMinor: Number(productRow.price_minor),
+      currency: productCurrency,
+      quantity,
+      quantityPrecision,
+      productId,
+      unitCode,
+      evaluatedAt: pricingAt,
+      customerPriceRule: rule ? {
+        id: rule.id, status: rule.status, priceMinor: Number(rule.price_minor),
+        currency: rule.currency, effectiveFrom: rule.effective_from, effectiveTo: rule.effective_to,
+      } : null,
+      customerTier,
+      volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
+      volumeDiscountRules,
+    });
+    items.push({
+      id: crypto.randomUUID(), productId,
+      description: String(raw.description ?? product.name ?? productId),
+      quantity, unitPriceMinor: evaluation.unitPriceMinor, currency,
+      lineTotalMinor: evaluation.lineTotalMinor, pricingRuleId: rule?.id || null,
+      pricingEvaluation: evaluation,
+    });
   }
   const subtotalMinor = items.reduce((sum, item) => sum + item.lineTotalMinor, 0);
+  if (!Number.isSafeInteger(subtotalMinor)) throw Object.assign(new Error('Quote total exceeds supported money precision'), { statusCode: 409, code: 'QUOTE_TOTAL_OUT_OF_RANGE' });
   const totalMinor = subtotalMinor;
   const id = String(input.id || crypto.randomUUID());
   const quoteNumber = String(input.quoteNumber ?? input.quote_number ?? '').trim() || nextQuoteNumber(organizationId);
@@ -5899,9 +5946,9 @@ export async function createQuote(chatId, input = {}, actor = null) {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(`INSERT INTO quotes (id, organization_id, customer_id, quote_number, currency, status, subtotal_minor, total_minor, valid_until, notes, terms, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, organizationId, customerId, quoteNumber, currency, subtotalMinor, totalMinor, input.validUntil ?? input.valid_until ?? null, String(input.notes || ''), String(input.terms || ''), actor?.userId || null, now, now);
-    const stmt = db.prepare(`INSERT INTO quote_items (id, quote_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, pricing_rule_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const item of items) stmt.run(item.id, id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.pricingRuleId, now);
-    audit(String(chatId), 'b2b.quote.created', 'quote', id, { quoteNumber, customerId, totalMinor, currency }, { organizationId, actorId: actor?.userId || null });
+    const stmt = db.prepare(`INSERT INTO quote_items (id, quote_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, pricing_rule_id, pricing_evaluation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const item of items) stmt.run(item.id, id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.pricingRuleId, JSON.stringify(item.pricingEvaluation), now);
+    audit(String(chatId), 'b2b.quote.created', 'quote', id, { quoteNumber, customerId, totalMinor, currency, pricingProfile: 'QUOTE' }, { organizationId, actorId: actor?.userId || null });
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
   return getQuoteByIdSync(organizationId, id);
@@ -5983,7 +6030,7 @@ function purchaseOrderFromRow(row, items = []) {
       description: item.description || '', quantity: Number(item.quantity),
       unitPriceMinor: Number(item.unit_price_minor), currency: normaliseCurrency(item.currency, row.currency),
       lineTotalMinor: Number(item.line_total_minor), quoteItemId: item.quote_item_id || null,
-      createdAt: item.created_at,
+      pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at,
     })),
   };
 }
@@ -6155,8 +6202,8 @@ export async function createPurchaseOrder(chatId, input = {}, actor = null) {
       id, organizationId, quote.customerId, quote.id, poNumber, quote.currency, quote.subtotalMinor, quote.totalMinor,
       buyerReference, String(input.notes || ''), actor?.userId || null, now, now
     );
-    const stmt = db.prepare(`INSERT INTO purchase_order_items (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, quote_item_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const item of quote.items) stmt.run(crypto.randomUUID(), id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.id, now);
+    const stmt = db.prepare(`INSERT INTO purchase_order_items (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, quote_item_id, pricing_evaluation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const item of quote.items) stmt.run(crypto.randomUUID(), id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.id, JSON.stringify(item.pricingEvaluation || {}), now);
     audit(String(chatId), 'b2b.purchase-order.created', 'purchase_order', id, { poNumber, quoteId, customerId: quote.customerId, totalMinor: quote.totalMinor, currency: quote.currency, sourceType: 'B2B_QUOTE' }, { organizationId, actorId: actor?.userId || null });
     if (ownsTransaction) db.exec('COMMIT');
     return getPurchaseOrderByIdSync(organizationId, id);
