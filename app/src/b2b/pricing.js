@@ -10,6 +10,8 @@ import { calculateServerPreviewUnitPrice } from './server-pricing-preview.js';
 
 const serverB2BPricingSnapshots = loadJSON(STORAGE_KEYS.serverB2BPricingSnapshots, {});
 const snapshotRequests = new Map();
+const snapshotRefreshAttemptedAt = new Map();
+const SNAPSHOT_REFRESH_BACKOFF_MS = 30 * 1000;
 const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 const MAX_PRODUCTS_PER_SNAPSHOT = 100;
 
@@ -17,14 +19,23 @@ function snapshotCacheKey(tenantId, customerId) {
   return String(tenantId || '') + ':' + String(customerId || '');
 }
 
+function snapshotIsFresh(snapshot) {
+  const fetchedAt = Date.parse(snapshot?.fetchedAt || '');
+  return Number.isFinite(fetchedAt) && Date.now() - fetchedAt >= 0
+    && Date.now() - fetchedAt < SNAPSHOT_TTL_MS;
+}
+
 function snapshotCoversProducts(snapshot, catalogProducts) {
   const cachedProducts = new Map((snapshot?.products || []).map(product => [String(product.id), product]));
   return catalogProducts.every(product => {
     const cached = cachedProducts.get(String(product?.id || ''));
     if (!cached) return false;
+    const expectedCurrency = String(product.currency || product.currencyCode || config.currencyCode || '').trim().toUpperCase();
+    const cachedCurrency = String(cached.currency || snapshot.currency || '').trim().toUpperCase();
     return Number(cached.catalogPriceMinor) === Number(product.price)
       && String(cached.unitCode || '') === String(product.unit || '')
-      && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+      && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0)
+      && !!expectedCurrency && cachedCurrency === expectedCurrency;
   });
 }
 
@@ -51,9 +62,12 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
   const key = snapshotCacheKey(tenantId, canonicalCustomerId);
   const cached = serverB2BPricingSnapshots[key] || null;
   const fetchedAt = Date.parse(cached?.fetchedAt || '');
-  const cacheFresh = Number.isFinite(fetchedAt) && Date.now() - fetchedAt < SNAPSHOT_TTL_MS;
+  const cacheAge = Date.now() - fetchedAt;
+  const cacheFresh = Number.isFinite(fetchedAt) && cacheAge >= 0 && cacheAge < SNAPSHOT_TTL_MS;
   if (!force && cacheFresh && snapshotCoversProducts(cached, catalogProducts)) return cached;
-  if (!token) return cached ? { ...cached, offlineFallback: true } : null;
+  if (!token) return cached && snapshotIsFresh(cached) && snapshotCoversProducts(cached, catalogProducts)
+    ? { ...cached, offlineFallback: true }
+    : null;
   const requestKey = key + ':' + token;
   if (snapshotRequests.has(requestKey)) return snapshotRequests.get(requestKey);
 
@@ -83,7 +97,9 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
           }
           const snapshot = body.pricingSnapshot;
           if (!snapshot || snapshot.schemaVersion !== 1
+            || !String(snapshot.organizationId || '').trim()
             || String(snapshot.customerId) !== canonicalCustomerId
+            || !/^[A-Z]{3}$/.test(String(snapshot.currency || '').trim().toUpperCase())
             || !Number.isInteger(snapshot.pricingConfigRowVersion)
             || !Array.isArray(snapshot.products)) {
             throw new Error('Server POS pricing snapshot response is incomplete.');
@@ -98,6 +114,7 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
         const consistent = responses.every(snapshot =>
           String(snapshot.organizationId) === String(first.organizationId)
           && String(snapshot.customerId) === String(first.customerId)
+          && String(snapshot.currency || '').toUpperCase() === String(first.currency || '').toUpperCase()
           && snapshot.pricingConfigRowVersion === first.pricingConfigRowVersion
         );
         if (consistent) break;
@@ -124,8 +141,10 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
         persistServerSnapshots();
         throw error;
       }
-      if (cached) return { ...cached, offlineFallback: true };
-      throw error;
+      if (cached && snapshotIsFresh(cached) && snapshotCoversProducts(cached, catalogProducts)) {
+        return { ...cached, offlineFallback: true };
+      }
+      return null;
     } finally {
       snapshotRequests.delete(requestKey);
     }
@@ -159,13 +178,30 @@ export function getVolumeDiscountForQty(qty) {
 // The server snapshot controls the preview when present. The local fallback
 // remains for retail, unlinked accounts, and offline catalogs not yet cached.
 // Synchronization always re-evaluates pricing against canonical server data.
+function requestSnapshotRefresh(customerId) {
+  const key = snapshotCacheKey(config.chatId, customerId);
+  const now = Date.now();
+  const lastAttempt = snapshotRefreshAttemptedAt.get(key) || 0;
+  if (now - lastAttempt < SNAPSHOT_REFRESH_BACKOFF_MS) return;
+  snapshotRefreshAttemptedAt.set(key, now);
+  refreshServerB2BPricingSnapshot(customerId, { force: true }).catch(() => {});
+}
+
+// The server snapshot is usable only while its Catalog identity, price, currency,
+// unit and precision still match the currently loaded Catalog. A stale snapshot
+// is never used for preview; request a refresh and retain the local provisional
+// fallback until a matching snapshot is available.
 export function effectiveUnitPrice(p, qty) {
   if (isWholesaleEnabled() && selectedB2BAccountId) {
     const account = getB2BAccountById(selectedB2BAccountId);
     if (account?.customer_id) {
       const snapshot = getServerB2BPricingSnapshot(account.customer_id);
-      const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
-      if (Number.isSafeInteger(serverPrice) && serverPrice >= 0) return serverPrice;
+      if (snapshot && snapshotIsFresh(snapshot) && snapshotCoversProducts(snapshot, [p])) {
+        const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
+        if (Number.isSafeInteger(serverPrice) && serverPrice >= 0) return serverPrice;
+      } else if (config.sessionToken) {
+        requestSnapshotRefresh(account.customer_id);
+      }
     }
   }
 
