@@ -13279,9 +13279,10 @@ function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canoni
       const precision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
       const submittedUnit = String(item.unit || '').trim();
       const submittedPrecision = Number(item.quantity_precision ?? item.quantityPrecision ?? 0);
+      const precisionWasSubmitted = item.quantity_precision != null || item.quantityPrecision != null;
       if (!Number.isInteger(precision) || precision < 0 || precision > 6
-        || submittedPrecision !== precision
-        || submittedUnit.toLowerCase() !== canonicalUnit.toLowerCase()) {
+        || (precisionWasSubmitted && submittedPrecision !== precision)
+        || (submittedUnit && submittedUnit.toLowerCase() !== canonicalUnit.toLowerCase())) {
         reasonCodes.add('CATALOG_UNIT_PRECISION_MISMATCH');
         lineAssessments.push({
           item_id: itemId,
@@ -13319,7 +13320,7 @@ function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canoni
           profile: 'POS',
           catalogPriceMinor,
           currency: productCurrency,
-          quantity: formatQuantityUnits(item.quantity_units, precision),
+          quantity: formatQuantityUnits(parseQuantityUnits(item.qty, precision, { label: 'POS B2B quantity' }), precision),
           quantityPrecision: precision,
           productId: itemId,
           unitCode: canonicalUnit,
