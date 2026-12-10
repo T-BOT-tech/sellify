@@ -62,9 +62,12 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
   const key = snapshotCacheKey(tenantId, canonicalCustomerId);
   const cached = serverB2BPricingSnapshots[key] || null;
   const fetchedAt = Date.parse(cached?.fetchedAt || '');
-  const cacheFresh = Number.isFinite(fetchedAt) && Date.now() - fetchedAt < SNAPSHOT_TTL_MS;
+  const cacheAge = Date.now() - fetchedAt;
+  const cacheFresh = Number.isFinite(fetchedAt) && cacheAge >= 0 && cacheAge < SNAPSHOT_TTL_MS;
   if (!force && cacheFresh && snapshotCoversProducts(cached, catalogProducts)) return cached;
-  if (!token) return cached ? { ...cached, offlineFallback: true } : null;
+  if (!token) return cached && snapshotIsFresh(cached) && snapshotCoversProducts(cached, catalogProducts)
+    ? { ...cached, offlineFallback: true }
+    : null;
   const requestKey = key + ':' + token;
   if (snapshotRequests.has(requestKey)) return snapshotRequests.get(requestKey);
 
@@ -138,7 +141,10 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
         persistServerSnapshots();
         throw error;
       }
-      if (cached) return { ...cached, offlineFallback: true };
+      if (cached && snapshotIsFresh(cached) && snapshotCoversProducts(cached, catalogProducts)) {
+        return { ...cached, offlineFallback: true };
+      }
+      return null;
       throw error;
     } finally {
       snapshotRequests.delete(requestKey);
