@@ -93,6 +93,9 @@ assert.equal(fixedVolumeOverridesTier.source, 'VOLUME_FIXED_UNIT_PRICE');
 assert.equal(fixedVolumeOverridesTier.unitPriceMinor, 8500,
   'a fixed quantity unit price overrides generic tier discounts rather than stacking accidentally');
 assert.equal(fixedVolumeOverridesTier.lineTotalMinor, 12750);
+assert.equal(fixedVolumeOverridesTier.appliedRules.length, 1,
+  'a fixed volume price supersedes the tier instead of recording it as applied');
+assert.equal(fixedVolumeOverridesTier.appliedRules[0].type, 'VOLUME_FIXED_UNIT_PRICE');
 assert.equal(fixedVolumeOverridesTier.appliedRules[0].minQty, '1.25');
 
 const precisionMismatchRule = evaluatePrice({
