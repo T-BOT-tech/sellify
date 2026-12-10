@@ -17,9 +17,15 @@ function snapshotCacheKey(tenantId, customerId) {
   return String(tenantId || '') + ':' + String(customerId || '');
 }
 
-function snapshotCoversProducts(snapshot, productIds) {
-  const cachedIds = new Set((snapshot?.products || []).map(product => String(product.id)));
-  return productIds.every(id => cachedIds.has(id));
+function snapshotCoversProducts(snapshot, catalogProducts) {
+  const cachedProducts = new Map((snapshot?.products || []).map(product => [String(product.id), product]));
+  return catalogProducts.every(product => {
+    const cached = cachedProducts.get(String(product?.id || ''));
+    if (!cached) return false;
+    return Number(cached.catalogPriceMinor) === Number(product.price)
+      && String(cached.unitCode || '') === String(product.unit || '')
+      && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+  });
 }
 
 function persistServerSnapshots() {
@@ -38,18 +44,18 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
   const canonicalCustomerId = String(customerId || '').trim();
   if (!tenantId || !canonicalCustomerId) return null;
 
-  const productIds = [...new Set((products || [])
-    .map(product => String(product?.id || '').trim())
-    .filter(Boolean))];
+  const catalogProducts = (products || []).filter(product => String(product?.id || '').trim());
+  const productIds = [...new Set(catalogProducts.map(product => String(product.id).trim()))];
   if (!productIds.length) return null;
 
   const key = snapshotCacheKey(tenantId, canonicalCustomerId);
   const cached = serverB2BPricingSnapshots[key] || null;
   const fetchedAt = Date.parse(cached?.fetchedAt || '');
   const cacheFresh = Number.isFinite(fetchedAt) && Date.now() - fetchedAt < SNAPSHOT_TTL_MS;
-  if (!force && cacheFresh && snapshotCoversProducts(cached, productIds)) return cached;
+  if (!force && cacheFresh && snapshotCoversProducts(cached, catalogProducts)) return cached;
   if (!token) return cached ? { ...cached, offlineFallback: true } : null;
-  if (snapshotRequests.has(key)) return snapshotRequests.get(key);
+  const requestKey = key + ':' + token;
+  if (snapshotRequests.has(requestKey)) return snapshotRequests.get(requestKey);
 
   const request = (async () => {
     try {
@@ -120,10 +126,10 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
       if (cached) return { ...cached, offlineFallback: true };
       throw error;
     } finally {
-      snapshotRequests.delete(key);
+      snapshotRequests.delete(requestKey);
     }
   })();
-  snapshotRequests.set(key, request);
+  snapshotRequests.set(requestKey, request);
   return request;
 }
 
