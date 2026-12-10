@@ -6166,7 +6166,7 @@ async function resolveOfferingSelectionForQuote(chatId, selection) {
       productId: String(component.catalogItemId),
       quantity: formatQuantityUnits(quantityUnits, precision),
       description: String(component.catalogItemName || component.catalogItemId),
-      offering: {
+      _offering: {
         selectionId,
         offeringId: String(offering.id),
         offeringVersionId: String(version.id),
