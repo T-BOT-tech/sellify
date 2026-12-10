@@ -6,7 +6,7 @@ import { showToast } from '../ui/toast.js';
 let catalogProducts = [];
 let serverConfig = null;
 let draftRules = [];
-let reviewedLegacyRules = false;
+let legacyServerRuleCount = 0;
 
 function endpoint(path) {
   return (config.syncUrl || window.location.origin).replace(/\/$/, '') + path;
@@ -71,13 +71,15 @@ function renderRules() {
   const legacy = legacyRules();
   const notice = document.getElementById('serverVolumeLegacyNotice');
   if (notice) {
-    notice.hidden = legacy.length === 0;
-    notice.textContent = legacy.length
-      ? legacy.length + ' legacy server rule(s) have no Product/unit scope. They remain inert and will only be retired from server configuration if you explicitly confirm the review below.'
+    notice.hidden = legacyServerRuleCount === 0;
+    notice.textContent = legacyServerRuleCount
+      ? legacyServerRuleCount + ' legacy server rule(s) were loaded without Product/unit scope. Remove each legacy row from the draft and explicitly confirm the review below before saving; no Product/unit will be guessed.'
       : '';
   }
   const review = document.getElementById('serverVolumeLegacyReviewWrap');
-  if (review) review.hidden = legacy.length === 0;
+  if (review) review.hidden = legacyServerRuleCount === 0;
+  const reviewInput = document.getElementById('serverVolumeLegacyReview');
+  if (reviewInput && legacy.length) reviewInput.checked = false;
 }
 
 function renderProductOptions() {
@@ -114,7 +116,7 @@ export async function loadServerVolumePricing() {
     serverConfig = pricingData.pricingConfiguration;
     if (!serverConfig || !Number.isInteger(serverConfig.rowVersion)) throw new Error('Server pricing configuration is incomplete.');
     draftRules = Array.isArray(serverConfig.volumeDiscountRules) ? serverConfig.volumeDiscountRules.map(rule => ({ ...rule })) : [];
-    reviewedLegacyRules = false;
+    legacyServerRuleCount = draftRules.filter(rule => !rule.productId || !rule.unitCode).length;
     renderProductOptions();
     renderRules();
     const enabled = document.getElementById('serverVolumeEnabled');
@@ -175,7 +177,11 @@ export async function saveServerVolumePricing() {
   const token = String(config.sessionToken);
   const legacy = legacyRules();
   const acknowledge = document.getElementById('serverVolumeLegacyReview')?.checked === true;
-  if (legacy.length && !acknowledge) {
+  if (legacyServerRuleCount && legacy.length) {
+    showToast('Remove all legacy unscoped server rules from the draft before saving; they cannot be assigned to a Product/unit automatically.');
+    return;
+  }
+  if (legacyServerRuleCount && !acknowledge) {
     showToast('Review and explicitly acknowledge the legacy unscoped server rules before replacing this configuration.');
     return;
   }
@@ -188,7 +194,7 @@ export async function saveServerVolumePricing() {
       pricingTiers: serverConfig.pricingTiers || [],
       volumeDiscountRules: draftRules,
       customerTierAssignments: serverConfig.customerTierAssignments || [],
-      ...(legacy.length ? { acknowledgeLegacyVolumeRuleRetirement: true } : {}),
+      ...(legacyServerRuleCount ? { acknowledgeLegacyVolumeRuleRetirement: true } : {}),
     };
     const saved = await request('/tenants/' + encodeURIComponent(tenantId) + '/b2b/pricing-config', {
       method: 'PUT', body: JSON.stringify(payload),
@@ -196,6 +202,7 @@ export async function saveServerVolumePricing() {
     if (String(config.chatId || '') !== tenantId || String(config.sessionToken || '') !== token) return;
     serverConfig = saved.pricingConfiguration;
     draftRules = (serverConfig.volumeDiscountRules || []).map(rule => ({ ...rule }));
+    legacyServerRuleCount = draftRules.filter(rule => !rule.productId || !rule.unitCode).length;
     const review = document.getElementById('serverVolumeLegacyReview');
     if (review) review.checked = false;
     renderRules();
