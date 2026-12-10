@@ -103,6 +103,7 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
         const consistent = responses.every(snapshot =>
           String(snapshot.organizationId) === String(first.organizationId)
           && String(snapshot.customerId) === String(first.customerId)
+          && String(snapshot.currency || '').toUpperCase() === String(first.currency || '').toUpperCase()
           && snapshot.pricingConfigRowVersion === first.pricingConfigRowVersion
         );
         if (consistent) break;
