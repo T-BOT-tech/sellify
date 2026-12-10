@@ -296,7 +296,7 @@ export async function saveServerPricingTierManagement() {
     showToast('Server pricing tiers and canonical Customer assignments saved (version ' + serverConfig.rowVersion + ').');
   } catch (error) {
     if (error.status === 409 || error.code === 'PRICING_CONFIG_VERSION_CONFLICT') {
-      showToast('Server pricing changed since it was loaded. Reload and reconcile the latest configuration before saving; no overwrite was made.');
+      showToast('Server pricing changed since it was loaded. Reload and reconcile the latest configuration before saving. No overwrite was made.');
       renderStatus('Version conflict. Your draft is not saved. Reload the server configuration before reconciling.');
     } else {
       showToast(error.message || 'Could not save server pricing tiers. Reload and review before retrying.');
