@@ -1,12 +1,14 @@
-name: B2B Volume Pricing UI Regression
+name: B2B Pricing Regression
 
 on:
   pull_request:
     paths:
       - "app/index.html"
       - "app/src/b2b/**"
-      - "backend/lib/pricing-evaluator.js"
+      - "backend/server.js"
       - "backend/lib/store-sqlite.js"
+      - "phase0/b2b-pos-pricing-snapshot-http-regression.mjs"
+      - "backend/lib/pricing-evaluator.js"
       - "phase0/b2b-volume-pricing-ui-regression.mjs"
       - ".github/workflows/b2b-volume-pricing-ui.yml"
 
@@ -27,3 +29,5 @@ jobs:
         run: npm install --ignore-scripts
       - name: Run Product/unit volume pricing UI regression
         run: node phase0/b2b-volume-pricing-ui-regression.mjs
+      - name: Run scoped POS pricing snapshot HTTP regression
+        run: node phase0/b2b-pos-pricing-snapshot-http-regression.mjs
