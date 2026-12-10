@@ -201,3 +201,17 @@ It returns an evaluation result. Commerce owns the accepted commercial record; o
 Volume discount rules are scoped to a canonical tenant Catalog Product (`productId`) and its canonical Catalog unit (`unitCode`). The backend rejects missing Product/unit scope, Products outside the tenant catalog, and unit values that do not match the Product's stored `unit`. Any pricing evaluator must match a rule to the same canonical Product and unit as the order line; cross-unit aggregation is invalid. This migration establishes the data contract but does not yet activate or change POS/Quote evaluation.
 
 Migration 88 adds nullable `product_id` and `unit_code` columns without rewriting existing rows. Existing unscoped rules remain visible as legacy records and must not be applied. Replacing a pricing configuration while legacy rows exist is blocked unless the caller explicitly sets `acknowledgeLegacyVolumeRuleRetirement: true`; review and explicit retirement are required before those rows can be discarded. This schema/API change does not by itself activate volume discounts in POS or Quotes.
+
+
+## Typed and exact-quantity volume pricing (migration 89)
+
+Migration 89 extends Product/unit-scoped volume rules with:
+- an exact threshold stored as scaled integer quantity units plus the Catalog Product's quantity precision;
+- an explicit rule type: `PERCENT_DISCOUNT` or `FIXED_UNIT_PRICE`;
+- a fixed unit price in integer currency minor units for fixed-price rules.
+
+The existing `min_qty` column remains as a compatibility/sort projection. Existing Product/unit-scoped percentage rules are backfilled using the canonical Product quantity precision. Legacy global rules remain unscoped and inert; this migration does not infer a Product, unit, or precision for them.
+
+A fixed quantity unit price is an explicit override of generic tier/percentage discounts at its threshold. It is not silently stacked with those discounts. Percentage rules retain the established tier-then-volume order. Where multiple rules qualify at the same threshold, fixed unit price takes precedence, then configured display order determines a stable choice. A rule threshold must use the same quantity precision as its canonical Product.
+
+This migration and evaluator capability do not activate the rules in POS or Quote request paths. The next client work is an explicit Product/unit-scoped rule editor and safe local legacy-rule review; the subsequent integration work must load server-owned configuration and evaluate it on trusted server paths.

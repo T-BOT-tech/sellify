@@ -76,6 +76,41 @@ const legacyUnscoped = evaluatePrice({
 assert.equal(legacyUnscoped.source, 'CATALOG_BASE',
   'legacy unscoped global rules are inert');
 
+const fixedVolumeOverridesTier = evaluatePrice({
+  profile: 'POS', catalogPriceMinor: 12500, currency: 'ETB',
+  quantity: '1.50', quantityPrecision: 2,
+  productId: 'coffee', unitCode: 'kg',
+  evaluatedAt: '2026-12-09T12:00:00.000Z',
+  customerTier: { id: 'tier-a', discountPct: 10 },
+  volumeDiscountsEnabled: true,
+  volumeDiscountRules: [{
+    id: 'fixed-125', productId: 'coffee', unitCode: 'kg',
+    minQty: '1.25', quantityPrecision: 2,
+    ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 8500,
+  }],
+});
+assert.equal(fixedVolumeOverridesTier.source, 'VOLUME_FIXED_UNIT_PRICE');
+assert.equal(fixedVolumeOverridesTier.unitPriceMinor, 8500,
+  'a fixed quantity unit price overrides generic tier discounts rather than stacking accidentally');
+assert.equal(fixedVolumeOverridesTier.lineTotalMinor, 12750);
+assert.equal(fixedVolumeOverridesTier.appliedRules.length, 1,
+  'a fixed volume price supersedes the tier instead of recording it as applied');
+assert.equal(fixedVolumeOverridesTier.appliedRules[0].type, 'VOLUME_FIXED_UNIT_PRICE');
+assert.equal(fixedVolumeOverridesTier.appliedRules[0].minQty, '1.25');
+
+const precisionMismatchRule = evaluatePrice({
+  profile: 'POS', catalogPriceMinor: 12500, currency: 'ETB',
+  quantity: '1.50', quantityPrecision: 2,
+  productId: 'coffee', unitCode: 'kg',
+  volumeDiscountsEnabled: true,
+  volumeDiscountRules: [{
+    id: 'wrong-precision', productId: 'coffee', unitCode: 'kg',
+    minQty: '1.2', quantityPrecision: 1, discountPct: 50,
+  }],
+});
+assert.equal(precisionMismatchRule.source, 'CATALOG_BASE',
+  'a rule threshold stored at a different Catalog precision is not evaluated');
+
 const posBelowBreak = evaluatePrice({
   profile: 'POS',
   catalogPriceMinor: 12500,

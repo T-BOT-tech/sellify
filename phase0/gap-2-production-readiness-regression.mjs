@@ -31,8 +31,8 @@ assert.ok(deliveryLifecycleCiAliases.some(script => ci.includes('npm run ' + scr
   'CI must execute the shared delivery lifecycle/exception regression through one supported alias');
 
 const migrations = [...store.matchAll(/if \(!applied\.includes\((\d+)\)\)/g)].map(m => Number(m[1]));
-assert.equal(Math.max(...migrations), 88, 'latest migration must remain explicit');
-for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88]) {
+assert.equal(Math.max(...migrations), 89, 'latest migration must remain explicit');
+for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89]) {
   assert.ok(migrations.includes(version), 'missing explicit migration ' + version);
 }
 const migrationPosition = version => store.indexOf(`if (!applied.includes(${version}))`);
@@ -64,6 +64,9 @@ assert.ok(migrationPosition(85) > migrationPosition(84), 'Procurement RFQ capaci
 assert.ok(migrationPosition(86) > migrationPosition(85), 'migration 86 must follow Procurement RFQ capacity evidence snapshot migration');
 assert.ok(migrationPosition(87) > migrationPosition(86), 'B2B pricing configuration migration must follow migration 86');
 assert.ok(migrationPosition(88) > migrationPosition(87), 'Product/unit-scoped B2B volume pricing migration must follow B2B pricing configuration');
+assert.ok(migrationPosition(89) > migrationPosition(88), 'typed exact-quantity volume pricing migration must follow Product/unit scope');
+assert.match(store, /if \(!applied\.includes\(89\)\)[\s\S]*?ADD COLUMN min_qty_units INTEGER[\s\S]*?ADD COLUMN quantity_precision INTEGER[\s\S]*?ADD COLUMN rule_type TEXT[\s\S]*?ADD COLUMN fixed_unit_price_minor INTEGER/,
+  'migration 89 must add exact threshold units, precision, rule type, and fixed unit price');
 assert.match(store, /if \(!applied\.includes\(88\)\)[\s\S]*?ALTER TABLE volume_discount_rules ADD COLUMN product_id TEXT[\s\S]*?ALTER TABLE volume_discount_rules ADD COLUMN unit_code TEXT[\s\S]*?idx_volume_discount_rules_product_unit/, 'migration 88 must add Product/unit scope and its lookup index');
 assert.match(store, /if \(!applied\.includes\(85\)\)[\s\S]*?ALTER TABLE procurement_rfq_suppliers ADD COLUMN capacity_evidence_snapshot_json[\s\S]*?ALTER TABLE procurement_rfq_suppliers ADD COLUMN capacity_evidence_captured_at/,
   'migration 85 must remain scoped to Procurement RFQ supplier evidence, not Logistics authority');

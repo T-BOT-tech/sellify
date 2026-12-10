@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { createOfferingStore } from './offerings-store.js';
-import { parseQuantityUnits, quantityUnitsToNumber, multiplyMinorByQuantityUnits } from './quantity.js';
+import { parseQuantityUnits, formatQuantityUnits, quantityUnitsToNumber, multiplyMinorByQuantityUnits } from './quantity.js';
 import { normalizeWorkingHours, normalizeAvailabilityExceptions, isIanaTimeZone } from './service-availability-contract.js';
 import { assessServiceResourceDeclaredWindow } from '../../app/src/verticals/services/service-window-assessment-contract.js';
 import { resolveOnboardingCountry } from './country-pack-onboarding.js';
@@ -3901,6 +3901,45 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(88, nowIso());
   }
 
+  // Phase 4D — typed, exact-quantity B2B volume pricing. Existing scoped
+  // percentage rules are backfilled at each Product's canonical precision.
+  if (!applied.includes(89)) {
+    db.exec(`
+      ALTER TABLE volume_discount_rules ADD COLUMN min_qty_units INTEGER;
+      ALTER TABLE volume_discount_rules ADD COLUMN quantity_precision INTEGER NOT NULL DEFAULT 0
+        CHECK (quantity_precision BETWEEN 0 AND 6);
+      ALTER TABLE volume_discount_rules ADD COLUMN rule_type TEXT NOT NULL DEFAULT 'PERCENT_DISCOUNT'
+        CHECK (rule_type IN ('PERCENT_DISCOUNT','FIXED_UNIT_PRICE'));
+      ALTER TABLE volume_discount_rules ADD COLUMN fixed_unit_price_minor INTEGER
+        CHECK (fixed_unit_price_minor IS NULL OR fixed_unit_price_minor >= 0);
+    `);
+    const legacyScopedRules = db.prepare(`
+      SELECT r.organization_id, r.id, r.min_qty, r.product_id, p.product_json
+      FROM volume_discount_rules r
+      JOIN tenants t ON t.organization_id = r.organization_id
+      JOIN catalog_products p ON p.chat_id = t.chat_id AND p.product_id = r.product_id
+      WHERE r.product_id IS NOT NULL AND r.unit_code IS NOT NULL AND r.min_qty_units IS NULL
+    `).all();
+    const backfillRule = db.prepare(`
+      UPDATE volume_discount_rules
+      SET min_qty_units = ?, quantity_precision = ?
+      WHERE organization_id = ? AND id = ? AND min_qty_units IS NULL
+    `);
+    for (const rule of legacyScopedRules) {
+      let product = {};
+      try { product = JSON.parse(rule.product_json || '{}'); } catch {}
+      const precision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+      if (!Number.isInteger(precision) || precision < 0 || precision > 6) continue;
+      const units = parseQuantityUnits(String(rule.min_qty), precision, { label: 'Legacy volume threshold' });
+      backfillRule.run(units, precision, rule.organization_id, rule.id);
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_volume_discount_rules_exact_threshold
+        ON volume_discount_rules(organization_id, product_id, unit_code, status, min_qty_units DESC);
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(89, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -5532,9 +5571,16 @@ function pricingTierFromRow(row) {
 
 function volumeDiscountRuleFromRow(row) {
   if (!row) return null;
+  const quantityPrecision = Number(row.quantity_precision || 0);
+  const minQty = row.min_qty_units == null
+    ? Number(row.min_qty)
+    : formatQuantityUnits(row.min_qty_units, quantityPrecision);
   return {
     id: row.id, productId: row.product_id || null, unitCode: row.unit_code || null,
-    minQty: Number(row.min_qty), discountPct: Number(row.discount_pct),
+    minQty, minQtyUnits: row.min_qty_units == null ? null : Number(row.min_qty_units),
+    quantityPrecision, ruleType: row.rule_type || 'PERCENT_DISCOUNT',
+    discountPct: Number(row.discount_pct),
+    fixedUnitPriceMinor: row.fixed_unit_price_minor == null ? null : Number(row.fixed_unit_price_minor),
     status: row.status, displayOrder: Number(row.display_order || 0),
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
@@ -5615,17 +5661,20 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
     const id = String(raw.id || '').trim();
     const productId = String(raw.productId ?? raw.product_id ?? '').trim();
     const unitCode = String(raw.unitCode ?? raw.unit_code ?? '').trim();
-    const minQty = Number(raw.minQty ?? raw.min_qty);
-    const discountPct = Number(raw.discountPct ?? raw.discount_pct);
+    const rawMinQty = raw.minQty ?? raw.min_qty;
+    const ruleType = String(raw.ruleType ?? raw.rule_type ?? 'PERCENT_DISCOUNT').trim().toUpperCase();
+    const discountPct = Number(raw.discountPct ?? raw.discount_pct ?? 0);
+    const fixedUnitPriceMinor = raw.fixedUnitPriceMinor ?? raw.fixed_unit_price_minor;
     const status = String(raw.status || 'active').trim().toLowerCase();
     const displayOrder = Number(raw.displayOrder ?? raw.display_order ?? index);
     if (!id || id.length > 128 || volumeIds.has(id) || !productId || productId.length > 128
       || !unitCode || unitCode.length > 40
-      || !Number.isSafeInteger(minQty) || minQty <= 0
-      || !Number.isFinite(discountPct) || discountPct < 0 || discountPct > 100
+      || !['PERCENT_DISCOUNT','FIXED_UNIT_PRICE'].includes(ruleType)
+      || (ruleType === 'PERCENT_DISCOUNT' && (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 100))
+      || (ruleType === 'FIXED_UNIT_PRICE' && (fixedUnitPriceMinor == null || !Number.isSafeInteger(Number(fixedUnitPriceMinor)) || Number(fixedUnitPriceMinor) < 0))
       || !['active','inactive'].includes(status)
       || !Number.isInteger(displayOrder) || displayOrder < 0) {
-      throw Object.assign(new Error('A volume discount rule must have a valid Product and unit scope'), {
+      throw Object.assign(new Error('A volume pricing rule must have a valid type, threshold, Product and unit scope'), {
         statusCode: 400, code: 'VOLUME_DISCOUNT_RULE_INVALID',
       });
     }
@@ -5641,12 +5690,31 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
     try { product = JSON.parse(productRow.product_json || '{}'); } catch { product = {}; }
     const canonicalUnit = String(product.unit || '').trim();
     if (!canonicalUnit || canonicalUnit.toLowerCase() !== unitCode.toLowerCase()) {
-      throw Object.assign(new Error('Volume discount unit must match the canonical Catalog Product unit'), {
+      throw Object.assign(new Error('Volume pricing unit must match the canonical Catalog Product unit'), {
         statusCode: 409, code: 'VOLUME_DISCOUNT_UNIT_MISMATCH',
       });
     }
+    const quantityPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+    if (!Number.isInteger(quantityPrecision) || quantityPrecision < 0 || quantityPrecision > 6) {
+      throw Object.assign(new Error('Catalog Product quantity precision is invalid'), {
+        statusCode: 409, code: 'VOLUME_DISCOUNT_PRODUCT_PRECISION_INVALID',
+      });
+    }
+    let minQtyUnits;
+    try { minQtyUnits = parseQuantityUnits(rawMinQty, quantityPrecision, { label: 'Volume threshold' }); }
+    catch {
+      throw Object.assign(new Error('Volume threshold must be a positive quantity within Catalog precision'), {
+        statusCode: 400, code: 'VOLUME_DISCOUNT_THRESHOLD_INVALID',
+      });
+    }
+    const minQty = Math.ceil(minQtyUnits / (10 ** quantityPrecision));
     volumeIds.add(id);
-    volumeRules.push({ id, productId, unitCode: canonicalUnit, minQty, discountPct, status, displayOrder });
+    volumeRules.push({
+      id, productId, unitCode: canonicalUnit, minQty, minQtyUnits, quantityPrecision,
+      ruleType, discountPct: ruleType === 'PERCENT_DISCOUNT' ? discountPct : 0,
+      fixedUnitPriceMinor: ruleType === 'FIXED_UNIT_PRICE' ? Number(fixedUnitPriceMinor) : null,
+      status, displayOrder,
+    });
   }
 
   const assignments = [];
@@ -5702,12 +5770,14 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
     }
     const insertVolumeRule = db.prepare(`
       INSERT INTO volume_discount_rules
-        (organization_id, id, product_id, unit_code, min_qty, discount_pct, status, display_order, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (organization_id, id, product_id, unit_code, min_qty, discount_pct, status, display_order,
+         min_qty_units, quantity_precision, rule_type, fixed_unit_price_minor, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const rule of volumeRules) {
       insertVolumeRule.run(organizationId, rule.id, rule.productId, rule.unitCode,
-        rule.minQty, rule.discountPct, rule.status, rule.displayOrder, now, now);
+        rule.minQty, rule.discountPct, rule.status, rule.displayOrder,
+        rule.minQtyUnits, rule.quantityPrecision, rule.ruleType, rule.fixedUnitPriceMinor, now, now);
     }
     const insertAssignment = db.prepare(`
       INSERT INTO customer_pricing_tier_assignments

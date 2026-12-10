@@ -142,7 +142,7 @@ export default {
     wholesaleEnableHint: "Adds an Accounts tab and lets you pick a B2B customer on an order to apply their pricing tier automatically.",
     pricingTiers: "Pricing tiers",
     volumeDiscountEnable: "Enable volume discounts",
-    volumeDiscountEnableHint: "Quantity price breaks per product, e.g. buy 10+ of the same item and get a % off. Stacks with a B2B account's pricing tier when both apply.",
+    volumeDiscountEnableHint: "Legacy quantity breaks are global and apply by quantity only; they are not scoped to a specific product or unit. They remain local and are not copied to server pricing. Create reviewed product-and-unit rules separately before using them for server-side B2B pricing.",
     volumeDiscountBreaks: "Quantity breaks",
     volumeDiscountApplied: "Volume discount applied",
     warehouseNav: "Warehouse",
