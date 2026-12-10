@@ -3965,6 +3965,8 @@ if (!applied.includes(39)) {
       ALTER TABLE quote_items ADD COLUMN offering_version_id TEXT;
       ALTER TABLE quote_items ADD COLUMN offering_version_number INTEGER;
       ALTER TABLE quote_items ADD COLUMN offering_component_key TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_name_snapshot TEXT NOT NULL DEFAULT '';
+      ALTER TABLE quote_items ADD COLUMN offering_description_snapshot TEXT NOT NULL DEFAULT '';
       ALTER TABLE quote_items ADD COLUMN price_treatment TEXT NOT NULL DEFAULT 'CHARGEABLE';
 
       ALTER TABLE purchase_order_items ADD COLUMN quantity_units INTEGER NOT NULL DEFAULT 0;
@@ -3976,6 +3978,8 @@ if (!applied.includes(39)) {
       ALTER TABLE purchase_order_items ADD COLUMN offering_version_id TEXT;
       ALTER TABLE purchase_order_items ADD COLUMN offering_version_number INTEGER;
       ALTER TABLE purchase_order_items ADD COLUMN offering_component_key TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_name_snapshot TEXT NOT NULL DEFAULT '';
+      ALTER TABLE purchase_order_items ADD COLUMN offering_description_snapshot TEXT NOT NULL DEFAULT '';
       ALTER TABLE purchase_order_items ADD COLUMN price_treatment TEXT NOT NULL DEFAULT 'CHARGEABLE';
 
       CREATE INDEX IF NOT EXISTS idx_quote_items_offering_component
@@ -6011,6 +6015,8 @@ function quoteFromRow(row, items = []) {
         offeringVersionId: item.offering_version_id || null,
         offeringVersionNumber: item.offering_version_number == null ? null : Number(item.offering_version_number),
         offeringComponentKey: item.offering_component_key || null,
+        offeringName: item.offering_name_snapshot || '',
+        offeringDescription: item.offering_description_snapshot || '',
         priceTreatment: item.price_treatment || 'CHARGEABLE',
         unitPriceMinor: Number(item.unit_price_minor),
         currency: normaliseCurrency(item.currency, row.currency), lineTotalMinor: Number(item.line_total_minor),
@@ -6165,6 +6171,8 @@ async function resolveOfferingSelectionForQuote(chatId, selection) {
         offeringVersionId: String(version.id),
         offeringVersionNumber: Number(version.versionNumber),
         componentKey,
+        offeringName: String(version.name || offering.name || ''),
+        offeringDescription: String(version.description || offering.description || ''),
         priceTreatment: String(component.priceTreatment || 'CHARGEABLE').toUpperCase(),
         catalogItemType: String(component.itemType || 'product').toLowerCase(),
         unitCode: String(component.unit || '').trim(),
@@ -6306,6 +6314,8 @@ export async function createQuote(chatId, input = {}, actor = null) {
         offeringVersionId: offering?.offeringVersionId || null,
         offeringVersionNumber: offering?.offeringVersionNumber ?? null,
         offeringComponentKey: offering?.componentKey || null,
+        offeringName: offering?.offeringName || '',
+        offeringDescription: offering?.offeringDescription || '',
       });
     }
     const subtotalMinor = items.reduce((sum, item) => sum + item.lineTotalMinor, 0);
@@ -6320,13 +6330,15 @@ export async function createQuote(chatId, input = {}, actor = null) {
       (id, quote_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor,
        pricing_rule_id, pricing_evaluation_json, quantity_units, quantity_precision, unit_code,
        catalog_item_type, offering_selection_id, offering_id, offering_version_id,
-       offering_version_number, offering_component_key, price_treatment, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+       offering_version_number, offering_component_key, offering_name_snapshot,
+       offering_description_snapshot, price_treatment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const item of items) stmt.run(
       item.id, id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency,
       item.lineTotalMinor, item.pricingRuleId, JSON.stringify(item.pricingEvaluation), item.quantityUnits,
       item.quantityPrecision, item.unitCode, item.catalogItemType, item.offeringSelectionId, item.offeringId,
-      item.offeringVersionId, item.offeringVersionNumber, item.offeringComponentKey, item.priceTreatment, now,
+      item.offeringVersionId, item.offeringVersionNumber, item.offeringComponentKey,
+      item.offeringName, item.offeringDescription, item.priceTreatment, now,
     );
     audit(String(chatId), 'b2b.quote.created', 'quote', id, {
       quoteNumber, customerId, totalMinor, currency, pricingProfile: 'QUOTE',
@@ -6422,6 +6434,8 @@ function purchaseOrderFromRow(row, items = []) {
         offeringVersionId: item.offering_version_id || null,
         offeringVersionNumber: item.offering_version_number == null ? null : Number(item.offering_version_number),
         offeringComponentKey: item.offering_component_key || null,
+        offeringName: item.offering_name_snapshot || '',
+        offeringDescription: item.offering_description_snapshot || '',
         priceTreatment: item.price_treatment || 'CHARGEABLE',
         unitPriceMinor: Number(item.unit_price_minor), currency: normaliseCurrency(item.currency, row.currency),
         lineTotalMinor: Number(item.line_total_minor), quoteItemId: item.quote_item_id || null,
@@ -6602,15 +6616,16 @@ export async function createPurchaseOrder(chatId, input = {}, actor = null) {
       (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency,
        line_total_minor, quote_item_id, pricing_evaluation_json, quantity_units, quantity_precision,
        unit_code, catalog_item_type, offering_selection_id, offering_id, offering_version_id,
-       offering_version_number, offering_component_key, price_treatment, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+       offering_version_number, offering_component_key, offering_name_snapshot,
+       offering_description_snapshot, price_treatment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const item of quote.items) stmt.run(
       crypto.randomUUID(), id, item.productId, item.description, item.quantity, item.unitPriceMinor,
       item.currency, item.lineTotalMinor, item.id, JSON.stringify(item.pricingEvaluation || {}),
       Number(item.quantityUnits), Number(item.quantityPrecision || 0), item.unitCode || '',
       item.catalogItemType || 'product', item.offeringSelectionId, item.offeringId,
       item.offeringVersionId, item.offeringVersionNumber, item.offeringComponentKey,
-      item.priceTreatment || 'CHARGEABLE', now,
+      item.offeringName || '', item.offeringDescription || '', item.priceTreatment || 'CHARGEABLE', now,
     );
     audit(String(chatId), 'b2b.purchase-order.created', 'purchase_order', id, { poNumber, quoteId, customerId: quote.customerId, totalMinor: quote.totalMinor, currency: quote.currency, sourceType: 'B2B_QUOTE' }, { organizationId, actorId: actor?.userId || null });
     if (ownsTransaction) db.exec('COMMIT');
