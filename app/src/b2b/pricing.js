@@ -34,6 +34,11 @@ function snapshotCoversProducts(snapshot, catalogProducts) {
   return catalogProducts.every(product => snapshotMatchesProduct(snapshot, product));
 }
 
+function snapshotNeedsRefresh(snapshot) {
+  const fetchedAt = Date.parse(snapshot?.fetchedAt || '');
+  return !Number.isFinite(fetchedAt) || Date.now() - fetchedAt >= SNAPSHOT_TTL_MS;
+}
+
 function persistServerSnapshots() {
   saveJSON(STORAGE_KEYS.serverB2BPricingSnapshots, serverB2BPricingSnapshots);
 }
@@ -173,7 +178,7 @@ export function effectiveUnitPrice(p, qty) {
       const snapshot = getServerB2BPricingSnapshot(account.customer_id);
       const refreshKey = snapshotCacheKey(config.chatId, account.customer_id) + ':' + String(config.sessionToken || '');
       const lastRefreshAttempt = Number(snapshotRefreshCooldown.get(refreshKey) || 0);
-      if (config.sessionToken && !snapshotMatchesProduct(snapshot, p)
+      if (config.sessionToken && (snapshotNeedsRefresh(snapshot) || !snapshotMatchesProduct(snapshot, p))
         && Date.now() - lastRefreshAttempt >= SNAPSHOT_REFRESH_COOLDOWN_MS) {
         // Catalog price/currency/unit/precision drift invalidates the cached
         // preview immediately. Refresh at most once per customer per cooldown
