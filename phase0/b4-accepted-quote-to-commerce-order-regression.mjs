@@ -193,9 +193,9 @@ try {
     notes: 'B4 hybrid Offering conversion snapshot',
   }, actor);
   assert.equal(hybridQuote.items.length, 3);
-  const hybridProductSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'main-product');
-  const hybridServiceSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'installation-service');
-  const hybridInfoSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'service-info');
+  const hybridProductSnapshot = hybridQuote.items.find(item => item.offering_component_key === 'main-product');
+  const hybridServiceSnapshot = hybridQuote.items.find(item => item.offering_component_key === 'installation-service');
+  const hybridInfoSnapshot = hybridQuote.items.find(item => item.offering_component_key === 'service-info');
   assert.equal(hybridProductSnapshot.catalogItemType, 'product');
   assert.equal(hybridServiceSnapshot.catalogItemType, 'service');
   assert.equal(hybridInfoSnapshot.priceTreatment, 'DISPLAY_ONLY');
@@ -220,18 +220,18 @@ try {
     acceptanceEvidence: evidence,
   }, actor);
   assert.equal(hybridConverted.order.items.length, hybridQuote.items.length);
-  const convertedProduct = hybridConverted.order.items.find(item => item.offeringComponentKey === 'main-product');
-  const convertedService = hybridConverted.order.items.find(item => item.offeringComponentKey === 'installation-service');
-  const convertedInfo = hybridConverted.order.items.find(item => item.offeringComponentKey === 'service-info');
+  const convertedProduct = hybridConverted.order.items.find(item => item.offering_component_key === 'main-product');
+  const convertedService = hybridConverted.order.items.find(item => item.offering_component_key === 'installation-service');
+  const convertedInfo = hybridConverted.order.items.find(item => item.offering_component_key === 'service-info');
   assert.equal(convertedProduct.price, hybridProductSnapshot.unitPriceMinor);
   assert.equal(convertedProduct.description, hybridProductSnapshot.description);
-  assert.equal(convertedProduct.offeringId, hybridProductSnapshot.offeringId);
-  assert.equal(convertedProduct.offeringVersionId, hybridProductSnapshot.offeringVersionId);
-  assert.equal(convertedService.catalogItemType, 'service');
+  assert.equal(convertedProduct.offering_id, hybridProductSnapshot.offeringId);
+  assert.equal(convertedProduct.offering_version_id, hybridProductSnapshot.offeringVersionId);
+  assert.equal(convertedService.catalog_item_type, 'service');
   assert.equal(convertedService.price, hybridServiceSnapshot.unitPriceMinor);
-  assert.equal(convertedService.offeringComponentKey, hybridServiceSnapshot.offeringComponentKey);
-  assert.equal(convertedService.offeringVersionId, hybridServiceSnapshot.offeringVersionId);
-  assert.equal(convertedInfo.priceTreatment, 'DISPLAY_ONLY');
+  assert.equal(convertedService.offering_component_key, hybridServiceSnapshot.offeringComponentKey);
+  assert.equal(convertedService.offering_version_id, hybridServiceSnapshot.offeringVersionId);
+  assert.equal(convertedInfo.price_treatment, 'DISPLAY_ONLY');
   assert.equal(convertedInfo.price, 0);
   assert.equal(hybridConverted.paymentState, 'UNPAID');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM service_bookings').get().n, hybridBookingsBefore,
