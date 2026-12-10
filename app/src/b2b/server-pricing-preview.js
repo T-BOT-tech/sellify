@@ -31,7 +31,20 @@ export function calculateServerPreviewUnitPrice(product, quantity, snapshot) {
 
   const catalogPrice = Number(canonical.catalogPriceMinor);
   if (!Number.isSafeInteger(catalogPrice) || catalogPrice < 0) return null;
+  const currentPrice = Number(product.price);
+  if (!Number.isSafeInteger(currentPrice) || currentPrice !== catalogPrice) return null;
+
+  const canonicalUnit = String(canonical.unitCode || '').trim().toLowerCase();
+  const currentUnit = String(product.unit || '').trim().toLowerCase();
+  if (currentUnit !== canonicalUnit) return null;
+  const precision = Number(canonical.quantityPrecision);
+  if (!Number.isInteger(precision) || precision < 0 || precision > 6) return null;
+  const currentPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+  if (!Number.isInteger(currentPrecision) || currentPrecision !== precision) return null;
+
   const currency = String(canonical.currency || snapshot.currency || '').trim().toUpperCase();
+  const currentCurrency = String(product.currency || product.currencyCode || '').trim().toUpperCase();
+  if (currentCurrency && currentCurrency !== currency) return null;
   const now = Date.now();
 
   const customerRule = (snapshot.customerProductRules || []).find(rule => {
@@ -48,9 +61,8 @@ export function calculateServerPreviewUnitPrice(product, quantity, snapshot) {
   }
   if (!snapshot.volumeDiscountsEnabled) return price;
 
-  const precision = Number(canonical.quantityPrecision);
-  const quantityUnits = quantityToUnits(quantity || 0, precision);
-  if (quantityUnits == null) return price;
+  const quantityUnits = quantityToUnits(quantity ?? 0, precision);
+  if (quantityUnits == null) return null;
   const unitCode = String(canonical.unitCode || '').trim().toLowerCase();
   const eligible = [];
   for (const rule of snapshot.volumeDiscountRules || []) {
