@@ -75,13 +75,30 @@ try {
   assert.equal(includedLine.pricingEvaluation.referenceEvaluation.unitPriceMinor, 5000);
   assert.equal(includedLine.pricingEvaluation.referenceEvaluation.lineTotalMinor, 5000);
 
+  const db = store.getDatabaseForTests();
+  assert.throws(
+    () => db.prepare('UPDATE offering_versions SET included_component_policy = NULL WHERE id = ?').run(configuredDraft.id),
+    /OFFERING_VERSION_IMMUTABLE/,
+    'published Offering pricing policy must be immutable',
+  );
+
+  await store.transitionQuote(chatId, quote.id, 'SENT', { userId: user.id });
+  await store.transitionQuote(chatId, quote.id, 'ACCEPTED', { userId: user.id });
+  const purchaseOrder = await store.createPurchaseOrder(chatId, { quoteId: quote.id }, { userId: user.id });
+  const poIncludedLine = purchaseOrder.items.find(item => item.offeringComponentKey === 'installation');
+  assert.equal(poIncludedLine.priceTreatment, 'INCLUDED');
+  assert.equal(poIncludedLine.unitPriceMinor, 0);
+  assert.equal(poIncludedLine.lineTotalMinor, 0);
+  assert.equal(poIncludedLine.pricingEvaluation.source, 'OFFERING_INCLUDED_ZERO_INCREMENTAL');
+  assert.equal(poIncludedLine.pricingEvaluation.referenceEvaluation.unitPriceMinor, 5000,
+    'accepted buyer Purchase Order preserves the included component pricing provenance');
+
   const revised = await store.createOfferingDraftVersion(chatId, configured.id, {
     idempotencyKey: 'configured-revision', expectedPublishedVersion: 1,
   }, { userId: user.id });
   assert.equal(revised.versions.find(v => v.versionNumber === 2).includedComponentPolicy, 'ZERO_INCREMENTAL',
     'new draft revisions inherit the immutable published inclusion policy');
 
-  const db = store.getDatabaseForTests();
   assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 93').get()?.version, 93);
 
   const ui = readFileSync(new URL('../app/src/catalog/offerings.js', import.meta.url), 'utf8');
