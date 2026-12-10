@@ -45,7 +45,9 @@ export async function refreshServerB2BPricingPreview(customerId) {
         if ([401, 403, 404, 409].includes(response.status)) {
           delete serverPreviewCache[key];
           saveJSON(STORAGE_KEYS.serverB2BPricingPreviews, serverPreviewCache);
-          throw new Error(body?.error?.message || 'This B2B account has no active canonical pricing link.');
+          const error = new Error(body?.error?.message || 'This B2B account has no active canonical pricing link.');
+          error.status = response.status;
+          throw error;
         }
         throw new Error(body?.error?.message || 'Server pricing preview request failed (' + response.status + ').');
       }
