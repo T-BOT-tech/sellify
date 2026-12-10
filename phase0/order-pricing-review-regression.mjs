@@ -19,6 +19,7 @@ try {
   await store.saveCatalog(tenant.chatId, [
     { id: 'catalog-match', name: 'Catalog Match', price: 100, stock: 10 },
     { id: 'catalog-other', name: 'Catalog Other', price: 200, stock: 10 },
+    { id: 'catalog-volume', name: 'Catalog Volume', price: 100, stock: 100, unit: 'kg', quantity_precision: 2 },
   ]);
 
   const businessCustomer = await store.upsertCustomer(tenant.chatId, {
@@ -27,9 +28,9 @@ try {
   const pricingConfig = await store.getB2BPricingConfiguration(tenant.chatId);
   await store.upsertB2BPricingConfiguration(tenant.chatId, {
     expectedVersion: pricingConfig.rowVersion,
-    volumeDiscountsEnabled: false,
+    volumeDiscountsEnabled: true,
     pricingTiers: [{ id: 'server-wholesale-10', name: 'Server Wholesale 10%', discountPct: 10, status: 'active', displayOrder: 0 }],
-    volumeDiscountRules: [],
+    volumeDiscountRules: [{ id: 'server-volume-10', productId: 'catalog-volume', unitCode: 'kg', minQty: '10', quantityPrecision: 2, ruleType: 'PERCENT_DISCOUNT', discountPct: 5, status: 'active', displayOrder: 0 }],
     customerTierAssignments: [{ customerId: businessCustomer.id, pricingTierId: 'server-wholesale-10' }],
   }, { userId: owner.id });
 
@@ -88,6 +89,21 @@ try {
   assert.equal(serverPricedB2B.pricing_review.line_assessments[0].expected_unit_price_minor, 90);
   assert.equal(serverPricedB2B.pricing_review.line_assessments[0].pricing_source, 'B2B_TIER');
   assert.deepEqual(serverPricedB2B.pricing_review.line_assessments[0].applied_rules.map(rule => rule.type), ['B2B_TIER']);
+
+  const [serverVolumeResult] = await store.saveQueuedOrders(tenant.chatId, [{
+    id: 'b2b-server-volume-priced-order',
+    b2b_account_id: 'local-account-linked-to-canonical-customer',
+    customer_id: businessCustomer.id,
+    currency: 'ETB',
+    items: [{ id: 'catalog-volume', name: 'Catalog Volume', price: 86, qty: 10, unit: 'kg', quantity_precision: 2, currency: 'ETB' }],
+  }]);
+  const serverVolumeOrder = (await store.getOrders(tenant.chatId))
+    .find(order => order.id === 'b2b-server-volume-priced-order');
+  assert.equal(serverVolumeResult.status, 'synced');
+  assert.equal(serverVolumeOrder.pricing_review.status, 'VERIFIED');
+  assert.equal(serverVolumeOrder.pricing_review.line_assessments[0].expected_unit_price_minor, 86,
+    'server applies tier then exact Product/unit volume percentage using canonical precision');
+  assert.deepEqual(serverVolumeOrder.pricing_review.line_assessments[0].applied_rules.map(rule => rule.type), ['B2B_TIER', 'VOLUME_DISCOUNT']);
 
   const [serverPriceMismatchResult] = await store.saveQueuedOrders(tenant.chatId, [{
     id: 'b2b-server-price-mismatch',
