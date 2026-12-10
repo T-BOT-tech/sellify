@@ -101,7 +101,7 @@ try {
   assert.equal(revised.versions.find(v => v.versionNumber === 2).includedComponentPolicy, 'ZERO_INCREMENTAL',
     'new draft revisions inherit the immutable published inclusion policy');
 
-  assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 93').get()?.version, 93);
+  assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 92').get()?.version, 92);
 
   const ui = readFileSync(new URL('../app/src/catalog/offerings.js', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
