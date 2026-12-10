@@ -7,6 +7,10 @@ const b2bUi = read('app/src/b2b/ui.js');
 const html = read('app/index.html');
 const store = read('backend/lib/store-sqlite.js');
 const evaluator = read('backend/lib/pricing-evaluator.js');
+const pricing = read('app/src/b2b/pricing.js');
+const constants = read('app/src/constants.js');
+const server = read('backend/server.js');
+const authorization = read('backend/lib/authorization.js');
 
 assert.match(ui, /\/catalog\/.*encodeURIComponent\(tenantId\)/);
 assert.match(ui, /\/b2b\/pricing-config/);
@@ -45,5 +49,21 @@ assert.match(store, /PRICING_CONFIG_VERSION_CONFLICT/);
 assert.match(store, /LEGACY_VOLUME_RULES_REQUIRE_REVIEW/);
 assert.match(evaluator, /VOLUME_FIXED_UNIT_PRICE/);
 assert.match(evaluator, /rule\.productId === productId && rule\.unitCode === unitCode/);
+
+assert.match(server, /handleB2BPricingPreview/);
+assert.match(server, /b2b:pricing:preview/);
+assert.match(server, /B2B_CUSTOMER_BINDING_INVALID/);
+assert.match(authorization, /b2b:pricing:preview/);
+assert.match(pricing, /refreshServerB2BPricingPreview/);
+assert.match(pricing, /serverPreviewUnitPrice/);
+assert.match(pricing, /customerPricingRules/);
+assert.match(pricing, /FIXED_UNIT_PRICE/);
+assert.match(pricing, /offlineFallback/);
+assert.match(pricing, /serverB2BPricingPreviews/);
+assert.match(constants, /serverB2BPricingPreviews: 'ledger_server_b2b_pricing_previews'/);
+assert.match(b2bUi, /b2bPricingPreviewStatus/);
+assert.match(b2bUi, /refreshServerB2BPricingPreview/);
+assert.match(html, /id="b2bPricingPreviewStatus"/);
+
 
 console.log('B2B Product/unit volume pricing UI regression passed.');
