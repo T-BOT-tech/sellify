@@ -475,6 +475,7 @@ export function createOfferingStore(dependencies) {
           versionNumber: 1,
           componentCount: definition.components.length,
           groupCount: definition.groups.length,
+          includedComponentPolicy: definition.includedComponentPolicy,
         }, { organizationId, actorId: String(actorId) });
         recordCommand(organizationId, chatId, offeringId, key, 'CREATE', fingerprint);
       }
@@ -553,6 +554,7 @@ export function createOfferingStore(dependencies) {
           versionNumber: Number(version.version_number),
           recordVersion: expectedRecordVersion + 1,
           componentCount: definition.components.length,
+          includedComponentPolicy: definition.includedComponentPolicy,
         }, { organizationId, actorId: String(actorId) });
         recordCommand(organizationId, chatId, offeringId, key, 'UPDATE_DRAFT', fingerprint);
       }
