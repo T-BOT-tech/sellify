@@ -38,7 +38,7 @@ assert.match(html, /id="serverVolumeActivationStatus"/);
 assert.doesNotMatch(html, /id="serverVolumeEnabled"/);
 assert.match(html, /id="serverVolumeSave"/);
 
-assert.match(store, /unitCode, minQty, minQtyUnits, quantityPrecision/);
+assert.match(store, /productId, unitCode: canonicalUnit, minQty, minQtyUnits, quantityPrecision/);
 assert.match(store, /ruleType, discountPct/);
 assert.match(store, /fixedUnitPriceMinor/);
 assert.match(store, /PRICING_CONFIG_VERSION_CONFLICT/);
