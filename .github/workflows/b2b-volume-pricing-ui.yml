@@ -8,6 +8,7 @@ on:
       - "backend/server.js"
       - "backend/lib/store-sqlite.js"
       - "phase0/b2b-pos-pricing-snapshot-http-regression.mjs"
+      - "phase0/b2b-pos-pricing-client-cache-regression.mjs"
       - "backend/lib/pricing-evaluator.js"
       - "phase0/b2b-volume-pricing-ui-regression.mjs"
       - ".github/workflows/b2b-volume-pricing-ui.yml"
@@ -31,3 +32,5 @@ jobs:
         run: node phase0/b2b-volume-pricing-ui-regression.mjs
       - name: Run scoped POS pricing snapshot HTTP regression
         run: node phase0/b2b-pos-pricing-snapshot-http-regression.mjs
+      - name: Run POS pricing snapshot client cache regression
+        run: node phase0/b2b-pos-pricing-client-cache-regression.mjs
