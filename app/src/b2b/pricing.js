@@ -10,6 +10,8 @@ import { calculateServerPreviewUnitPrice } from './server-pricing-preview.js';
 
 const serverB2BPricingSnapshots = loadJSON(STORAGE_KEYS.serverB2BPricingSnapshots, {});
 const snapshotRequests = new Map();
+const snapshotRefreshAttemptedAt = new Map();
+const SNAPSHOT_REFRESH_BACKOFF_MS = 30 * 1000;
 const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 const MAX_PRODUCTS_PER_SNAPSHOT = 100;
 
@@ -22,9 +24,12 @@ function snapshotCoversProducts(snapshot, catalogProducts) {
   return catalogProducts.every(product => {
     const cached = cachedProducts.get(String(product?.id || ''));
     if (!cached) return false;
+    const expectedCurrency = String(product.currency || product.currencyCode || config.currencyCode || '').trim().toUpperCase();
+    const cachedCurrency = String(cached.currency || snapshot.currency || '').trim().toUpperCase();
     return Number(cached.catalogPriceMinor) === Number(product.price)
       && String(cached.unitCode || '') === String(product.unit || '')
-      && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+      && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0)
+      && !!expectedCurrency && cachedCurrency === expectedCurrency;
   });
 }
 
@@ -159,13 +164,30 @@ export function getVolumeDiscountForQty(qty) {
 // The server snapshot controls the preview when present. The local fallback
 // remains for retail, unlinked accounts, and offline catalogs not yet cached.
 // Synchronization always re-evaluates pricing against canonical server data.
+function requestSnapshotRefresh(customerId) {
+  const key = snapshotCacheKey(config.chatId, customerId);
+  const now = Date.now();
+  const lastAttempt = snapshotRefreshAttemptedAt.get(key) || 0;
+  if (now - lastAttempt < SNAPSHOT_REFRESH_BACKOFF_MS) return;
+  snapshotRefreshAttemptedAt.set(key, now);
+  refreshServerB2BPricingSnapshot(customerId, { force: true }).catch(() => {});
+}
+
+// The server snapshot is usable only while its Catalog identity, price, currency,
+// unit and precision still match the currently loaded Catalog. A stale snapshot
+// is never used for preview; request a refresh and retain the local provisional
+// fallback until a matching snapshot is available.
 export function effectiveUnitPrice(p, qty) {
   if (isWholesaleEnabled() && selectedB2BAccountId) {
     const account = getB2BAccountById(selectedB2BAccountId);
     if (account?.customer_id) {
       const snapshot = getServerB2BPricingSnapshot(account.customer_id);
-      const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
-      if (Number.isSafeInteger(serverPrice) && serverPrice >= 0) return serverPrice;
+      if (snapshot && snapshotCoversProducts(snapshot, [p])) {
+        const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
+        if (Number.isSafeInteger(serverPrice) && serverPrice >= 0) return serverPrice;
+      } else if (config.sessionToken) {
+        requestSnapshotRefresh(account.customer_id);
+      }
     }
   }
 
