@@ -212,6 +212,11 @@ export function ticketInnerHtml(o) {
     CATALOG_ITEM_NOT_FOUND: 'Order item is not present in the current Catalog',
     CATALOG_ITEM_REFERENCE_MISSING: 'Order line has no Catalog item reference',
     B2B_LOCAL_PRICING_CONTEXT: 'Local B2B pricing has not been verified against a canonical customer rule',
+    B2B_CUSTOMER_BINDING_REQUIRED: 'Link this B2B account to an active canonical business customer before server pricing can be verified',
+    B2B_CUSTOMER_BINDING_INVALID: 'The linked business customer is missing, inactive, or not a business customer',
+    CATALOG_UNIT_PRECISION_MISMATCH: 'Order quantity unit or precision differs from the canonical Catalog Product',
+    CANONICAL_PRICE_MISMATCH: 'Submitted line price differs from the server-evaluated B2B price',
+    SERVER_PRICING_EVALUATION_FAILED: 'Server pricing could not safely evaluate this line',
   };
   const pricingReasonText = (o.pricing_review?.reason_codes || [])
     .map(code => pricingReasonLabels[code] || 'Pricing evidence requires review')

@@ -19,7 +19,20 @@ try {
   await store.saveCatalog(tenant.chatId, [
     { id: 'catalog-match', name: 'Catalog Match', price: 100, stock: 10 },
     { id: 'catalog-other', name: 'Catalog Other', price: 200, stock: 10 },
+    { id: 'catalog-volume', name: 'Catalog Volume', price: 100, stock: 100, unit: 'kg', quantity_precision: 2 },
   ]);
+
+  const businessCustomer = await store.upsertCustomer(tenant.chatId, {
+    id: 'canonical-wholesale-customer', customerType: 'business', name: 'Canonical Wholesale Customer',
+  });
+  const pricingConfig = await store.getB2BPricingConfiguration(tenant.chatId);
+  await store.upsertB2BPricingConfiguration(tenant.chatId, {
+    expectedVersion: pricingConfig.rowVersion,
+    volumeDiscountsEnabled: true,
+    pricingTiers: [{ id: 'server-wholesale-10', name: 'Server Wholesale 10%', discountPct: 10, status: 'active', displayOrder: 0 }],
+    volumeDiscountRules: [{ id: 'server-volume-10', productId: 'catalog-volume', unitCode: 'kg', minQty: '10', quantityPrecision: 2, ruleType: 'PERCENT_DISCOUNT', discountPct: 5, status: 'active', displayOrder: 0 }],
+    customerTierAssignments: [{ customerId: businessCustomer.id, pricingTierId: 'server-wholesale-10' }],
+  }, { userId: owner.id });
 
   const [verifiedResult] = await store.saveQueuedOrders(tenant.chatId, [{
     id: 'catalog-price-match',
@@ -50,8 +63,77 @@ try {
   assert.equal(b2bCatalogMatchResult.status, 'synced');
   assert.equal(b2bCatalogMatch.pricing_review.status, 'REVIEW_REQUIRED');
   assert.equal(b2bCatalogMatch.pricing_review.source, 'CLIENT_REPORTED');
-  assert.deepEqual(b2bCatalogMatch.pricing_review.reason_codes, ['B2B_LOCAL_PRICING_CONTEXT']);
+  assert.deepEqual(b2bCatalogMatch.pricing_review.reason_codes, ['B2B_CUSTOMER_BINDING_REQUIRED']);
   assert.equal(b2bCatalogMatch.pricing_review.line_assessments[0].result, 'REVIEW_REQUIRED');
+  assert.equal(b2bCatalogMatch.pricing_review.line_assessments[0].reason_code, 'B2B_CUSTOMER_BINDING_REQUIRED');
+
+  const [serverPricedB2BResult] = await store.saveQueuedOrders(tenant.chatId, [{
+    id: 'b2b-server-priced-order',
+    b2b_account_id: 'local-account-linked-to-canonical-customer',
+    b2b_account_name: 'Canonical Wholesale Customer',
+    customer_id: businessCustomer.id,
+    // This local tier identifier is descriptive only; the server resolves the
+    // canonical customer's assigned tier from its own pricing configuration.
+    pricing_tier_id: 'local-tier-id-not-authoritative',
+    currency: 'ETB',
+    items: [{ id: 'catalog-match', name: 'Catalog Match', price: 90, qty: 2, currency: 'ETB' }],
+  }]);
+  const serverPricedB2B = (await store.getOrders(tenant.chatId))
+    .find(order => order.id === 'b2b-server-priced-order');
+  assert.equal(serverPricedB2BResult.status, 'synced');
+  assert.equal(serverPricedB2B.pricing_review.status, 'VERIFIED');
+  assert.equal(serverPricedB2B.pricing_review.source, 'SERVER_PRICING');
+  assert.equal(serverPricedB2B.pricing_review.verification_state, 'SERVER_VERIFIED');
+  assert.equal(serverPricedB2B.pricing_review.customer_id, businessCustomer.id);
+  assert.equal(serverPricedB2B.pricing_review.pricing_config_row_version, 1);
+  assert.equal(serverPricedB2B.pricing_review.line_assessments[0].expected_unit_price_minor, 90);
+  assert.equal(serverPricedB2B.pricing_review.line_assessments[0].pricing_source, 'B2B_TIER');
+  assert.deepEqual(serverPricedB2B.pricing_review.line_assessments[0].applied_rules.map(rule => rule.type), ['B2B_TIER']);
+
+  const [serverVolumeResult] = await store.saveQueuedOrders(tenant.chatId, [{
+    id: 'b2b-server-volume-priced-order',
+    b2b_account_id: 'local-account-linked-to-canonical-customer',
+    customer_id: businessCustomer.id,
+    currency: 'ETB',
+    items: [{ id: 'catalog-volume', name: 'Catalog Volume', price: 86, qty: 10, unit: 'kg', quantity_precision: 2, currency: 'ETB' }],
+  }]);
+  const serverVolumeOrder = (await store.getOrders(tenant.chatId))
+    .find(order => order.id === 'b2b-server-volume-priced-order');
+  assert.equal(serverVolumeResult.status, 'synced');
+  assert.equal(serverVolumeOrder.pricing_review.status, 'VERIFIED');
+  assert.equal(serverVolumeOrder.pricing_review.line_assessments[0].expected_unit_price_minor, 86,
+    'server applies tier then exact Product/unit volume percentage using canonical precision');
+  assert.deepEqual(serverVolumeOrder.pricing_review.line_assessments[0].applied_rules.map(rule => rule.type), ['B2B_TIER', 'VOLUME_DISCOUNT']);
+
+  const [serverPriceMismatchResult] = await store.saveQueuedOrders(tenant.chatId, [{
+    id: 'b2b-server-price-mismatch',
+    b2b_account_id: 'local-account-linked-to-canonical-customer',
+    customer_id: businessCustomer.id,
+    currency: 'ETB',
+    items: [{ id: 'catalog-match', name: 'Catalog Match', price: 100, qty: 2, currency: 'ETB' }],
+  }]);
+  const serverPriceMismatch = (await store.getOrders(tenant.chatId))
+    .find(order => order.id === 'b2b-server-price-mismatch');
+  assert.equal(serverPriceMismatchResult.status, 'synced');
+  assert.equal(serverPriceMismatch.pricing_review.status, 'REVIEW_REQUIRED');
+  assert.deepEqual(serverPriceMismatch.pricing_review.reason_codes, ['CANONICAL_PRICE_MISMATCH']);
+  assert.equal(serverPriceMismatch.pricing_review.line_assessments[0].expected_unit_price_minor, 90);
+
+  const inactiveBusiness = await store.upsertCustomer(tenant.chatId, {
+    id: 'inactive-wholesale-customer', customerType: 'business', name: 'Inactive Wholesale Customer', status: 'inactive',
+  });
+  const [inactiveB2BResult] = await store.saveQueuedOrders(tenant.chatId, [{
+    id: 'b2b-inactive-customer',
+    b2b_account_id: 'local-inactive-account',
+    customer_id: inactiveBusiness.id,
+    currency: 'ETB',
+    items: [{ id: 'catalog-match', name: 'Catalog Match', price: 100, qty: 1, currency: 'ETB' }],
+  }]);
+  const inactiveB2B = (await store.getOrders(tenant.chatId))
+    .find(order => order.id === 'b2b-inactive-customer');
+  assert.equal(inactiveB2BResult.status, 'synced');
+  assert.equal(inactiveB2B.pricing_review.status, 'REVIEW_REQUIRED');
+  assert.deepEqual(inactiveB2B.pricing_review.reason_codes, ['B2B_CUSTOMER_BINDING_INVALID']);
 
   const submitted = {
     id: 'manual-price-review',

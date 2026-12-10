@@ -6646,8 +6646,9 @@ function assertOrderPricingReadyForExecution(order, action = 'execution') {
   const review = order?.pricing_review;
   const serverVerified = review?.schema_version === 1
     && review.status === 'VERIFIED'
-    && ['CATALOG_BASE', 'MARKETPLACE_CATALOG'].includes(review.source)
-    && review.verification_state === 'SERVER_VERIFIED';
+    && review.verification_state === 'SERVER_VERIFIED'
+    && (['CATALOG_BASE', 'MARKETPLACE_CATALOG'].includes(review.source)
+      || (review.source === 'SERVER_PRICING' && review.profile === 'POS' && Boolean(String(review.customer_id || '').trim())));
   const reviewerApproved = review?.schema_version === 1
     && review.status === 'APPROVED'
     && review.decision === 'ACCEPT_AS_SUBMITTED'
@@ -13203,68 +13204,201 @@ export async function getOrders(chatId) {
   });
 }
 
-function assessQueuedOrderPricing(chatId, order, items, expectedCurrency) {
+function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canonicalCustomerId = null) {
   const reasonCodes = new Set();
   const lineAssessments = [];
-  // The existing POS B2B tier is local-only and is not the canonical
-  // customer-pricing rule authority. Even a Catalog-equal amount cannot
-  // prove that this local commercial context was applied correctly.
-  const hasLocalB2BPricingContext = Boolean(
+  const localB2BContext = Boolean(
     order?.b2b_account_id || order?.b2bAccountId
     || order?.pricing_tier_id || order?.pricingTierId
     || order?.b2b_account_name || order?.pricing_tier_name
   );
-  if (hasLocalB2BPricingContext) reasonCodes.add('B2B_LOCAL_PRICING_CONTEXT');
+  const organizationId = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?')
+    .get(String(chatId))?.organization_id || null;
+  const customerId = String(canonicalCustomerId || '').trim();
+  const explicitCustomerBinding = Boolean(order?.customer_id ?? order?.customerId ?? order?.customer?.id);
+  const customer = customerId && organizationId
+    ? db.prepare('SELECT id, customer_type, status FROM customers WHERE id = ? AND organization_id = ?')
+      .get(customerId, String(organizationId))
+    : null;
+  const hasBusinessCustomerRecord = Boolean(customer
+    && String(customer.customer_type || '').toLowerCase() === 'business');
+  const isActiveBusinessCustomer = Boolean(hasBusinessCustomerRecord
+    && String(customer.status || '').toLowerCase() === 'active');
+  const isB2BPricingContext = localB2BContext || hasBusinessCustomerRecord;
+
+  let settings = null;
+  let customerTier = null;
+  let volumeDiscountRules = [];
+  let pricingAt = nowIso();
+  if (isB2BPricingContext) {
+    if (!explicitCustomerBinding || !customerId) {
+      reasonCodes.add('B2B_CUSTOMER_BINDING_REQUIRED');
+    } else if (!isActiveBusinessCustomer) {
+      reasonCodes.add('B2B_CUSTOMER_BINDING_INVALID');
+    } else {
+      settings = db.prepare('SELECT row_version, volume_discounts_enabled FROM pricing_settings WHERE organization_id = ?')
+        .get(String(organizationId));
+      const assignment = db.prepare(`
+        SELECT pt.* FROM customer_pricing_tier_assignments a
+        JOIN pricing_tiers pt ON pt.organization_id = a.organization_id AND pt.id = a.pricing_tier_id
+        WHERE a.organization_id = ? AND a.customer_id = ? AND pt.status = 'active'
+        LIMIT 1
+      `).get(String(organizationId), customerId);
+      customerTier = assignment ? pricingTierFromRow(assignment) : null;
+      volumeDiscountRules = db.prepare(
+        'SELECT * FROM volume_discount_rules WHERE organization_id = ? ORDER BY min_qty_units DESC, display_order, id'
+      ).all(String(organizationId)).map(volumeDiscountRuleFromRow);
+    }
+  }
+
   for (const item of items) {
-    const itemId = String(item.item_id ?? item.product_id ?? item.id ?? '').trim();
+    const itemId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
     const submittedPriceMinor = Number(item.price);
     if (!itemId) {
       reasonCodes.add('CATALOG_ITEM_REFERENCE_MISSING');
       lineAssessments.push({
-        item_id: null,
-        submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
-        catalog_price_minor: null,
-        result: 'REVIEW_REQUIRED',
-        reason_code: 'CATALOG_ITEM_REFERENCE_MISSING',
+        item_id: null, submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+        catalog_price_minor: null, result: 'REVIEW_REQUIRED', reason_code: 'CATALOG_ITEM_REFERENCE_MISSING',
       });
       continue;
     }
     const catalog = db.prepare(
-      'SELECT price_minor FROM catalog_products WHERE chat_id = ? AND product_id = ?'
+      'SELECT price_minor, currency, product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
     ).get(String(chatId), itemId);
     if (!catalog) {
       reasonCodes.add('CATALOG_ITEM_NOT_FOUND');
       lineAssessments.push({
-        item_id: itemId,
-        submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
-        catalog_price_minor: null,
-        result: 'REVIEW_REQUIRED',
-        reason_code: 'CATALOG_ITEM_NOT_FOUND',
+        item_id: itemId, submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+        catalog_price_minor: null, result: 'REVIEW_REQUIRED', reason_code: 'CATALOG_ITEM_NOT_FOUND',
       });
       continue;
     }
     const catalogPriceMinor = Number(catalog.price_minor);
+    if (isB2BPricingContext && isActiveBusinessCustomer) {
+      const product = parseJSON(catalog.product_json, {});
+      const canonicalUnit = String(product.unit || '').trim();
+      const precision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+      const submittedUnit = String(item.unit || '').trim();
+      const submittedPrecision = Number(item.quantity_precision ?? item.quantityPrecision ?? 0);
+      const precisionWasSubmitted = item.quantity_precision != null || item.quantityPrecision != null;
+      if (!Number.isInteger(precision) || precision < 0 || precision > 6
+        || (precisionWasSubmitted && submittedPrecision !== precision)
+        || (submittedUnit && submittedUnit.toLowerCase() !== canonicalUnit.toLowerCase())) {
+        reasonCodes.add('CATALOG_UNIT_PRECISION_MISMATCH');
+        lineAssessments.push({
+          item_id: itemId,
+          submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+          catalog_price_minor: Number.isInteger(catalogPriceMinor) ? catalogPriceMinor : null,
+          canonical_unit: canonicalUnit,
+          canonical_quantity_precision: precision,
+          submitted_unit: submittedUnit,
+          submitted_quantity_precision: submittedPrecision,
+          result: 'REVIEW_REQUIRED',
+          reason_code: 'CATALOG_UNIT_PRECISION_MISMATCH',
+        });
+        continue;
+      }
+      const productCurrency = normaliseCurrency(catalog.currency, expectedCurrency);
+      if (productCurrency !== expectedCurrency) {
+        reasonCodes.add('CURRENCY_MISMATCH');
+        lineAssessments.push({
+          item_id: itemId, submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+          catalog_price_minor: Number.isInteger(catalogPriceMinor) ? catalogPriceMinor : null,
+          result: 'REVIEW_REQUIRED', reason_code: 'CURRENCY_MISMATCH',
+        });
+        continue;
+      }
+      const rule = db.prepare(`
+        SELECT * FROM customer_pricing_rules
+        WHERE organization_id = ? AND customer_id = ? AND product_id = ? AND status = 'active'
+          AND (effective_from IS NULL OR julianday(effective_from) <= julianday(?))
+          AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
+        LIMIT 1
+      `).get(String(organizationId), customerId, itemId, pricingAt, pricingAt);
+      let evaluation;
+      try {
+        evaluation = evaluatePrice({
+          profile: 'POS',
+          catalogPriceMinor,
+          currency: productCurrency,
+          quantity: formatQuantityUnits(parseQuantityUnits(item.qty, precision, { label: 'POS B2B quantity' }), precision),
+          quantityPrecision: precision,
+          productId: itemId,
+          unitCode: canonicalUnit,
+          evaluatedAt: pricingAt,
+          customerPriceRule: rule ? {
+            id: rule.id, status: rule.status, priceMinor: Number(rule.price_minor),
+            currency: rule.currency, effectiveFrom: rule.effective_from, effectiveTo: rule.effective_to,
+          } : null,
+          customerTier,
+          volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
+          volumeDiscountRules,
+        });
+      } catch (error) {
+        reasonCodes.add('SERVER_PRICING_EVALUATION_FAILED');
+        lineAssessments.push({
+          item_id: itemId,
+          submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+          catalog_price_minor: Number.isInteger(catalogPriceMinor) ? catalogPriceMinor : null,
+          result: 'REVIEW_REQUIRED',
+          reason_code: 'SERVER_PRICING_EVALUATION_FAILED',
+          evaluator_error_code: String(error?.code || 'UNKNOWN'),
+        });
+        continue;
+      }
+      const matchesServerPrice = evaluation.unitPriceMinor === submittedPriceMinor;
+      if (!matchesServerPrice) reasonCodes.add('CANONICAL_PRICE_MISMATCH');
+      lineAssessments.push({
+        item_id: itemId,
+        submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+        catalog_price_minor: Number.isInteger(catalogPriceMinor) ? catalogPriceMinor : null,
+        expected_unit_price_minor: evaluation.unitPriceMinor,
+        expected_line_total_minor: evaluation.lineTotalMinor,
+        pricing_source: evaluation.source,
+        applied_rules: evaluation.appliedRules,
+        quantity: evaluation.quantity,
+        quantity_precision: evaluation.quantityPrecision,
+        unit_code: canonicalUnit,
+        result: matchesServerPrice ? 'VERIFIED' : 'REVIEW_REQUIRED',
+        ...(!matchesServerPrice ? { reason_code: 'CANONICAL_PRICE_MISMATCH' } : {}),
+      });
+      continue;
+    }
+
+    if (isB2BPricingContext && !isActiveBusinessCustomer) {
+      lineAssessments.push({
+        item_id: itemId,
+        submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
+        catalog_price_minor: Number.isInteger(catalogPriceMinor) ? catalogPriceMinor : null,
+        result: 'REVIEW_REQUIRED',
+        reason_code: explicitCustomerBinding ? 'B2B_CUSTOMER_BINDING_INVALID' : 'B2B_CUSTOMER_BINDING_REQUIRED',
+      });
+      continue;
+    }
     const matchesCatalog = catalogPriceMinor === submittedPriceMinor;
     if (!matchesCatalog) reasonCodes.add('CATALOG_PRICE_MISMATCH');
-    const lineVerified = matchesCatalog && !hasLocalB2BPricingContext;
     lineAssessments.push({
       item_id: itemId,
       submitted_price_minor: Number.isInteger(submittedPriceMinor) ? submittedPriceMinor : null,
       catalog_price_minor: Number.isInteger(catalogPriceMinor) ? catalogPriceMinor : null,
-      result: lineVerified ? 'VERIFIED' : 'REVIEW_REQUIRED',
-      ...(!matchesCatalog
-        ? { reason_code: 'CATALOG_PRICE_MISMATCH' }
-        : hasLocalB2BPricingContext ? { reason_code: 'B2B_LOCAL_PRICING_CONTEXT' } : {}),
+      result: matchesCatalog ? 'VERIFIED' : 'REVIEW_REQUIRED',
+      ...(!matchesCatalog ? { reason_code: 'CATALOG_PRICE_MISMATCH' } : {}),
     });
   }
+
   const verified = reasonCodes.size === 0;
   return {
     schema_version: 1,
     status: verified ? 'VERIFIED' : 'REVIEW_REQUIRED',
-    source: verified ? 'CATALOG_BASE' : 'CLIENT_REPORTED',
+    source: verified ? (isB2BPricingContext ? 'SERVER_PRICING' : 'CATALOG_BASE') : 'CLIENT_REPORTED',
     verification_state: verified ? 'SERVER_VERIFIED' : 'REVIEW_REQUIRED',
     currency: expectedCurrency,
-    evaluated_at: nowIso(),
+    evaluated_at: pricingAt,
+    ...(isB2BPricingContext ? {
+      profile: 'POS',
+      customer_id: customerId || null,
+      pricing_config_row_version: Number(settings?.row_version || 0),
+    } : {}),
     reason_codes: [...reasonCodes],
     line_assessments: lineAssessments,
   };
@@ -13360,11 +13494,13 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
         continue;
       }
       const { items, total } = validation;
-      let customerId = order.customer_id ? String(order.customer_id) : null;
-      if (order.customer && typeof order.customer === 'object') {
+      const localB2BAccountContext = Boolean(order.b2b_account_id || order.b2bAccountId);
+      const explicitCanonicalCustomerId = String(order.customer_id ?? order.customerId ?? order.customer?.id ?? '').trim();
+      let customerId = explicitCanonicalCustomerId || null;
+      if (order.customer && typeof order.customer === 'object' && !localB2BAccountContext) {
         const customer = upsertCustomerSync(key, order.customer);
         customerId = customer.id;
-      } else if (order.customer_name || order.customer_phone) {
+      } else if ((order.customer_name || order.customer_phone) && !(localB2BAccountContext && explicitCanonicalCustomerId)) {
         const customer = upsertCustomerSync(key, {
           id: customerId || undefined,
           name: order.customer_name || '',
@@ -13378,7 +13514,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
         if (!owned) customerId = null;
       }
       const serverOrderId = crypto.randomUUID();
-      const pricingReview = assessQueuedOrderPricing(key, order, items, expectedCurrency);
+      const pricingReview = assessQueuedOrderPricing(key, order, items, expectedCurrency, customerId);
       const stored = {
         ...order,
         ...(customerId ? { customer_id: customerId } : {}),
