@@ -115,6 +115,8 @@ assert.match(pricing, /product_ids=/);
 assert.match(pricing, /pricingConfigRowVersion/);
 assert.match(pricing, /cachedCurrency === expectedCurrency/,
   'snapshot coverage must invalidate when Catalog currency changes');
+assert.match(pricing, /snapshotNeedsRefresh/,
+  'expired snapshots must refresh during POS preview');
 assert.match(pricing, /snapshotRefreshCooldown/,
   'Catalog drift must trigger a bounded background snapshot refresh');
 assert.match(pricing, /snapshotMatchesProduct/);
