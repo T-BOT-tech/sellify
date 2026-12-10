@@ -6684,7 +6684,9 @@ export async function createOrderFromAcceptedQuote(chatId, quoteId, input = {}, 
 
     const now = nowIso();
     const orderId = crypto.randomUUID();
-    const localId = 'b2b-quote-' + normalizedQuoteId;
+    // Include the new server Order ID so a legacy/local Order using the old deterministic
+    // Quote key cannot make INSERT OR IGNORE silently discard this canonical Order.
+    const localId = 'b2b-quote-' + normalizedQuoteId + '-' + orderId;
     const items = quote.items.map(item => ({
       id: String(item.id),
       product_id: String(item.productId),
@@ -6732,6 +6734,16 @@ export async function createOrderFromAcceptedQuote(chatId, quoteId, input = {}, 
     };
 
     insertOrder(key, localId, order);
+    // insertOrder is shared legacy infrastructure and uses INSERT OR IGNORE.
+    // Verify the exact canonical row exists before creating any dependent records.
+    const insertedOrder = db.prepare(
+      'SELECT local_id, order_json FROM orders WHERE chat_id = ? AND server_order_id = ?'
+    ).get(key, orderId);
+    if (!insertedOrder || insertedOrder.local_id !== localId) {
+      throw Object.assign(new Error('Canonical seller Order could not be inserted'), {
+        statusCode: 500, code: 'QUOTE_CONVERSION_ORDER_INSERT_FAILED',
+      });
+    }
     const paymentId = ensureCanonicalPaymentForOrder(key, order, orderId, actor);
     if (!paymentId) throw Object.assign(new Error('Canonical payment linkage could not be created'), { statusCode: 500, code: 'QUOTE_CONVERSION_PAYMENT_LINK_FAILED' });
     const conversionId = crypto.randomUUID();
