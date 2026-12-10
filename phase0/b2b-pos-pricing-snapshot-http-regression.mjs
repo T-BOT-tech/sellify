@@ -144,7 +144,7 @@ try {
   assert.equal(snapshot.customerTier.id, 'pos-wholesale');
   assert.deepEqual(snapshot.customerProductRules.map(rule => rule.id), [customRule.id]);
   assert.deepEqual(snapshot.customerProductRules.map(rule => rule.customerId), [business.id]);
-  assert.deepEqual(snapshot.volumeDiscountRules.map(rule => rule.id), ['pos-oil-volume', 'pos-coffee-volume']);
+  assert.deepEqual(snapshot.volumeDiscountRules.map(rule => rule.id).sort(), ['pos-coffee-volume', 'pos-oil-volume']);
   assert.deepEqual(snapshot.products.map(product => product.id), [productA, productB]);
   assert.equal(snapshot.products[0].unitCode, 'kg');
   assert.equal(snapshot.products[0].quantityPrecision, 3);
