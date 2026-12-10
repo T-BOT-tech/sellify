@@ -4027,6 +4027,21 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(91, nowIso());
   }
 
+  // Phase 4D.1 — explicit server-owned policy for included Offering components.
+  // NULL preserves legacy offerings as unconfigured; Quotes fail closed until a
+  // merchant explicitly selects the supported zero-incremental-charge rule.
+  if (!applied.includes(92)) {
+    db.exec(`
+      ALTER TABLE offering_versions ADD COLUMN included_component_policy TEXT
+        CHECK (included_component_policy IS NULL OR included_component_policy IN ('ZERO_INCREMENTAL'));
+      CREATE TRIGGER IF NOT EXISTS offering_versions_included_policy_immutable_after_publish
+      BEFORE UPDATE OF included_component_policy ON offering_versions
+      WHEN OLD.status <> 'DRAFT'
+      BEGIN SELECT RAISE(ABORT, 'OFFERING_VERSION_IMMUTABLE'); END;
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(92, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -6175,6 +6190,7 @@ async function resolveOfferingSelectionForQuote(chatId, selection) {
         offeringName: String(version.name || offering.name || ''),
         offeringDescription: String(version.description || offering.description || ''),
         priceTreatment: String(component.priceTreatment || 'CHARGEABLE').toUpperCase(),
+        includedComponentPolicy: version.includedComponentPolicy || null,
         catalogItemType: String(component.itemType || 'product').toLowerCase(),
         unitCode: String(component.unit || '').trim(),
         quantityPrecision: precision,
@@ -6259,10 +6275,16 @@ export async function createQuote(chatId, input = {}, actor = null) {
         });
       }
       const priceTreatment = offering?.priceTreatment || 'CHARGEABLE';
-      if (priceTreatment === 'INCLUDED') {
-        throw Object.assign(new Error('Included Offering components require an explicit server-side package pricing rule'), {
+      if (priceTreatment === 'INCLUDED'
+        && offering?.includedComponentPolicy !== 'ZERO_INCREMENTAL') {
+        throw Object.assign(new Error('Included Offering components require an explicit server-side inclusion policy'), {
           statusCode: 409, code: 'OFFERING_PRICE_PENDING',
-          details: { offeringId: offering.offeringId, offeringVersionNumber: offering.offeringVersionNumber, componentKey: offering.componentKey },
+          details: {
+            offeringId: offering.offeringId,
+            offeringVersionNumber: offering.offeringVersionNumber,
+            componentKey: offering.componentKey,
+            requiredPolicy: 'ZERO_INCREMENTAL',
+          },
         });
       }
 
@@ -6284,7 +6306,7 @@ export async function createQuote(chatId, input = {}, actor = null) {
             AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
           LIMIT 1
         `).get(organizationId, customerId, productId, pricingAt, pricingAt);
-        evaluation = evaluatePrice({
+        const standaloneEvaluation = evaluatePrice({
           profile: 'QUOTE',
           catalogPriceMinor: Number(productRow.price_minor),
           currency: productCurrency,
@@ -6301,6 +6323,17 @@ export async function createQuote(chatId, input = {}, actor = null) {
           volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
           volumeDiscountRules,
         });
+        evaluation = priceTreatment === 'INCLUDED'
+          ? {
+            schemaVersion: 1, status: 'INCLUDED', profile: 'QUOTE',
+            source: 'OFFERING_INCLUDED_ZERO_INCREMENTAL',
+            includedComponentPolicy: offering.includedComponentPolicy,
+            currency, evaluatedAt: pricingAt, quantity: quantityText, quantityPrecision,
+            unitPriceMinor: 0, lineTotalMinor: 0,
+            appliedRules: [{ type: 'OFFERING_INCLUDED_ZERO_INCREMENTAL', policy: offering.includedComponentPolicy }],
+            referenceEvaluation: standaloneEvaluation,
+          }
+          : standaloneEvaluation;
       }
 
       items.push({
@@ -6308,7 +6341,8 @@ export async function createQuote(chatId, input = {}, actor = null) {
         description: String(raw.description ?? product.name ?? productId),
         quantity, quantityUnits, quantityPrecision, unitCode, catalogItemType,
         unitPriceMinor: evaluation.unitPriceMinor, currency,
-        lineTotalMinor: evaluation.lineTotalMinor, pricingRuleId: rule?.id || null,
+        lineTotalMinor: evaluation.lineTotalMinor,
+        pricingRuleId: priceTreatment === 'CHARGEABLE' ? rule?.id || null : null,
         pricingEvaluation: evaluation, priceTreatment,
         offeringSelectionId: offering?.selectionId || null,
         offeringId: offering?.offeringId || null,

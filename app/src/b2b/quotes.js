@@ -80,7 +80,9 @@ function renderOfferingComponents(offering) {
     const treatment = component.priceTreatment === 'DISPLAY_ONLY'
       ? 'Informational only — not charged'
       : component.priceTreatment === 'INCLUDED'
-        ? 'Included — explicit package pricing rule required'
+        ? (version.includedComponentPolicy === 'ZERO_INCREMENTAL'
+          ? 'Included — no additional charge under the published Offering policy'
+          : 'Included — explicit server pricing policy required')
         : 'Chargeable — evaluated by server pricing';
     return `<div class="table-card" style="padding:10px;margin:6px 0;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">

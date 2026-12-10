@@ -434,6 +434,15 @@
             <textarea id="offeringDescription" rows="2" maxlength="4000" placeholder="Describe the commercial proposition"></textarea>
           </label>
         </div>
+        <div class="customer-fields" style="margin:10px 0;">
+          <label style="flex:1;">Included component pricing
+            <select id="offeringIncludedComponentPolicy">
+              <option value="">Not configured — included components cannot be quoted</option>
+              <option value="ZERO_INCREMENTAL">Included at no additional charge</option>
+            </select>
+          </label>
+        </div>
+        <div class="sync-note">The zero-incremental rule is stored on this immutable Offering version. Included components are still evaluated by the server for reference and audit, but add zero to the Quote total. This does not set a fixed bundle price.</div>
         <h4 style="margin:12px 0 6px;">Components</h4>
         <div class="sync-note">Choose items from Catalog. Unit and quantity precision are always inherited from Catalog. Use a shared group key for alternatives; all components in that group must use the same selection limits.</div>
         <div id="offeringComponents"></div>
