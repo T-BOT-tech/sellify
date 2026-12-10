@@ -38,6 +38,8 @@ assert.equal(po.subtotalMinor, 33000);
 assert.equal(po.totalMinor, 33000);
 assert.equal(po.items[0].unitPriceMinor, 11000);
 assert.equal(po.items[0].quoteItemId, quote.items[0].id);
+assert.deepEqual(po.items[0].pricingEvaluation, quote.items[0].pricingEvaluation,
+  'Quote-derived PO retains the accepted line pricing evidence snapshot');
 assert.equal(po.buyerReference, 'ACME-PO-001');
 assert.equal(rule.id, quote.items[0].pricingRuleId);
 
