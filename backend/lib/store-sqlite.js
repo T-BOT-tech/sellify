@@ -5874,6 +5874,8 @@ export async function createQuote(chatId, input = {}, actor = null) {
   const rawItems = Array.isArray(input.items) ? input.items : [];
   if (!rawItems.length) throw Object.assign(new Error('At least one quote item is required'), { statusCode: 400, code: 'QUOTE_ITEMS_REQUIRED' });
   const currency = tenantCurrency(chatId);
+  db.exec('BEGIN IMMEDIATE');
+  try {
   const items = [];
   // All quote lines use one evaluation instant and one server-owned pricing
   // configuration snapshot. Browser-supplied price/discount fields are ignored.
@@ -5943,8 +5945,6 @@ export async function createQuote(chatId, input = {}, actor = null) {
   const now = nowIso();
   const status = String(input.status || 'DRAFT').toUpperCase();
   if (status !== 'DRAFT') throw Object.assign(new Error('New quotes must start in DRAFT state'), { statusCode: 409, code: 'INVALID_QUOTE_STATE' });
-  db.exec('BEGIN IMMEDIATE');
-  try {
     db.prepare(`INSERT INTO quotes (id, organization_id, customer_id, quote_number, currency, status, subtotal_minor, total_minor, valid_until, notes, terms, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, organizationId, customerId, quoteNumber, currency, subtotalMinor, totalMinor, input.validUntil ?? input.valid_until ?? null, String(input.notes || ''), String(input.terms || ''), actor?.userId || null, now, now);
     const stmt = db.prepare(`INSERT INTO quote_items (id, quote_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, pricing_rule_id, pricing_evaluation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const item of items) stmt.run(item.id, id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.pricingRuleId, JSON.stringify(item.pricingEvaluation), now);
