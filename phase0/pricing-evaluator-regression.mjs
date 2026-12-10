@@ -34,6 +34,17 @@ assert.equal(fixed.unitPriceMinor, 11000);
 assert.equal(fixed.lineTotalMinor, 33000);
 assert.equal(fixed.appliedRules[0].id, 'contract-cement');
 
+const quoteTierVolume = evaluatePrice({
+  profile: 'QUOTE', catalogPriceMinor: 12500, currency: 'ETB', quantity: 10,
+  productId: 'coffee', unitCode: 'kg', evaluatedAt: '2026-12-09T12:00:00.000Z',
+  customerTier: { id: 'tier-a', name: 'Wholesale A', discountPct: 10 },
+  volumeDiscountsEnabled: true,
+  volumeDiscountRules: [{ id: 'quote-vol-10', productId: 'coffee', unitCode: 'kg', minQty: 10, discountPct: 5 }],
+});
+assert.equal(quoteTierVolume.source, 'B2B_TIER_AND_VOLUME');
+assert.equal(quoteTierVolume.unitPriceMinor, 10688);
+assert.deepEqual(quoteTierVolume.appliedRules.map(rule => rule.type), ['B2B_TIER', 'VOLUME_DISCOUNT']);
+
 const pos = evaluatePrice({
   profile: 'POS',
   catalogPriceMinor: 12500,
