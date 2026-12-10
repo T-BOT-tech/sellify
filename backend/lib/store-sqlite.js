@@ -5874,6 +5874,7 @@ export async function createQuote(chatId, input = {}, actor = null) {
   const rawItems = Array.isArray(input.items) ? input.items : [];
   if (!rawItems.length) throw Object.assign(new Error('At least one quote item is required'), { statusCode: 400, code: 'QUOTE_ITEMS_REQUIRED' });
   const currency = tenantCurrency(chatId);
+  const id = String(input.id || crypto.randomUUID());
   db.exec('BEGIN IMMEDIATE');
   try {
   const items = [];
@@ -5940,7 +5941,6 @@ export async function createQuote(chatId, input = {}, actor = null) {
   const subtotalMinor = items.reduce((sum, item) => sum + item.lineTotalMinor, 0);
   if (!Number.isSafeInteger(subtotalMinor)) throw Object.assign(new Error('Quote total exceeds supported money precision'), { statusCode: 409, code: 'QUOTE_TOTAL_OUT_OF_RANGE' });
   const totalMinor = subtotalMinor;
-  const id = String(input.id || crypto.randomUUID());
   const quoteNumber = String(input.quoteNumber ?? input.quote_number ?? '').trim() || nextQuoteNumber(organizationId);
   const now = nowIso();
   const status = String(input.status || 'DRAFT').toUpperCase();
