@@ -187,7 +187,7 @@ function addTier() {
   let id = baseId || 'tier';
   let suffix = 2;
   while (draftTiers.some(tier => String(tier.id) === id)) id = baseId + '_' + suffix++;
-  draftTiers.push({ id, name, discountPct, displayOrder: draftTiers.length });
+  draftTiers.push({ id, name, discountPct, status: 'active', displayOrder: draftTiers.length });
   if (nameInput) nameInput.value = '';
   if (discountInput) discountInput.value = '';
   renderAll();
@@ -253,6 +253,11 @@ function saveAssignmentsTierChange(index) {
 
 export async function saveServerPricingTierManagement() {
   if (!canManage() || !serverConfig) return;
+  const legacyRules = (serverConfig.volumeDiscountRules || []).filter(rule => !rule.productId || !rule.unitCode);
+  if (legacyRules.length) {
+    showToast('This configuration contains legacy volume rules without Product/unit scope. Review and resolve them in the Product/unit volume pricing editor, then reload before saving tiers. No existing rules will be retired here.');
+    return;
+  }
   if (customerLoadError && draftAssignments.length) {
     showToast('Customer list is unavailable. Reload before saving so existing assignments can be verified.');
     return;
@@ -274,7 +279,8 @@ export async function saveServerPricingTierManagement() {
         expectedVersion: serverConfig.rowVersion,
         volumeDiscountsEnabled: Boolean(serverConfig.volumeDiscountsEnabled),
         pricingTiers: draftTiers.map((tier, displayOrder) => ({
-          id: String(tier.id), name: String(tier.name).trim(), discountPct: Number(tier.discountPct), displayOrder,
+          ...tier, id: String(tier.id), name: String(tier.name).trim(),
+          discountPct: Number(tier.discountPct), status: String(tier.status || 'active'), displayOrder,
         })),
         volumeDiscountRules: Array.isArray(serverConfig.volumeDiscountRules) ? serverConfig.volumeDiscountRules : [],
         customerTierAssignments: draftAssignments.map(item => ({
