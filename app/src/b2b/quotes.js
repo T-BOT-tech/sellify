@@ -227,6 +227,10 @@ function transitionButtons(quote) {
     actions.push(`<button type="button" data-quote-action="ACCEPTED" data-quote-id="${escapeHtml(quote.id)}">Accept</button>`);
     actions.push(`<button type="button" data-quote-action="REJECTED" data-quote-id="${escapeHtml(quote.id)}">Reject</button>`);
     actions.push(`<button type="button" class="table-remove" data-quote-action="CANCELLED" data-quote-id="${escapeHtml(quote.id)}">Cancel</button>`);
+  } else if (quote.status === 'ACCEPTED' && quote.orderConversion?.orderId) {
+    actions.push(`<span>Seller Order created: ${escapeHtml(String(quote.orderConversion.orderId))}</span>`);
+  } else if (quote.status === 'ACCEPTED') {
+    actions.push(`<button type="button" data-quote-convert data-quote-id="${escapeHtml(quote.id)}">Create seller Order</button>`);
   }
   return actions.length ? `<div class="table-actions">${actions.join('')}</div>` : '';
 }
@@ -290,6 +294,46 @@ export function bindQuoteUI() {
   }
   if (list) {
     list.addEventListener('click', async event => {
+      const convertButton = event.target.closest('[data-quote-convert]');
+      if (convertButton && canManage()) {
+        const quoteId = convertButton.dataset.quoteId;
+        const evidenceType = window.prompt(
+          'Customer acceptance evidence type: customer_message, telegram_confirmation, recorded_verbal_consent, or signed_confirmation',
+          'telegram_confirmation',
+        );
+        if (evidenceType == null) return;
+        const evidenceReference = window.prompt('Evidence reference (message ID, signed document reference, or recorded consent reference):');
+        if (evidenceReference == null) return;
+        if (!window.confirm('Create the seller Commerce Order from this accepted Quote? Payment will remain UNPAID.')) return;
+        convertButton.disabled = true;
+        try {
+          const idempotencyKey = globalThis.crypto?.randomUUID?.()
+            || `quote-convert-${quoteId}-${Date.now()}`;
+          const result = await request(
+            `/tenants/${encodeURIComponent(config.chatId)}/b2b/quotes/${encodeURIComponent(quoteId)}/convert`,
+            {
+              method: 'POST',
+              headers: { 'Idempotency-Key': idempotencyKey },
+              body: JSON.stringify({
+                acceptanceEvidence: {
+                  accepted: true,
+                  evidenceType: evidenceType.trim(),
+                  evidenceReference: evidenceReference.trim(),
+                },
+              }),
+            },
+          );
+          const orderId = result?.order?.server_order_id || result?.order?.id || 'created';
+          await renderQuotes();
+          list.insertAdjacentHTML('afterbegin',
+            `<div class="sync-note">Seller Order ${escapeHtml(String(orderId))} created from Quote. Payment status: ${escapeHtml(String(result.paymentState || 'UNPAID'))}.</div>`,
+          );
+        } catch (error) {
+          list.insertAdjacentHTML('afterbegin', `<div class="empty">${escapeHtml(error.message || 'Quote conversion failed.')}</div>`);
+          convertButton.disabled = false;
+        }
+        return;
+      }
       const button = event.target.closest('[data-quote-action]');
       if (!button || !canManage()) return;
       try {
