@@ -1,0 +1,29 @@
+name: B2B Volume Pricing UI Regression
+
+on:
+  pull_request:
+    paths:
+      - "app/index.html"
+      - "app/src/b2b/**"
+      - "backend/lib/pricing-evaluator.js"
+      - "backend/lib/store-sqlite.js"
+      - "phase0/b2b-volume-pricing-ui-regression.mjs"
+      - ".github/workflows/b2b-volume-pricing-ui.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  b2b-volume-pricing-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm install --ignore-scripts
+      - name: Run Product/unit volume pricing UI regression
+        run: node phase0/b2b-volume-pricing-ui-regression.mjs
