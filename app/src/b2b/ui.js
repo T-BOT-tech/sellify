@@ -35,6 +35,7 @@ import { renderReceivables, bindReceivableUI } from './accounts-receivable.js';
 import { renderInvoices, bindInvoiceUI } from './invoices.js';
 import { renderQuotes, bindQuoteUI } from './quotes.js';
 import { renderCustomerPricingPanel } from './customer-pricing.js';
+import { bindServerVolumePricingUI } from './volume-pricing.js';
 
 export function applyWholesaleUI() {
   const enabled = isWholesaleEnabled();
@@ -428,4 +429,4 @@ export function onVolumeDiscountToggle(checked) {
   document.getElementById('volumeDiscountSection').style.display = checked ? 'block' : 'none';
 }
 
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { bindPurchaseOrderUI(); bindCreditTermsUI(); bindReceivableUI(); bindInvoiceUI(); bindQuoteUI(); }, { once: true }); else { bindPurchaseOrderUI(); bindCreditTermsUI(); bindReceivableUI(); bindInvoiceUI(); bindQuoteUI(); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { bindPurchaseOrderUI(); bindCreditTermsUI(); bindReceivableUI(); bindInvoiceUI(); bindQuoteUI(); bindServerVolumePricingUI(); }, { once: true }); else { bindPurchaseOrderUI(); bindCreditTermsUI(); bindReceivableUI(); bindInvoiceUI(); bindQuoteUI(); }
