@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createServer as createNetServer } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { once } from 'node:events';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = await mkdtemp(path.join(os.tmpdir(), 'sellify-b4-quote-order-'));
+process.env.SELLIFY_DATA_DIR = tmp;
+process.env.SELLIFY_DB_PATH = path.join(tmp, 'test.sqlite');
+
+let serverChild = null;
+try {
+  const store = await import('../backend/lib/store-sqlite.js');
+  const user = await store.getOrCreateUserByTelegram(`tg-b4-${Date.now()}`, 'B4 Test');
+  const tenant = await store.createTenantForUser({ userId: user.id, sellerName: 'B4 Test', country: 'ET', currency: 'ETB' });
+  const chatId = tenant.chatId;
+  const actor = { userId: user.id, role: 'owner', organizationId: tenant.organizationId };
+  const customer = await store.upsertCustomer(chatId, {
+    id: `b4-customer-${Date.now()}`, customerType: 'business', name: 'B4 Customer',
+  });
+  await store.saveCatalog(chatId, [
+    { id: 'b4-item', name: 'B4 Item', price: 12500, currency: 'ETB', stock: 25 },
+    { id: 'b4-fractional', name: 'Bulk Grain', price: 2000, currency: 'ETB', stock: 50, quantity_precision: 2, unit: 'kg' },
+  ]);
+  await store.upsertCustomerPricing(chatId, {
+    customerId: customer.id, productId: 'b4-item', priceMinor: 11000, currency: 'ETB',
+  }, actor);
+
+  const quote = await store.createQuote(chatId, {
+    customerId: customer.id,
+    items: [{ productId: 'b4-item', quantity: 3 }, { productId: 'b4-fractional', quantity: '1.25' }],
+    notes: 'Accepted B2B commercial terms',
+  }, actor);
+  await assert.rejects(
+    () => store.createOrderFromAcceptedQuote(chatId, quote.id, {
+      idempotencyKey: 'b4-before-accept-0001',
+      acceptanceEvidence: { accepted: true, evidenceType: 'telegram_confirmation', evidenceReference: 'msg:before-acceptance' },
+    }, actor),
+    error => error?.code === 'QUOTE_NOT_ACCEPTED' && error?.statusCode === 409,
+  );
+  await store.transitionQuote(chatId, quote.id, 'SENT', actor);
+  await store.transitionQuote(chatId, quote.id, 'ACCEPTED', actor);
+
+  // Buyer-side PO and seller-side Order are independent documents.
+  const po = await store.createPurchaseOrder(chatId, { quoteId: quote.id, buyerReference: 'B4-PO-1' }, actor);
+  assert.equal(po.quoteId, quote.id);
+
+  // Mutating current Catalog/Pricing after acceptance must not alter the Quote snapshot.
+  await store.saveCatalog(chatId, [
+    { id: 'b4-item', name: 'B4 Item Revised', price: 25000, currency: 'ETB', stock: 25 },
+    { id: 'b4-fractional', name: 'Bulk Grain Revised', price: 9000, currency: 'ETB', stock: 50, quantity_precision: 2, unit: 'kg' },
+  ]);
+  const db = store.getDatabaseForTests();
+  const serverSource = readFileSync(new URL('../backend/server.js', import.meta.url), 'utf8');
+  assert.match(serverSource, /handleB2BQuoteConversion/);
+  assert.match(serverSource, /requireAuthorization\(session, tenant, 'b2b_quotes', 'b2b:quotes:manage'/);
+  assert.match(serverSource, /Idempotency-Key/);
+  const inventoryBefore = db.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n;
+  const key = 'b4-idempotency-0001';
+  const evidence = {
+    accepted: true,
+    evidenceType: 'telegram_confirmation',
+    evidenceReference: 'telegram-message:customer-confirmed-quote',
+  };
+
+  await assert.rejects(
+    () => store.createOrderFromAcceptedQuote(chatId, quote.id, { idempotencyKey: 'b4-no-evidence-0001' }, actor),
+    error => error?.code === 'QUOTE_ACCEPTANCE_EVIDENCE_REQUIRED' && error?.statusCode === 400,
+  );
+  const first = await store.createOrderFromAcceptedQuote(chatId, quote.id, {
+    idempotencyKey: key, acceptanceEvidence: evidence,
+  }, actor);
+  assert.equal(first.replayed, false);
+  assert.equal(first.order.source_type, 'B2B_QUOTE');
+  assert.equal(first.order.source_quote_id, quote.id);
+  assert.equal(first.order.customer_id, customer.id);
+  assert.ok((await store.getOrders(chatId)).some(order => order.server_order_id === first.order.server_order_id),
+    'converted seller Order must appear in the canonical Orders projection');
+  const convertedQuote = await store.getQuote(chatId, quote.id);
+  assert.equal(convertedQuote.orderConversion.orderId, first.order.server_order_id);
+  const quoteUi = readFileSync(new URL('../app/src/b2b/quotes.js', import.meta.url), 'utf8');
+  assert.match(quoteUi, /quote\.orderConversion\?\.orderId/);
+  assert.equal(first.order.total, quote.totalMinor);
+  assert.equal(first.order.currency, quote.currency);
+  assert.equal(first.order.items.length, quote.items.length);
+  assert.equal(first.order.items[0].price, quote.items[0].unitPriceMinor);
+  assert.equal(first.order.items[0].quantity_units, quote.items[0].quantityUnits);
+  assert.equal(first.order.items[0].quantity_precision, quote.items[0].quantityPrecision);
+  assert.deepEqual(first.order.items[0].pricing_evaluation, quote.items[0].pricingEvaluation);
+  assert.equal(first.order.items[1].qty, '1.25');
+  assert.equal(first.order.items[1].quantity_units, quote.items[1].quantityUnits);
+  assert.equal(first.order.items[1].quantity_precision, 2);
+  assert.equal(first.order.items[1].price, quote.items[1].unitPriceMinor);
+  assert.equal(first.paymentState, 'UNPAID');
+
+  const payment = db.prepare('SELECT state, amount_minor, currency FROM payments WHERE id = ?').get(first.paymentId);
+  assert.equal(payment.state, 'UNPAID');
+  assert.equal(payment.amount_minor, quote.totalMinor);
+  assert.equal(payment.currency, quote.currency);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM b2b_quote_order_conversions WHERE quote_id = ?').get(quote.id).n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE server_order_id = ?').get(first.order.server_order_id).n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n, inventoryBefore);
+  assert.equal((await store.getPurchaseOrder(chatId, po.id)).id, po.id);
+
+  const replay = await store.createOrderFromAcceptedQuote(chatId, quote.id, {
+    idempotencyKey: key, acceptanceEvidence: evidence,
+  }, actor);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.order.server_order_id, first.order.server_order_id);
+  await assert.rejects(
+    () => store.createOrderFromAcceptedQuote(chatId, quote.id, {
+      idempotencyKey: key,
+      acceptanceEvidence: { ...evidence, evidenceReference: 'different-reference' },
+    }, actor),
+    error => error?.code === 'IDEMPOTENCY_KEY_CONFLICT' && error?.statusCode === 409,
+  );
+  const alternateKeyReplay = await store.createOrderFromAcceptedQuote(chatId, quote.id, {
+    idempotencyKey: 'b4-idempotency-0002', acceptanceEvidence: evidence,
+  }, actor);
+  assert.equal(alternateKeyReplay.replayed, true);
+  assert.equal(alternateKeyReplay.order.server_order_id, first.order.server_order_id);
+
+  // Concurrent retries must converge on exactly one seller Order and payment shell.
+  const concurrentQuote = await store.createQuote(chatId, {
+    customerId: customer.id, items: [{ productId: 'b4-item', quantity: 2 }],
+  }, actor);
+  await store.transitionQuote(chatId, concurrentQuote.id, 'SENT', actor);
+  await store.transitionQuote(chatId, concurrentQuote.id, 'ACCEPTED', actor);
+  const concurrentResults = await Promise.all([
+    store.createOrderFromAcceptedQuote(chatId, concurrentQuote.id, {
+      idempotencyKey: 'b4-concurrent-key-0001', acceptanceEvidence: evidence,
+    }, actor),
+    store.createOrderFromAcceptedQuote(chatId, concurrentQuote.id, {
+      idempotencyKey: 'b4-concurrent-key-0001', acceptanceEvidence: evidence,
+    }, actor),
+  ]);
+  assert.equal(concurrentResults[0].order.server_order_id, concurrentResults[1].order.server_order_id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM b2b_quote_order_conversions WHERE quote_id = ?').get(concurrentQuote.id).n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE server_order_id = ?').get(concurrentResults[0].order.server_order_id).n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments WHERE order_id = ?').get(concurrentResults[0].order.server_order_id).n, 1);
+
+  // Audit failure must roll back the Order, payment shell, and conversion row.
+  const rollbackQuote = await store.createQuote(chatId, {
+    customerId: customer.id, items: [{ productId: 'b4-item', quantity: 1 }],
+  }, actor);
+  await store.transitionQuote(chatId, rollbackQuote.id, 'SENT', actor);
+  await store.transitionQuote(chatId, rollbackQuote.id, 'ACCEPTED', actor);
+  const paymentsBeforeRollback = db.prepare('SELECT COUNT(*) AS n FROM payments').get().n;
+  const ordersBeforeRollback = db.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
+  db.exec(`
+    CREATE TRIGGER fail_b4_conversion_audit
+    BEFORE INSERT ON audit_events
+    WHEN NEW.action = 'b2b.quote.converted_to_order'
+    BEGIN SELECT RAISE(ABORT, 'forced B4 audit failure'); END;
+  `);
+  try {
+    await assert.rejects(
+      () => store.createOrderFromAcceptedQuote(chatId, rollbackQuote.id, {
+        idempotencyKey: 'b4-idempotency-rollback',
+        acceptanceEvidence: evidence,
+      }, actor),
+      /forced B4 audit failure/,
+    );
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM b2b_quote_order_conversions WHERE quote_id = ?').get(rollbackQuote.id).n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orders WHERE json_extract(order_json, '$.source_quote_id') = ?").get(rollbackQuote.id).n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments').get().n, paymentsBeforeRollback);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, ordersBeforeRollback);
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS fail_b4_conversion_audit');
+  }
+
+  // Exercise the real authenticated HTTP route, not only the store function.
+  const httpQuote = await store.createQuote(chatId, {
+    customerId: customer.id, items: [{ productId: 'b4-item', quantity: 1 }],
+  }, actor);
+  await store.transitionQuote(chatId, httpQuote.id, 'SENT', actor);
+  await store.transitionQuote(chatId, httpQuote.id, 'ACCEPTED', actor);
+  const staffUser = await store.getOrCreateUserByTelegram(`tg-b4-staff-${Date.now()}`, 'B4 Staff');
+  await store.ensureMembership(staffUser.id, chatId, 'staff');
+  const ownerSession = await store.createSession({ userId: user.id, chatId, deviceName: 'B4 owner HTTP' });
+  const staffSession = await store.createSession({ userId: staffUser.id, chatId, deviceName: 'B4 staff HTTP' });
+  const otherUser = await store.getOrCreateUserByTelegram(`tg-b4-other-${Date.now()}`, 'B4 Other Owner');
+  const otherTenant = await store.createTenantForUser({ userId: otherUser.id, sellerName: 'B4 Other Tenant', country: 'ET', currency: 'ETB' });
+  const otherSession = await store.createSession({ userId: otherUser.id, chatId: otherTenant.chatId, deviceName: 'B4 other tenant HTTP' });
+
+  const port = await new Promise((resolve, reject) => {
+    const probe = createNetServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const value = probe.address().port;
+      probe.close(error => error ? reject(error) : resolve(value));
+    });
+  });
+  serverChild = spawn(process.execPath, [path.resolve('backend/server.js')], {
+    cwd: path.resolve('.'),
+    env: {
+      ...process.env, PORT: String(port), NODE_ENV: 'test',
+      SELLIFY_DATA_DIR: tmp, SELLIFY_DB_PATH: path.join(tmp, 'test.sqlite'),
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let serverStderr = '';
+  serverChild.stderr.setEncoding('utf8');
+  serverChild.stderr.on('data', chunk => { serverStderr += chunk; });
+  let ready = false;
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    try {
+      if ((await fetch('http://127.0.0.1:' + port + '/health')).ok) {
+        ready = true;
+        break;
+      }
+    } catch {}
+    if (serverChild.exitCode !== null) throw new Error('B4 HTTP backend exited: ' + serverChild.exitCode + ' ' + serverStderr);
+    await sleep(50);
+  }
+  assert.equal(ready, true, 'B4 HTTP backend did not become ready: ' + serverStderr);
+
+  const conversionPath = '/tenants/' + encodeURIComponent(chatId)
+    + '/b2b/quotes/' + encodeURIComponent(httpQuote.id) + '/convert';
+  const acceptanceEvidence = {
+    accepted: true, evidenceType: 'customer_message',
+    evidenceReference: 'customer-email:accepted-quote-http-regression',
+  };
+  async function convert(token, key, evidence = acceptanceEvidence, tenantPath = chatId, quoteId = httpQuote.id) {
+    const response = await fetch('http://127.0.0.1:' + port
+      + '/tenants/' + encodeURIComponent(tenantPath) + '/b2b/quotes/' + encodeURIComponent(quoteId) + '/convert', {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        'Content-Type': 'application/json',
+        'Idempotency-Key': key,
+      },
+      body: JSON.stringify({ acceptanceEvidence: evidence }),
+    });
+    return { response, body: await response.json().catch(() => ({})) };
+  }
+
+  const unauthenticated = await convert(null, 'b4-http-unauth-0001');
+  assert.equal(unauthenticated.response.status, 401);
+  const forbidden = await convert(staffSession.token, 'b4-http-staff-0001');
+  assert.equal(forbidden.response.status, 403);
+  const httpInventoryBefore = db.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n;
+  const created = await convert(ownerSession.token, 'b4-http-owner-0001');
+  assert.equal(created.response.status, 201);
+  assert.equal(created.body.order.source_type, 'B2B_QUOTE');
+  assert.equal(created.body.order.source_quote_id, httpQuote.id);
+  assert.equal(created.body.paymentState, 'UNPAID');
+  assert.ok(created.body.paymentId);
+  const httpReplay = await convert(ownerSession.token, 'b4-http-owner-0001');
+  assert.equal(httpReplay.response.status, 200);
+  assert.equal(httpReplay.body.order.server_order_id, created.body.order.server_order_id);
+  const httpConflict = await convert(ownerSession.token, 'b4-http-owner-0001', {
+    ...acceptanceEvidence, evidenceReference: 'different-http-evidence',
+  });
+  assert.equal(httpConflict.response.status, 409);
+  const foreignTenant = await convert(otherSession.token, 'b4-http-foreign-0001');
+  assert.ok(foreignTenant.response.status >= 400);
+  const foreignQuote = await convert(ownerSession.token, 'b4-http-foreign-quote-0001', acceptanceEvidence, chatId, 'quote-from-another-tenant');
+  assert.equal(foreignQuote.response.status, 404);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n, httpInventoryBefore);
+  assert.equal(db.prepare('SELECT state FROM payments WHERE id = ?').get(created.body.paymentId).state, 'UNPAID');
+  assert.equal((await store.getQuote(chatId, httpQuote.id)).orderConversion.orderId, created.body.order.server_order_id);
+
+  assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 92').get()?.version, 92);
+  console.log('B4 Accepted Quote to Commerce Order Store + HTTP Regression: PASS');
+} finally {
+  if (serverChild && serverChild.exitCode === null) {
+    serverChild.kill('SIGTERM');
+    await Promise.race([once(serverChild, 'exit'), sleep(2000)]);
+  }
+  await rm(tmp, { recursive: true, force: true });
+}
