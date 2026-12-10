@@ -55,6 +55,10 @@ try {
   await store.saveCatalog(chatId, [
     { id: 'b4-item', name: 'B4 Item Revised', price: 25000, currency: 'ETB', stock: 25 },
     { id: 'b4-fractional', name: 'Bulk Grain Revised', price: 9000, currency: 'ETB', stock: 50, quantity_precision: 2, unit: 'kg' },
+    // saveCatalog replaces the tenant's Catalog snapshot; retain service fixtures
+    // so the subsequent hybrid Offering can resolve its Product and Service components.
+    { id: 'b4-installation', name: 'Installation Service Revised', price: 8000, currency: 'ETB', stock: 0, item_type: 'service', unit: 'visit' },
+    { id: 'b4-service-info', name: 'Service information Revised', price: 1000, currency: 'ETB', stock: 0, item_type: 'service', unit: 'visit' },
   ]);
   const db = store.getDatabaseForTests();
   db.prepare(`INSERT INTO orders
