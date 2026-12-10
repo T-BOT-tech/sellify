@@ -9,7 +9,6 @@ on:
       - "backend/lib/store-sqlite.js"
       - "phase0/b2b-pos-pricing-snapshot-http-regression.mjs"
       - "backend/lib/pricing-evaluator.js"
-      - "backend/lib/store-sqlite.js"
       - "phase0/b2b-volume-pricing-ui-regression.mjs"
       - ".github/workflows/b2b-volume-pricing-ui.yml"
 
