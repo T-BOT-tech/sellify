@@ -114,6 +114,10 @@ assert.match(pricing, /\/b2b\/pos-pricing\//);
 assert.match(pricing, /product_ids=/);
 assert.match(pricing, /pricingConfigRowVersion/);
 assert.match(pricing, /customerProductRules/);
+assert.match(pricing, /cachedCurrency === expectedCurrency/);
+assert.match(pricing, /snapshotRefreshAttemptedAt/);
+assert.match(pricing, /SNAPSHOT_REFRESH_BACKOFF_MS/);
+assert.match(pricing, /snapshotCacheKey\(tenantId, customerId\)/);
 assert.match(pricing, /MAX_PRODUCTS_PER_SNAPSHOT = 100/);
 assert.match(pricing, /offlineFallback/);
 assert.doesNotMatch(pricing, /\/b2b\/pricing-preview\//,
