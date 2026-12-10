@@ -72,6 +72,8 @@ try {
   assert.equal(includedLine.pricingEvaluation.status, 'INCLUDED');
   assert.equal(includedLine.pricingEvaluation.source, 'OFFERING_INCLUDED_ZERO_INCREMENTAL');
   assert.equal(includedLine.pricingEvaluation.includedComponentPolicy, 'ZERO_INCREMENTAL');
+  assert.equal(includedLine.pricingEvaluation.appliedRules[0].type, 'OFFERING_INCLUDED_ZERO_INCREMENTAL');
+  assert.equal(includedLine.pricingRuleId, null, 'standalone price rules are reference evidence, not charged line rules');
   assert.equal(includedLine.pricingEvaluation.referenceEvaluation.unitPriceMinor, 5000);
   assert.equal(includedLine.pricingEvaluation.referenceEvaluation.lineTotalMinor, 5000);
 
