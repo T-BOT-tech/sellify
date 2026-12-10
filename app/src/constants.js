@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   b2bAccounts: 'ledger_b2b_accounts',
   pricingTiers: 'ledger_pricing_tiers',
   volumeDiscounts: 'ledger_volume_discounts',
+  serverB2BPricingSnapshots: 'ledger_server_b2b_pricing_snapshots',
   stockTransactions: 'ledger_stock_transactions',
   warehouseLocations: 'ledger_warehouse_locations',
   customers: 'ledger_customers',
