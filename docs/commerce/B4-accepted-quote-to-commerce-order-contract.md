@@ -1,8 +1,8 @@
 # B4 — Accepted B2B Quote to Canonical Commerce Order
 
-Status: implemented and fully CI-verified on head `c2a4a6014c1330a72c825971d7f3d8abab378eaf`; draft PR #366 pending review; not merged or deployed  
+Status: implementation rebased onto `main`; CI rerun required on rebased head before merge; not deployed  
 Branch: `feat/b2b-quote-to-commerce-order-20261210`  
-Base: PR #365 head `61fae3469adfd7061ec8845e171902e4d77ad8e8`
+Base: `main` after PR #365 merge (`63870607aa0d18c73be7a57e77455af720690463`)
 
 ## Scope
 
@@ -61,12 +61,12 @@ Create a seller-side canonical Commerce Order from an already accepted B2B Quote
 3. **Completed:** authenticated POST conversion route uses the existing `b2b:quotes:manage` permission.
 4. **Completed:** Quotes workspace action is limited to ACCEPTED Quotes, collects explicit evidence, and displays the resulting seller Order.
 5. **Completed:** store and real HTTP regressions cover concurrency, replay/conflict, authorization, tenant isolation, rollback, and canonical Orders projection.
-6. **Completed:** targeted tests, full Sellify CI, and related security/authorization workflows passed on the recorded head. Do not merge or deploy without the next explicit release decision.
+6. **Completed on original stacked head; rerun pending after rebase:** targeted tests, full Sellify CI, and related security/authorization workflows passed on the original head. The rebased mainline head must pass the same gates before merge.
 
 ## Implementation notes
 
 - Migration 92 adds `b2b_quote_order_conversions`, enforcing one conversion per organization/Quote and one use per organization/idempotency key.
 - `createOrderFromAcceptedQuote` uses `BEGIN IMMEDIATE`, copies Quote line snapshots into the seller Order projection, creates the canonical UNPAID payment shell, records conversion lineage, and writes the conversion audit event in the same transaction.
 - The authenticated endpoint is `POST /tenants/:chatId/b2b/quotes/:quoteId/convert`; the idempotency key is accepted through the `Idempotency-Key` header.
-- The Quotes workspace exposes conversion only for ACCEPTED Quotes and collects explicit customer acceptance evidence. Client-side pricing snapshot/cache correctness is handled separately in draft PR #367; it is not part of this conversion transaction.
+- The Quotes workspace exposes conversion only for ACCEPTED Quotes and collects explicit customer acceptance evidence. Client-side pricing snapshot/cache correctness is handled separately in PR #368; it is not part of this conversion transaction.
 - The B4 regression covers Quote snapshot preservation after Catalog changes, exact fractional quantity fields, idempotency conflict/replay, concurrent retry convergence, unpaid payment linkage, inventory movement non-mutation, PO coexistence, audit-failure rollback, real HTTP route execution, authorization denial, tenant isolation, and Orders projection visibility. The B4 regression and full Sellify CI passed on head `c2a4a6014c1330a72c825971d7f3d8abab378eaf`.
