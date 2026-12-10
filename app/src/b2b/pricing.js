@@ -32,8 +32,11 @@ function snapshotCoversProducts(snapshot, catalogProducts) {
     if (!cached) return false;
     const expectedCurrency = String(product.currency || product.currencyCode || config.currencyCode || '').trim().toUpperCase();
     const cachedCurrency = String(cached.currency || snapshot.currency || '').trim().toUpperCase();
-    return Number(cached.catalogPriceMinor) === Number(product.price)
-      && String(cached.unitCode || '') === String(product.unit || '')
+    const cachedPrice = Number(cached.catalogPriceMinor);
+    const catalogPrice = Number(product.price);
+    return Number.isSafeInteger(cachedPrice) && cachedPrice >= 0
+      && Number.isSafeInteger(catalogPrice) && cachedPrice === catalogPrice
+      && String(cached.unitCode || '').trim().toLowerCase() === String(product.unit || '').trim().toLowerCase()
       && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0)
       && !!expectedCurrency && cachedCurrency === expectedCurrency;
   });
