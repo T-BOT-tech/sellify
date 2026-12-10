@@ -17,15 +17,19 @@ function snapshotCacheKey(tenantId, customerId) {
   return String(tenantId || '') + ':' + String(customerId || '');
 }
 
+function snapshotMatchesProduct(snapshot, product) {
+  const cached = (snapshot?.products || []).find(item => String(item.id) === String(product?.id || ''));
+  if (!cached) return false;
+  const expectedCurrency = String(product.currency || snapshot?.currency || '').trim().toUpperCase();
+  const cachedCurrency = String(cached.currency || snapshot?.currency || '').trim().toUpperCase();
+  return Number(cached.catalogPriceMinor) === Number(product.price)
+    && cachedCurrency === expectedCurrency
+    && String(cached.unitCode || '').trim().toLowerCase() === String(product.unit || '').trim().toLowerCase()
+    && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+}
+
 function snapshotCoversProducts(snapshot, catalogProducts) {
-  const cachedProducts = new Map((snapshot?.products || []).map(product => [String(product.id), product]));
-  return catalogProducts.every(product => {
-    const cached = cachedProducts.get(String(product?.id || ''));
-    if (!cached) return false;
-    return Number(cached.catalogPriceMinor) === Number(product.price)
-      && String(cached.unitCode || '') === String(product.unit || '')
-      && Number(cached.quantityPrecision) === Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
-  });
+  return catalogProducts.every(product => snapshotMatchesProduct(snapshot, product));
 }
 
 function persistServerSnapshots() {
@@ -98,6 +102,7 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
         const consistent = responses.every(snapshot =>
           String(snapshot.organizationId) === String(first.organizationId)
           && String(snapshot.customerId) === String(first.customerId)
+          && String(snapshot.currency || '').toUpperCase() === String(first.currency || '').toUpperCase()
           && snapshot.pricingConfigRowVersion === first.pricingConfigRowVersion
         );
         if (consistent) break;
@@ -164,6 +169,12 @@ export function effectiveUnitPrice(p, qty) {
     const account = getB2BAccountById(selectedB2BAccountId);
     if (account?.customer_id) {
       const snapshot = getServerB2BPricingSnapshot(account.customer_id);
+      if (config.sessionToken && !snapshotMatchesProduct(snapshot, p)) {
+        // Catalog price/currency/unit/precision drift invalidates the cached
+        // preview immediately; refresh in the background and use local fallback
+        // until a matching canonical snapshot is available.
+        refreshServerB2BPricingSnapshot(account.customer_id).catch(() => {});
+      }
       const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
       if (Number.isSafeInteger(serverPrice) && serverPrice >= 0) return serverPrice;
     }
