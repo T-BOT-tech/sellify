@@ -10,7 +10,9 @@ import { calculateServerPreviewUnitPrice } from './server-pricing-preview.js';
 
 const serverB2BPricingSnapshots = loadJSON(STORAGE_KEYS.serverB2BPricingSnapshots, {});
 const snapshotRequests = new Map();
+const snapshotRefreshCooldown = new Map();
 const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+const SNAPSHOT_REFRESH_COOLDOWN_MS = 30 * 1000;
 const MAX_PRODUCTS_PER_SNAPSHOT = 100;
 
 function snapshotCacheKey(tenantId, customerId) {
@@ -169,10 +171,15 @@ export function effectiveUnitPrice(p, qty) {
     const account = getB2BAccountById(selectedB2BAccountId);
     if (account?.customer_id) {
       const snapshot = getServerB2BPricingSnapshot(account.customer_id);
-      if (config.sessionToken && !snapshotMatchesProduct(snapshot, p)) {
+      const refreshKey = snapshotCacheKey(config.chatId, account.customer_id) + ':' + String(config.sessionToken || '');
+      const lastRefreshAttempt = Number(snapshotRefreshCooldown.get(refreshKey) || 0);
+      if (config.sessionToken && !snapshotMatchesProduct(snapshot, p)
+        && Date.now() - lastRefreshAttempt >= SNAPSHOT_REFRESH_COOLDOWN_MS) {
         // Catalog price/currency/unit/precision drift invalidates the cached
-        // preview immediately; refresh in the background and use local fallback
-        // until a matching canonical snapshot is available.
+        // preview immediately. Refresh at most once per customer per cooldown
+        // window; local fallback remains provisional until a matching snapshot
+        // arrives.
+        snapshotRefreshCooldown.set(refreshKey, Date.now());
         refreshServerB2BPricingSnapshot(account.customer_id).catch(() => {});
       }
       const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
