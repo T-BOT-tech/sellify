@@ -1,9 +1,12 @@
 import { applyPercentDiscount } from '../utils/money.js';
 
 export function quantityToUnits(value, precision) {
+  if (!Number.isInteger(precision) || precision < 0 || precision > 6) return null;
+  if (typeof value === 'number'
+    && (!Number.isFinite(value) || Math.abs(value) * (10 ** precision) > Number.MAX_SAFE_INTEGER)) return null;
   const text = String(value ?? '0').trim();
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(text);
-  if (!match || !Number.isInteger(precision) || precision < 0 || precision > 6) return null;
+  const match = /^(\\d+)(?:\\.(\\d+))?$/.exec(text);
+  if (!match) return null;
   const fraction = match[2] || '';
   if (fraction.replace(/0+$/, '').length > precision) return null;
   const scale = 10n ** BigInt(precision);
@@ -30,8 +33,18 @@ export function calculateServerPreviewUnitPrice(product, quantity, snapshot) {
   if (!canonical) return null;
 
   const catalogPrice = Number(canonical.catalogPriceMinor);
-  if (!Number.isSafeInteger(catalogPrice) || catalogPrice < 0) return null;
+  if (!Number.isSafeInteger(catalogPrice) || catalogPrice < 0
+    || catalogPrice !== Number(product.price)) return null;
   const currency = String(canonical.currency || snapshot.currency || '').trim().toUpperCase();
+  const localCurrency = String(product.currency || snapshot.currency || '').trim().toUpperCase();
+  const precision = Number(canonical.quantityPrecision);
+  const localPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+  const unitCode = String(canonical.unitCode || '').trim().toLowerCase();
+  const localUnitCode = String(product.unit || product.unitCode || '').trim().toLowerCase();
+  if (!currency || localCurrency !== currency
+    || !Number.isInteger(precision) || precision < 0 || precision > 6
+    || localPrecision !== precision
+    || (localUnitCode && localUnitCode !== unitCode)) return null;
   const now = Date.now();
 
   const customerRule = (snapshot.customerProductRules || []).find(rule => {
@@ -48,7 +61,6 @@ export function calculateServerPreviewUnitPrice(product, quantity, snapshot) {
   }
   if (!snapshot.volumeDiscountsEnabled) return price;
 
-  const precision = Number(canonical.quantityPrecision);
   const quantityUnits = quantityToUnits(quantity || 0, precision);
   if (quantityUnits == null) return price;
   const unitCode = String(canonical.unitCode || '').trim().toLowerCase();
