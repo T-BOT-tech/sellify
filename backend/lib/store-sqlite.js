@@ -5672,7 +5672,12 @@ export async function getPosPricingSnapshot(chatId, customerId, productIds = [])
     WHERE organization_id = ? AND status = 'active' AND product_id IN (${placeholders})
     ORDER BY min_qty_units DESC, display_order, id
   `).all(String(organizationId), ...ids)
-    .map(volumeDiscountRuleFromRow)
+    .map(row => ({
+      ...volumeDiscountRuleFromRow(row),
+      // Keep exact quantity thresholds lossless across JSON. The shared
+      // display mapper uses Number for legacy UI compatibility.
+      minQtyUnits: row.min_qty_units == null ? null : String(row.min_qty_units),
+    }))
     .filter(rule => rule.productId && rule.unitCode === unitByProduct.get(rule.productId));
 
   return {
