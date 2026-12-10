@@ -55,6 +55,8 @@ export function renderOrderAccountSelect() {
   if (!isWholesaleEnabled() || b2bAccounts.length === 0) {
     sel.style.display = 'none';
     setSelectedB2BAccountId(null);
+    const status = document.getElementById('b2bPricingSnapshotStatus');
+    if (status) status.textContent = '';
     return;
   }
   sel.style.display = 'block';
