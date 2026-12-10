@@ -57,6 +57,11 @@ export function createOfferingStore(dependencies) {
   function normalizeOfferingDefinition(chatId, input) {
     const name = requiredText(input.name, 'Offering name', 200);
     const description = optionalText(input.description, 4000);
+    const includedComponentPolicy = input.includedComponentPolicy == null || input.includedComponentPolicy === ''
+      ? null : String(input.includedComponentPolicy).trim().toUpperCase();
+    if (includedComponentPolicy != null && includedComponentPolicy !== 'ZERO_INCREMENTAL') {
+      throw offeringError('Unsupported included-component pricing policy', 400, 'OFFERING_INCLUDED_POLICY_INVALID');
+    }
     const componentInputs = Array.isArray(input.components) ? input.components : null;
     if (!componentInputs || componentInputs.length < 1 || componentInputs.length > 100) {
       throw offeringError('Offering must contain between 1 and 100 components', 400, 'OFFERING_COMPONENTS_REQUIRED');
@@ -236,7 +241,7 @@ export function createOfferingStore(dependencies) {
       }
     }
 
-    return { name, description, groups, components };
+    return { name, description, groups, components, includedComponentPolicy };
   }
 
   function insertOfferingDefinition(versionId, definition) {
@@ -373,6 +378,7 @@ export function createOfferingStore(dependencies) {
         status: versionRow.status,
         name: versionRow.name,
         description: versionRow.description,
+        includedComponentPolicy: versionRow.included_component_policy || null,
         recordVersion: Number(versionRow.record_version || 1),
         publishedAt: versionRow.published_at,
         createdAt: versionRow.created_at,
@@ -431,6 +437,7 @@ export function createOfferingStore(dependencies) {
     const payload = {
       name: input.name,
       description: input.description,
+      includedComponentPolicy: input.includedComponentPolicy ?? null,
       components: input.components,
       groups: input.groups || [],
     };
@@ -459,10 +466,10 @@ export function createOfferingStore(dependencies) {
         db.prepare(`
           INSERT INTO offering_versions
             (id, offering_id, organization_id, chat_id, version_number, status,
-             name, description, record_version, created_by_user_id, updated_by_user_id,
+             name, description, included_component_policy, record_version, created_by_user_id, updated_by_user_id,
              published_by_user_id, published_at, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 1, 'DRAFT', ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
-        `).run(versionId, offeringId, organizationId, String(chatId), definition.name, definition.description, String(actorId), String(actorId), now, now);
+          VALUES (?, ?, ?, ?, 1, 'DRAFT', ?, ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
+        `).run(versionId, offeringId, organizationId, String(chatId), definition.name, definition.description, definition.includedComponentPolicy, String(actorId), String(actorId), now, now);
         insertOfferingDefinition(versionId, definition);
         audit(String(chatId), 'offering.created', 'offering', offeringId, {
           versionNumber: 1,
@@ -494,6 +501,7 @@ export function createOfferingStore(dependencies) {
       expectedRecordVersion,
       name: input.name,
       description: input.description,
+      includedComponentPolicy: input.includedComponentPolicy ?? null,
       components: input.components,
       groups: input.groups || [],
     };
@@ -522,6 +530,7 @@ export function createOfferingStore(dependencies) {
         const definition = normalizeOfferingDefinition(chatId, {
           name: input.name ?? version.name,
           description: input.description ?? version.description,
+          includedComponentPolicy: input.includedComponentPolicy ?? version.included_component_policy,
           components: input.components,
           groups: input.groups || [],
         });
@@ -531,10 +540,10 @@ export function createOfferingStore(dependencies) {
         const now = nowIso();
         db.prepare(`
           UPDATE offering_versions
-          SET name = ?, description = ?, record_version = record_version + 1,
+          SET name = ?, description = ?, included_component_policy = ?, record_version = record_version + 1,
               updated_by_user_id = ?, updated_at = ?
           WHERE id = ? AND status = 'DRAFT' AND record_version = ?
-        `).run(definition.name, definition.description, String(actorId), now, version.id, expectedRecordVersion);
+        `).run(definition.name, definition.description, definition.includedComponentPolicy, String(actorId), now, version.id, expectedRecordVersion);
         db.prepare(`
           UPDATE offerings
           SET updated_by_user_id = ?, updated_at = ?, row_version = row_version + 1
@@ -594,11 +603,11 @@ export function createOfferingStore(dependencies) {
         db.prepare(`
           INSERT INTO offering_versions
             (id, offering_id, organization_id, chat_id, version_number, status,
-             name, description, record_version, created_by_user_id, updated_by_user_id,
+             name, description, included_component_policy, record_version, created_by_user_id, updated_by_user_id,
              published_by_user_id, published_at, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
+          VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
         `).run(versionId, String(offeringId), String(organizationId), String(chatId), versionNumber,
-          source.name, source.description, String(actorId), String(actorId), now, now);
+          source.name, source.description, source.included_component_policy || null, String(actorId), String(actorId), now, now);
 
         const groups = db.prepare(
           'SELECT * FROM offering_component_groups WHERE offering_version_id = ?'
