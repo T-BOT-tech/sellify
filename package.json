@@ -20,6 +20,7 @@
     "phase11.2:payment-test": "node phase0/phase11.2-payment-regression.mjs",
     "phase11.2:provider-test": "node phase0/phase11.2-provider-regression.mjs",
     "phase11.3:b2b-test": "node phase0/phase11.3-b2b-custom-pricing-regression.mjs",
+    "test:b2b-volume-pricing-ui": "node phase0/b2b-volume-pricing-ui-regression.mjs",
     "phase11.3:quotes-test": "node phase0/phase11.3-b2b-quotes-regression.mjs",
     "phase11.3:po-test": "node phase0/phase11.3-b2b-po-approval-regression.mjs",
     "phase11.3:credit-test": "node phase0/phase11.3-b2b-credit-terms-regression.mjs",
