@@ -5997,9 +5997,27 @@ function quoteFromRow(row, items = []) {
     validUntil: row.valid_until, notes: row.notes || '', terms: row.terms || '',
     createdByUserId: row.created_by_user_id, sentAt: row.sent_at, acceptedAt: row.accepted_at,
     rejectedAt: row.rejected_at, cancelledAt: row.cancelled_at, createdAt: row.created_at, updatedAt: row.updated_at,
-    items: items.map(item => ({ id: item.id, quoteId: item.quote_id, productId: item.product_id,
-      description: item.description || '', quantity: Number(item.quantity), unitPriceMinor: Number(item.unit_price_minor),
-      currency: normaliseCurrency(item.currency, row.currency), lineTotalMinor: Number(item.line_total_minor), pricingRuleId: item.pricing_rule_id || null, pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at }))
+    items: items.map(item => {
+      const quantityPrecision = Number(item.quantity_precision || 0);
+      const quantityUnits = Number(item.quantity_units ?? item.quantity);
+      return {
+        id: item.id, quoteId: item.quote_id, productId: item.product_id,
+        description: item.description || '',
+        quantity: quantityUnitsToNumber(quantityUnits, quantityPrecision),
+        quantityText: formatQuantityUnits(quantityUnits, quantityPrecision),
+        quantityUnits: String(quantityUnits), quantityPrecision,
+        unitCode: item.unit_code || '', catalogItemType: item.catalog_item_type || 'product',
+        offeringSelectionId: item.offering_selection_id || null, offeringId: item.offering_id || null,
+        offeringVersionId: item.offering_version_id || null,
+        offeringVersionNumber: item.offering_version_number == null ? null : Number(item.offering_version_number),
+        offeringComponentKey: item.offering_component_key || null,
+        priceTreatment: item.price_treatment || 'CHARGEABLE',
+        unitPriceMinor: Number(item.unit_price_minor),
+        currency: normaliseCurrency(item.currency, row.currency), lineTotalMinor: Number(item.line_total_minor),
+        pricingRuleId: item.pricing_rule_id || null,
+        pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at,
+      };
+    })
   };
 }
 
@@ -6195,13 +6213,26 @@ function purchaseOrderFromRow(row, items = []) {
     cancelledAt: row.cancelled_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    items: items.map(item => ({
-      id: item.id, purchaseOrderId: item.purchase_order_id, productId: item.product_id,
-      description: item.description || '', quantity: Number(item.quantity),
-      unitPriceMinor: Number(item.unit_price_minor), currency: normaliseCurrency(item.currency, row.currency),
-      lineTotalMinor: Number(item.line_total_minor), quoteItemId: item.quote_item_id || null,
-      pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at,
-    })),
+    items: items.map(item => {
+      const quantityPrecision = Number(item.quantity_precision || 0);
+      const quantityUnits = Number(item.quantity_units ?? item.quantity);
+      return {
+        id: item.id, purchaseOrderId: item.purchase_order_id, productId: item.product_id,
+        description: item.description || '',
+        quantity: quantityUnitsToNumber(quantityUnits, quantityPrecision),
+        quantityText: formatQuantityUnits(quantityUnits, quantityPrecision),
+        quantityUnits: String(quantityUnits), quantityPrecision,
+        unitCode: item.unit_code || '', catalogItemType: item.catalog_item_type || 'product',
+        offeringSelectionId: item.offering_selection_id || null, offeringId: item.offering_id || null,
+        offeringVersionId: item.offering_version_id || null,
+        offeringVersionNumber: item.offering_version_number == null ? null : Number(item.offering_version_number),
+        offeringComponentKey: item.offering_component_key || null,
+        priceTreatment: item.price_treatment || 'CHARGEABLE',
+        unitPriceMinor: Number(item.unit_price_minor), currency: normaliseCurrency(item.currency, row.currency),
+        lineTotalMinor: Number(item.line_total_minor), quoteItemId: item.quote_item_id || null,
+        pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at,
+      };
+    }),
   };
 }
 
