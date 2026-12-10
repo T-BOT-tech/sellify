@@ -6186,6 +6186,7 @@ async function resolveOfferingSelectionForQuote(chatId, selection) {
         offeringName: String(version.name || offering.name || ''),
         offeringDescription: String(version.description || offering.description || ''),
         priceTreatment: String(component.priceTreatment || 'CHARGEABLE').toUpperCase(),
+        includedComponentPolicy: version.includedComponentPolicy || null,
         catalogItemType: String(component.itemType || 'product').toLowerCase(),
         unitCode: String(component.unit || '').trim(),
         quantityPrecision: precision,
@@ -6270,10 +6271,16 @@ export async function createQuote(chatId, input = {}, actor = null) {
         });
       }
       const priceTreatment = offering?.priceTreatment || 'CHARGEABLE';
-      if (priceTreatment === 'INCLUDED') {
-        throw Object.assign(new Error('Included Offering components require an explicit server-side package pricing rule'), {
+      if (priceTreatment === 'INCLUDED'
+        && offering?.includedComponentPolicy !== 'ZERO_INCREMENTAL') {
+        throw Object.assign(new Error('Included Offering components require an explicit server-side inclusion policy'), {
           statusCode: 409, code: 'OFFERING_PRICE_PENDING',
-          details: { offeringId: offering.offeringId, offeringVersionNumber: offering.offeringVersionNumber, componentKey: offering.componentKey },
+          details: {
+            offeringId: offering.offeringId,
+            offeringVersionNumber: offering.offeringVersionNumber,
+            componentKey: offering.componentKey,
+            requiredPolicy: 'ZERO_INCREMENTAL',
+          },
         });
       }
 
@@ -6295,7 +6302,7 @@ export async function createQuote(chatId, input = {}, actor = null) {
             AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
           LIMIT 1
         `).get(organizationId, customerId, productId, pricingAt, pricingAt);
-        evaluation = evaluatePrice({
+        const standaloneEvaluation = evaluatePrice({
           profile: 'QUOTE',
           catalogPriceMinor: Number(productRow.price_minor),
           currency: productCurrency,
@@ -6312,6 +6319,17 @@ export async function createQuote(chatId, input = {}, actor = null) {
           volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
           volumeDiscountRules,
         });
+        evaluation = priceTreatment === 'INCLUDED'
+          ? {
+            schemaVersion: 1, status: 'INCLUDED', profile: 'QUOTE',
+            source: 'OFFERING_INCLUDED_ZERO_INCREMENTAL',
+            includedComponentPolicy: offering.includedComponentPolicy,
+            currency, evaluatedAt: pricingAt, quantity: quantityText, quantityPrecision,
+            unitPriceMinor: 0, lineTotalMinor: 0,
+            appliedRules: standaloneEvaluation.appliedRules || [],
+            referenceEvaluation: standaloneEvaluation,
+          }
+          : standaloneEvaluation;
       }
 
       items.push({
