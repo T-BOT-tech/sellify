@@ -6054,6 +6054,16 @@ function nextQuoteNumber(organizationId) {
   return `Q-${String(Number(row?.count || 0) + 1).padStart(6, '0')}`;
 }
 
+function parseOfferingSelectionQuantity(value, precision, componentKey) {
+  try {
+    return parseQuantityUnits(value, precision, { label: componentKey + ' quantity' });
+  } catch (error) {
+    throw Object.assign(new Error(error.message || 'Offering component quantity is invalid'), {
+      statusCode: 400, code: 'OFFERING_COMPONENT_QUANTITY_INVALID', details: { componentKey },
+    });
+  }
+}
+
 async function resolveOfferingSelectionForQuote(chatId, selection) {
   const offeringId = String(selection?.offeringId ?? selection?.offering_id ?? '').trim();
   if (!offeringId) throw Object.assign(new Error('offeringId is required'), { statusCode: 400, code: 'OFFERING_ID_REQUIRED' });
@@ -6124,7 +6134,7 @@ async function resolveOfferingSelectionForQuote(chatId, selection) {
     let quantityUnits = parseQuantityUnits(component.defaultQuantity, precision, { label: componentKey + ' default quantity' });
     if (component.quantityMode === 'SELECTABLE') {
       const requestedQuantity = supplied?.quantity ?? supplied?.qty ?? component.defaultQuantity;
-      quantityUnits = parseQuantityUnits(requestedQuantity, precision, { label: componentKey + ' quantity' });
+      quantityUnits = parseOfferingSelectionQuantity(requestedQuantity, precision, componentKey);
       const minUnits = parseQuantityUnits(component.minQuantity, precision, { label: componentKey + ' minimum quantity' });
       const maxUnits = parseQuantityUnits(component.maxQuantity, precision, { label: componentKey + ' maximum quantity' });
       const stepUnits = parseQuantityUnits(component.quantityStep, precision, { label: componentKey + ' quantity step' });
@@ -6136,7 +6146,7 @@ async function resolveOfferingSelectionForQuote(chatId, selection) {
         });
       }
     } else if (supplied?.quantity != null || supplied?.qty != null) {
-      const requestedUnits = parseQuantityUnits(supplied.quantity ?? supplied.qty, precision, { label: componentKey + ' fixed quantity' });
+      const requestedUnits = parseOfferingSelectionQuantity(supplied.quantity ?? supplied.qty, precision, componentKey);
       if (requestedUnits !== quantityUnits) {
         throw Object.assign(new Error('Fixed Offering component quantity cannot be changed'), {
           statusCode: 409, code: 'OFFERING_COMPONENT_QUANTITY_FIXED',
@@ -6221,7 +6231,14 @@ export async function createQuote(chatId, input = {}, actor = null) {
       const quantityPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
       const unitCode = String(product.unit || '').trim();
       const catalogItemType = String(product.item_type || 'product').toLowerCase();
-      const quantityUnits = parseQuantityUnits(raw.quantity ?? raw.qty, quantityPrecision, { label: 'Quote item quantity' });
+      let quantityUnits;
+      try {
+        quantityUnits = parseQuantityUnits(raw.quantity ?? raw.qty, quantityPrecision, { label: 'Quote item quantity' });
+      } catch (error) {
+        throw Object.assign(new Error(error.message || 'Quote item quantity is invalid'), {
+          statusCode: 400, code: 'INVALID_QUOTE_ITEM',
+        });
+      }
       const quantityText = formatQuantityUnits(quantityUnits, quantityPrecision);
       const quantity = quantityUnitsToNumber(quantityUnits, quantityPrecision);
       const offering = raw._offering || null;
