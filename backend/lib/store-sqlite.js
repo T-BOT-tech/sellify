@@ -6581,8 +6581,20 @@ export async function createPurchaseOrder(chatId, input = {}, actor = null) {
       id, organizationId, quote.customerId, quote.id, poNumber, quote.currency, quote.subtotalMinor, quote.totalMinor,
       buyerReference, String(input.notes || ''), actor?.userId || null, now, now
     );
-    const stmt = db.prepare(`INSERT INTO purchase_order_items (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, quote_item_id, pricing_evaluation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const item of quote.items) stmt.run(crypto.randomUUID(), id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.id, JSON.stringify(item.pricingEvaluation || {}), now);
+    const stmt = db.prepare(`INSERT INTO purchase_order_items
+      (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency,
+       line_total_minor, quote_item_id, pricing_evaluation_json, quantity_units, quantity_precision,
+       unit_code, catalog_item_type, offering_selection_id, offering_id, offering_version_id,
+       offering_version_number, offering_component_key, price_treatment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const item of quote.items) stmt.run(
+      crypto.randomUUID(), id, item.productId, item.description, item.quantity, item.unitPriceMinor,
+      item.currency, item.lineTotalMinor, item.id, JSON.stringify(item.pricingEvaluation || {}),
+      Number(item.quantityUnits), Number(item.quantityPrecision || 0), item.unitCode || '',
+      item.catalogItemType || 'product', item.offeringSelectionId, item.offeringId,
+      item.offeringVersionId, item.offeringVersionNumber, item.offeringComponentKey,
+      item.priceTreatment || 'CHARGEABLE', now,
+    );
     audit(String(chatId), 'b2b.purchase-order.created', 'purchase_order', id, { poNumber, quoteId, customerId: quote.customerId, totalMinor: quote.totalMinor, currency: quote.currency, sourceType: 'B2B_QUOTE' }, { organizationId, actorId: actor?.userId || null });
     if (ownsTransaction) db.exec('COMMIT');
     return getPurchaseOrderByIdSync(organizationId, id);
@@ -6946,8 +6958,16 @@ export async function createPurchaseOrderFromProcurementAward(chatId, input = {}
     db.prepare(`INSERT INTO purchase_orders (id, organization_id, customer_id, quote_id, procurement_award_id, supplier_organization_id, source_type, po_number, currency, status, subtotal_minor, total_minor, buyer_reference, notes, rejection_reason, created_by_user_id, created_at, updated_at) VALUES (?, ?, NULL, NULL, ?, ?, 'PROCUREMENT_AWARD', ?, ?, 'DRAFT', ?, ?, ?, ?, '', ?, ?, ?)`).run(
       id, organizationId, awardId, supplierOrganizationId, poNumber, currency, subtotalMinor, subtotalMinor, buyerReference, notes, actorId, now, now
     );
-    const stmt = db.prepare(`INSERT INTO purchase_order_items (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, quote_item_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`);
-    for (const item of lines) stmt.run(crypto.randomUUID(), id, String(item.product_id), String(item.rfq_description || item.product_id), Number(item.awarded_quantity), Number(item.unit_price_minor), normaliseCurrency(item.currency, currency), Number(item.awarded_total_minor), now);
+    const stmt = db.prepare(`INSERT INTO purchase_order_items
+      (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency,
+       line_total_minor, quote_item_id, quantity_units, quantity_precision, unit_code,
+       catalog_item_type, price_treatment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, '', 'product', 'CHARGEABLE', ?)`);
+    for (const item of lines) stmt.run(
+      crypto.randomUUID(), id, String(item.product_id), String(item.rfq_description || item.product_id),
+      Number(item.awarded_quantity), Number(item.unit_price_minor), normaliseCurrency(item.currency, currency),
+      Number(item.awarded_total_minor), Number(item.awarded_quantity), now,
+    );
     audit(String(chatId), 'b2b.purchase-order.created', 'purchase_order', id, { poNumber, procurementAwardId: awardId, supplierOrganizationId, totalMinor: subtotalMinor, currency, sourceType: 'PROCUREMENT_AWARD' }, { organizationId, actorId });
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
