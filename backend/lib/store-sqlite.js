@@ -4027,6 +4027,30 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(91, nowIso());
   }
 
+  // B4 — one-to-one, idempotent seller Order conversion from an accepted B2B Quote.
+  if (!applied.includes(92)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS b2b_quote_order_conversions (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE RESTRICT,
+        order_id TEXT NOT NULL UNIQUE REFERENCES orders(server_order_id) ON DELETE RESTRICT,
+        idempotency_key TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        evidence_type TEXT NOT NULL,
+        evidence_reference TEXT NOT NULL,
+        accepted_at TEXT NOT NULL,
+        created_by_user_id TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE (organization_id, quote_id),
+        UNIQUE (organization_id, idempotency_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_b2b_quote_order_conversions_order
+        ON b2b_quote_order_conversions (organization_id, order_id);
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(92, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -5994,8 +6018,12 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
 
 function quoteFromRow(row, items = []) {
   if (!row) return null;
+  const conversion = db.prepare(
+    'SELECT order_id, created_at FROM b2b_quote_order_conversions WHERE organization_id = ? AND quote_id = ?'
+  ).get(String(row.organization_id), String(row.id));
   return {
     id: row.id, organizationId: row.organization_id, customerId: row.customer_id,
+    orderConversion: conversion ? { orderId: conversion.order_id, createdAt: conversion.created_at } : null,
     quoteNumber: row.quote_number, currency: normaliseCurrency(row.currency, 'ETB'),
     status: row.status, subtotalMinor: Number(row.subtotal_minor), totalMinor: Number(row.total_minor),
     validUntil: row.valid_until, notes: row.notes || '', terms: row.terms || '',
@@ -6578,6 +6606,153 @@ export async function updateCreditTerms(chatId, creditId, input = {}, actor = nu
 export async function getPurchaseOrder(chatId, poId) {
   const organizationId = await tenantOrganizationId(chatId);
   return getPurchaseOrderByIdSync(organizationId, poId);
+}
+
+
+/**
+ * Create the seller-side canonical Commerce Order from an already accepted
+ * B2B Quote. Quote snapshots are copied verbatim; current Catalog, Offering,
+ * and Pricing state is deliberately not consulted or re-evaluated.
+ */
+export async function createOrderFromAcceptedQuote(chatId, quoteId, input = {}, actor = null) {
+  ensureDatabase();
+  const key = String(chatId);
+  const organizationId = await tenantOrganizationId(key);
+  const normalizedQuoteId = String(quoteId || '').trim();
+  if (!normalizedQuoteId) throw Object.assign(new Error('Quote ID is required'), { statusCode: 400, code: 'QUOTE_ID_REQUIRED' });
+
+  const accepted = input?.acceptanceEvidence ?? input?.acceptance_evidence ?? {};
+  const evidenceAccepted = accepted?.accepted === true;
+  const evidenceType = String(accepted?.evidenceType ?? accepted?.evidence_type ?? '').trim().toLowerCase();
+  const evidenceReference = String(accepted?.evidenceReference ?? accepted?.evidence_reference ?? '').trim();
+  const allowedEvidenceTypes = new Set(['customer_message', 'telegram_confirmation', 'recorded_verbal_consent', 'signed_confirmation']);
+  if (!evidenceAccepted || !allowedEvidenceTypes.has(evidenceType)
+    || evidenceReference.length < 3 || evidenceReference.length > 200) {
+    throw Object.assign(new Error('Explicit customer acceptance evidence is required'), { statusCode: 400, code: 'QUOTE_ACCEPTANCE_EVIDENCE_REQUIRED' });
+  }
+
+  const idempotencyKey = String(input.idempotencyKey ?? input.idempotency_key ?? '').trim();
+  if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {
+    throw Object.assign(new Error('Idempotency-Key must contain 8-128 characters'), { statusCode: 400, code: 'IDEMPOTENCY_KEY_INVALID' });
+  }
+  const requestIdentity = {
+    quoteId: normalizedQuoteId,
+    accepted: true,
+    evidenceType,
+    evidenceReference,
+  };
+  const requestHash = crypto.createHash('sha256').update(JSON.stringify(requestIdentity)).digest('hex');
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const keyReplay = db.prepare(
+      'SELECT * FROM b2b_quote_order_conversions WHERE organization_id = ? AND idempotency_key = ?'
+    ).get(organizationId, idempotencyKey);
+    if (keyReplay) {
+      if (keyReplay.request_hash !== requestHash || keyReplay.quote_id !== normalizedQuoteId) {
+        throw Object.assign(new Error('Idempotency key was already used with a different conversion request'), { statusCode: 409, code: 'IDEMPOTENCY_KEY_CONFLICT' });
+      }
+      const replayRow = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?')
+        .get(key, keyReplay.order_id);
+      if (!replayRow) throw Object.assign(new Error('Converted Order record is missing'), { statusCode: 500, code: 'QUOTE_CONVERSION_ORDER_MISSING' });
+      const payment = db.prepare('SELECT id, state FROM payments WHERE organization_id = ? AND order_id = ? LIMIT 1')
+        .get(organizationId, keyReplay.order_id);
+      db.exec('COMMIT');
+      return { order: orderFromRow({ order_json: replayRow.order_json }), paymentId: payment?.id || null, paymentState: payment?.state || 'UNPAID', conversionId: keyReplay.id, replayed: true };
+    }
+
+    const quote = getQuoteByIdSync(organizationId, normalizedQuoteId);
+    if (!quote) throw Object.assign(new Error('Quote not found'), { statusCode: 404, code: 'QUOTE_NOT_FOUND' });
+    if (quote.status !== 'ACCEPTED') throw Object.assign(new Error('Only accepted quotes can become seller Orders'), { statusCode: 409, code: 'QUOTE_NOT_ACCEPTED' });
+    assertQuoteCustomer(organizationId, quote.customerId);
+
+    const existing = db.prepare(
+      'SELECT * FROM b2b_quote_order_conversions WHERE organization_id = ? AND quote_id = ?'
+    ).get(organizationId, normalizedQuoteId);
+    if (existing) {
+      if (existing.request_hash !== requestHash) {
+        throw Object.assign(new Error('This Quote has already been converted using different acceptance evidence'), { statusCode: 409, code: 'QUOTE_ALREADY_CONVERTED' });
+      }
+      const existingRow = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?')
+        .get(key, existing.order_id);
+      if (!existingRow) throw Object.assign(new Error('Converted Order record is missing'), { statusCode: 500, code: 'QUOTE_CONVERSION_ORDER_MISSING' });
+      const payment = db.prepare('SELECT id, state FROM payments WHERE organization_id = ? AND order_id = ? LIMIT 1')
+        .get(organizationId, existing.order_id);
+      db.exec('COMMIT');
+      return { order: orderFromRow({ order_json: existingRow.order_json }), paymentId: payment?.id || null, paymentState: payment?.state || 'UNPAID', conversionId: existing.id, replayed: true };
+    }
+
+    const now = nowIso();
+    const orderId = crypto.randomUUID();
+    const localId = 'b2b-quote-' + normalizedQuoteId;
+    const items = quote.items.map(item => ({
+      id: String(item.id),
+      product_id: String(item.productId),
+      name: String(item.description || ''),
+      description: String(item.description || ''),
+      qty: String(item.quantityText || item.quantity),
+      price: Number(item.unitPriceMinor),
+      currency: normaliseCurrency(item.currency, quote.currency),
+      quantity_precision: Number(item.quantityPrecision || 0),
+      quantity_units: String(item.quantityUnits ?? item.quantity),
+      unit: String(item.unitCode || ''),
+      line_total_minor: Number(item.lineTotalMinor),
+      catalog_item_type: String(item.catalogItemType || 'product'),
+      price_treatment: String(item.priceTreatment || 'CHARGEABLE'),
+      pricing_rule_id: item.pricingRuleId || null,
+      pricing_evaluation: item.pricingEvaluation || {},
+      offering_selection_id: item.offeringSelectionId || null,
+      offering_id: item.offeringId || null,
+      offering_version_id: item.offeringVersionId || null,
+      offering_version_number: item.offeringVersionNumber ?? null,
+      offering_component_key: item.offeringComponentKey || null,
+      offering_name_snapshot: String(item.offeringName || ''),
+      offering_description_snapshot: String(item.offeringDescription || ''),
+    }));
+    const order = {
+      id: localId,
+      customer_id: quote.customerId,
+      items,
+      total: Number(quote.totalMinor),
+      subtotal_minor: Number(quote.subtotalMinor),
+      total_minor: Number(quote.totalMinor),
+      currency: normaliseCurrency(quote.currency, tenantCurrency(key)),
+      server_order_id: orderId,
+      status: 'synced',
+      synced_at: now,
+      created_at: Date.now(),
+      delivered_to_device: true,
+      is_marketplace: false,
+      marketplace_order_id: null,
+      source_type: 'B2B_QUOTE',
+      source_quote_id: quote.id,
+      source_quote_number: quote.quoteNumber,
+      acceptance_evidence: { accepted: true, evidence_type: evidenceType, evidence_reference: evidenceReference, recorded_at: now },
+      conversion: { idempotency_key: idempotencyKey, request_hash: requestHash, converted_at: now },
+    };
+
+    insertOrder(key, localId, order);
+    const paymentId = ensureCanonicalPaymentForOrder(key, order, orderId, actor);
+    if (!paymentId) throw Object.assign(new Error('Canonical payment linkage could not be created'), { statusCode: 500, code: 'QUOTE_CONVERSION_PAYMENT_LINK_FAILED' });
+    const conversionId = crypto.randomUUID();
+    db.prepare(`
+      INSERT INTO b2b_quote_order_conversions
+        (id, organization_id, quote_id, order_id, idempotency_key, request_hash,
+         evidence_type, evidence_reference, accepted_at, created_by_user_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(conversionId, organizationId, quote.id, orderId, idempotencyKey, requestHash,
+      evidenceType, evidenceReference, quote.acceptedAt || now, actor?.userId || actor?.user_id || null, now);
+    audit(key, 'b2b.quote.converted_to_order', 'order', orderId, {
+      quoteId: quote.id, quoteNumber: quote.quoteNumber, customerId: quote.customerId,
+      totalMinor: quote.totalMinor, currency: quote.currency, paymentId,
+      evidenceType, evidenceReference, conversionId,
+    }, { organizationId, actorId: actor?.userId || actor?.user_id || null, lineageType: 'B2B_QUOTE', lineageId: quote.id });
+    db.exec('COMMIT');
+    return { order, paymentId, paymentState: 'UNPAID', conversionId, replayed: false };
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export async function listPurchaseOrders(chatId, { customerId = '', status = 'all', limit = 100 } = {}) {
