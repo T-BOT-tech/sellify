@@ -51,7 +51,9 @@ jobs:
         run: npm run test:logistics-l8-l21-certification
 
   phase13_10_24:
-    runs-on: ubuntu-latest
+    # Playwright's --with-deps package set is not fully available on the
+    # newest ubuntu-latest image; pin this browser job to the stable 24.04 image.
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         node-version: [24]
