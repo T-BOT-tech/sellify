@@ -193,9 +193,9 @@ try {
     notes: 'B4 hybrid Offering conversion snapshot',
   }, actor);
   assert.equal(hybridQuote.items.length, 3);
-  const hybridProductSnapshot = hybridQuote.items.find(item => item.offering_component_key === 'main-product');
-  const hybridServiceSnapshot = hybridQuote.items.find(item => item.offering_component_key === 'installation-service');
-  const hybridInfoSnapshot = hybridQuote.items.find(item => item.offering_component_key === 'service-info');
+  const hybridProductSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'main-product');
+  const hybridServiceSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'installation-service');
+  const hybridInfoSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'service-info');
   assert.equal(hybridProductSnapshot.catalogItemType, 'product');
   assert.equal(hybridServiceSnapshot.catalogItemType, 'service');
   assert.equal(hybridInfoSnapshot.priceTreatment, 'DISPLAY_ONLY');
