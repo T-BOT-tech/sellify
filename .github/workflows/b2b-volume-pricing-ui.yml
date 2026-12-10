@@ -11,6 +11,7 @@ on:
       - "phase0/b2b-pos-pricing-client-cache-regression.mjs"
       - "backend/lib/pricing-evaluator.js"
       - "phase0/b2b-volume-pricing-ui-regression.mjs"
+      - "phase0/b2b-server-tier-management-ui-regression.mjs"
       - ".github/workflows/b2b-volume-pricing-ui.yml"
 
 permissions:
@@ -30,6 +31,8 @@ jobs:
         run: npm install --ignore-scripts
       - name: Run Product/unit volume pricing UI regression
         run: node phase0/b2b-volume-pricing-ui-regression.mjs
+      - name: Run server tier and canonical Customer assignment UI regression
+        run: node phase0/b2b-server-tier-management-ui-regression.mjs
       - name: Run scoped POS pricing snapshot HTTP regression
         run: node phase0/b2b-pos-pricing-snapshot-http-regression.mjs
       - name: Run POS pricing snapshot client cache regression
