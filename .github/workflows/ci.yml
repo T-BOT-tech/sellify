@@ -119,6 +119,8 @@ jobs:
 
       - name: Install root dependencies
         run: npm install --ignore-scripts
+      - name: B2B Product/unit volume pricing UI regression
+        run: npm run test:b2b-volume-pricing-ui
       - name: Install Chromium system dependencies for outbox browser runtime regression
         timeout-minutes: 20
         run: npx playwright install-deps chromium
