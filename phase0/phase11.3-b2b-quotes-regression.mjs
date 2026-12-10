@@ -21,11 +21,24 @@ const chatId = tenant.chatId;
 const customer = await store.upsertCustomer(chatId, { id: `customer-${Date.now()}`, customerType: 'business', name: 'Acme Ltd' });
 await store.saveCatalog(chatId, [
   { id: 'cement', name: 'Cement', price: 12500, currency: 'ETB', stock: 100 },
-  { id: 'future-cement', name: 'Future Cement', price: 13000, currency: 'ETB', stock: 100 },
+  { id: 'future-cement', name: 'Future Cement', price: 13000, currency: 'ETB', stock: 100, unit: 'kg', quantity_precision: 2 },
   { id: 'expired-cement', name: 'Expired Cement', price: 14000, currency: 'ETB', stock: 100 },
   { id: 'bounded-cement', name: 'Bounded Cement', price: 15000, currency: 'ETB', stock: 100 },
+  { id: 'fixed-volume-cement', name: 'Fixed Volume Cement', price: 15000, currency: 'ETB', stock: 100, unit: 'kg', quantity_precision: 2 },
 ]);
 const rule = await store.upsertCustomerPricing(chatId, { customerId: customer.id, productId: 'cement', priceMinor: 11000, currency: 'ETB' }, { userId: user.id });
+
+const pricingConfig = await store.getB2BPricingConfiguration(chatId);
+await store.upsertB2BPricingConfiguration(chatId, {
+  expectedVersion: pricingConfig.rowVersion,
+  volumeDiscountsEnabled: true,
+  pricingTiers: [{ id: 'wholesale-10', name: 'Wholesale 10%', discountPct: 10, status: 'active', displayOrder: 0 }],
+  customerTierAssignments: [{ customerId: customer.id, pricingTierId: 'wholesale-10' }],
+  volumeDiscountRules: [
+    { id: 'future-volume-10', productId: 'future-cement', unitCode: 'kg', minQty: '10', quantityPrecision: 2, ruleType: 'PERCENT_DISCOUNT', discountPct: 5, status: 'active', displayOrder: 0 },
+    { id: 'fixed-volume-5', productId: 'fixed-volume-cement', unitCode: 'kg', minQty: '5', quantityPrecision: 2, ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 9000, status: 'active', displayOrder: 0 },
+  ],
+}, { userId: user.id });
 
 const quote = await store.createQuote(chatId, {
   customerId: customer.id,
@@ -39,6 +52,8 @@ assert.equal(quote.subtotalMinor, 33000);
 assert.equal(quote.totalMinor, 33000);
 assert.equal(quote.items[0].unitPriceMinor, 11000);
 assert.equal(quote.items[0].pricingRuleId, rule.id);
+assert.equal(quote.items[0].pricingEvaluation.source, 'CUSTOMER_PRODUCT_FIXED');
+assert.equal(quote.items[0].pricingEvaluation.appliedRules[0].id, rule.id);
 
 // Caller-supplied prices in either supported legacy spelling are untrusted.
 // The canonical customer price must win even when supplied values undercut it.
@@ -79,8 +94,28 @@ const windowQuote = await store.createQuote(chatId, {
     { productId: 'bounded-cement', quantity: 1 },
   ],
 }, { userId: user.id });
-assert.deepEqual(windowQuote.items.map(item => item.unitPriceMinor), [13000, 14000, 7000]);
+assert.deepEqual(windowQuote.items.map(item => item.unitPriceMinor), [11700, 12600, 7000]);
+assert.deepEqual(windowQuote.items.map(item => item.pricingEvaluation.source), ['B2B_TIER', 'B2B_TIER', 'CUSTOMER_PRODUCT_FIXED']);
 assert.deepEqual(windowQuote.items.map(item => item.pricingRuleId), [null, null, boundedRule.id]);
+
+const volumeQuote = await store.createQuote(chatId, {
+  customerId: customer.id,
+  items: [{ productId: 'future-cement', quantity: 10, unitPriceMinor: 1, discountPct: 99 }],
+}, { userId: user.id });
+assert.equal(volumeQuote.items[0].unitPriceMinor, 11115,
+  'Quote applies server tier first, then exact Product/unit volume percentage');
+assert.equal(volumeQuote.items[0].lineTotalMinor, 111150);
+assert.deepEqual(volumeQuote.items[0].pricingEvaluation.appliedRules.map(item => item.type), ['B2B_TIER', 'VOLUME_DISCOUNT']);
+assert.equal(volumeQuote.items[0].pricingEvaluation.appliedRules[1].id, 'future-volume-10');
+
+const fixedVolumeQuote = await store.createQuote(chatId, {
+  customerId: customer.id,
+  items: [{ productId: 'fixed-volume-cement', quantity: 5 }],
+}, { userId: user.id });
+assert.equal(fixedVolumeQuote.items[0].unitPriceMinor, 9000,
+  'fixed Product/unit volume price overrides the generic customer tier');
+assert.equal(fixedVolumeQuote.items[0].pricingEvaluation.source, 'VOLUME_FIXED_UNIT_PRICE');
+assert.deepEqual(fixedVolumeQuote.items[0].pricingEvaluation.appliedRules.map(item => item.type), ['VOLUME_FIXED_UNIT_PRICE']);
 
 await assert.rejects(
   () => store.upsertCustomerPricing(chatId, {
@@ -125,6 +160,8 @@ assert.equal(raceResults.filter(result => result.status === 'rejected').length, 
 const rejectedRace = raceResults.find(result => result.status === 'rejected');
 assert.ok(['INVALID_QUOTE_TRANSITION', 'QUOTE_STATE_CONFLICT'].includes(rejectedRace.reason?.code));
 const db = store.getDatabaseForTests();
+assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 90').get()?.version, 90);
+assert.ok(quote.items[0].pricingEvaluation, 'Quote returns persisted canonical pricing evidence');
 const raceAuditCount = db.prepare(
   "SELECT COUNT(*) AS n FROM audit_events WHERE entity_type = 'quote' AND entity_id = ? AND action = 'b2b.quote.transitioned'"
 ).get(raceQuote.id).n;
