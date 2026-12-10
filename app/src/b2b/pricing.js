@@ -19,6 +19,12 @@ function snapshotCacheKey(tenantId, customerId) {
   return String(tenantId || '') + ':' + String(customerId || '');
 }
 
+function snapshotIsFresh(snapshot) {
+  const fetchedAt = Date.parse(snapshot?.fetchedAt || '');
+  return Number.isFinite(fetchedAt) && Date.now() - fetchedAt >= 0
+    && Date.now() - fetchedAt < SNAPSHOT_TTL_MS;
+}
+
 function snapshotCoversProducts(snapshot, catalogProducts) {
   const cachedProducts = new Map((snapshot?.products || []).map(product => [String(product.id), product]));
   return catalogProducts.every(product => {
@@ -88,7 +94,9 @@ export async function refreshServerB2BPricingSnapshot(customerId, { force = fals
           }
           const snapshot = body.pricingSnapshot;
           if (!snapshot || snapshot.schemaVersion !== 1
+            || !String(snapshot.organizationId || '').trim()
             || String(snapshot.customerId) !== canonicalCustomerId
+            || !/^[A-Z]{3}$/.test(String(snapshot.currency || '').trim().toUpperCase())
             || !Number.isInteger(snapshot.pricingConfigRowVersion)
             || !Array.isArray(snapshot.products)) {
             throw new Error('Server POS pricing snapshot response is incomplete.');
@@ -183,7 +191,7 @@ export function effectiveUnitPrice(p, qty) {
     const account = getB2BAccountById(selectedB2BAccountId);
     if (account?.customer_id) {
       const snapshot = getServerB2BPricingSnapshot(account.customer_id);
-      if (snapshot && snapshotCoversProducts(snapshot, [p])) {
+      if (snapshot && snapshotIsFresh(snapshot) && snapshotCoversProducts(snapshot, [p])) {
         const serverPrice = calculateServerPreviewUnitPrice(p, qty, snapshot);
         if (Number.isSafeInteger(serverPrice) && serverPrice >= 0) return serverPrice;
       } else if (config.sessionToken) {
