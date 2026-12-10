@@ -4027,6 +4027,17 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(91, nowIso());
   }
 
+  // Phase 4D.1 — explicit server-owned policy for included Offering components.
+  // NULL preserves legacy offerings as unconfigured; Quotes fail closed until a
+  // merchant explicitly selects the supported zero-incremental-charge rule.
+  if (!applied.includes(93)) {
+    db.exec(`
+      ALTER TABLE offering_versions ADD COLUMN included_component_policy TEXT
+        CHECK (included_component_policy IS NULL OR included_component_policy IN ('ZERO_INCREMENTAL'));
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(93, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
