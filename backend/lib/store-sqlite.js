@@ -5597,6 +5597,99 @@ function volumeDiscountRuleFromRow(row) {
   };
 }
 
+export async function getPosPricingSnapshot(chatId, customerId, productIds = []) {
+  ensureDatabase();
+  const organizationId = await tenantOrganizationId(chatId);
+  const canonicalCustomerId = String(customerId || '').trim();
+  if (!canonicalCustomerId) {
+    throw Object.assign(new Error('Canonical business customer id is required'), {
+      statusCode: 400, code: 'B2B_CUSTOMER_ID_REQUIRED',
+    });
+  }
+  const customer = db.prepare(
+    'SELECT id, customer_type, status FROM customers WHERE id = ? AND organization_id = ?'
+  ).get(canonicalCustomerId, String(organizationId));
+  if (!customer) {
+    throw Object.assign(new Error('Business customer was not found in this organization'), {
+      statusCode: 404, code: 'B2B_CUSTOMER_NOT_FOUND',
+    });
+  }
+  if (String(customer.customer_type || '').toLowerCase() !== 'business'
+    || String(customer.status || '').toLowerCase() !== 'active') {
+    throw Object.assign(new Error('POS pricing requires an active canonical business customer'), {
+      statusCode: 409, code: 'B2B_CUSTOMER_BINDING_INVALID',
+    });
+  }
+  if (!Array.isArray(productIds) || productIds.length < 1 || productIds.length > 100) {
+    throw Object.assign(new Error('Provide between 1 and 100 Catalog Product ids'), {
+      statusCode: 400, code: 'POS_PRICING_PRODUCT_IDS_INVALID',
+    });
+  }
+  const ids = [...new Set(productIds.map(value => String(value || '').trim()))];
+  if (ids.some(id => !id || id.length > 128)) {
+    throw Object.assign(new Error('Catalog Product ids must be non-empty strings of at most 128 characters'), {
+      statusCode: 400, code: 'POS_PRICING_PRODUCT_IDS_INVALID',
+    });
+  }
+
+  const products = ids.map(productId => {
+    const row = assertCatalogProductForOrganization(chatId, productId, organizationId);
+    const product = parseJSON(row.product_json, {});
+    const quantityPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+    if (!Number.isInteger(quantityPrecision) || quantityPrecision < 0 || quantityPrecision > 6) {
+      throw Object.assign(new Error('Catalog Product quantity precision is invalid'), {
+        statusCode: 409, code: 'CATALOG_QUANTITY_PRECISION_INVALID',
+      });
+    }
+    return {
+      id: productId,
+      name: String(product.name || '').trim(),
+      catalogPriceMinor: Number(row.price_minor),
+      currency: normaliseCurrency(row.currency, tenantCurrency(chatId)),
+      unitCode: String(product.unit || '').trim(),
+      quantityPrecision,
+    };
+  });
+  const unitByProduct = new Map(products.map(product => [product.id, product.unitCode]));
+  const settings = db.prepare(
+    'SELECT row_version, volume_discounts_enabled FROM pricing_settings WHERE organization_id = ?'
+  ).get(String(organizationId));
+  const assignment = db.prepare(`
+    SELECT pt.* FROM customer_pricing_tier_assignments a
+    JOIN pricing_tiers pt ON pt.organization_id = a.organization_id AND pt.id = a.pricing_tier_id
+    WHERE a.organization_id = ? AND a.customer_id = ? AND pt.status = 'active'
+    LIMIT 1
+  `).get(String(organizationId), canonicalCustomerId);
+  const placeholders = ids.map(() => '?').join(', ');
+  const customerProductRules = db.prepare(`
+    SELECT * FROM customer_pricing_rules
+    WHERE organization_id = ? AND customer_id = ? AND status = 'active'
+      AND product_id IN (${placeholders})
+    ORDER BY product_id
+  `).all(String(organizationId), canonicalCustomerId, ...ids).map(customerPricingFromRow);
+  const volumeDiscountRules = db.prepare(`
+    SELECT * FROM volume_discount_rules
+    WHERE organization_id = ? AND status = 'active' AND product_id IN (${placeholders})
+    ORDER BY min_qty_units DESC, display_order, id
+  `).all(String(organizationId), ...ids)
+    .map(volumeDiscountRuleFromRow)
+    .filter(rule => rule.productId && rule.unitCode === unitByProduct.get(rule.productId));
+
+  return {
+    schemaVersion: 1,
+    organizationId: String(organizationId),
+    customerId: canonicalCustomerId,
+    currency: tenantCurrency(chatId),
+    fetchedAt: nowIso(),
+    pricingConfigRowVersion: Number(settings?.row_version || 0),
+    volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
+    customerTier: assignment ? pricingTierFromRow(assignment) : null,
+    customerProductRules,
+    volumeDiscountRules,
+    products,
+  };
+}
+
 export async function getB2BPricingConfiguration(chatId) {
   const organizationId = await tenantOrganizationId(chatId);
   const settings = db.prepare('SELECT * FROM pricing_settings WHERE organization_id = ?').get(organizationId);
