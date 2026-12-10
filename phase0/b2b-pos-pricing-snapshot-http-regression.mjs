@@ -8,6 +8,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { once } from 'node:events';
 
 const dataDir = await mkdtemp(path.join(tmpdir(), 'sellify-pos-pricing-snapshot-'));
+process.env.SELLIFY_DATA_DIR = dataDir;
+process.env.SELLIFY_DB_PATH = path.join(dataDir, 'test.sqlite');
+process.env.SELLIFY_BACKUP_DIR = path.join(dataDir, 'backups');
 const port = await new Promise((resolve, reject) => {
   const probe = createNetServer();
   probe.once('error', reject);
