@@ -5,7 +5,7 @@ export function quantityToUnits(value, precision) {
   if (typeof value === 'number'
     && (!Number.isFinite(value) || Math.abs(value) * (10 ** precision) > Number.MAX_SAFE_INTEGER)) return null;
   const text = String(value ?? '0').trim();
-  const match = /^(\\d+)(?:\\.(\\d+))?$/.exec(text);
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(text);
   if (!match) return null;
   const fraction = match[2] || '';
   if (fraction.replace(/0+$/, '').length > precision) return null;
