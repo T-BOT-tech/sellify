@@ -211,6 +211,8 @@ export async function createQuoteFromUI() {
   if (mode === 'OFFERING') {
     document.getElementById('b2bQuoteOffering').value = '';
     document.getElementById('b2bQuoteOfferingComponents').innerHTML = '';
+    document.getElementById('b2bQuoteSourceMode').value = 'CATALOG';
+    applyQuoteSourceMode();
   }
   await renderQuotes();
 }
