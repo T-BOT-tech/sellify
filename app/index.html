@@ -524,8 +524,20 @@
     <div class="sync-note">Quotes are server-authoritative B2B commercial documents. Totals and pricing are calculated by the canonical backend; this UI is only a projection and command surface.</div>
     <div class="customer-fields" style="margin-bottom:12px;">
       <select id="b2bQuoteCustomer"><option value="">Select business customer…</option></select>
-      <select id="b2bQuoteProduct"><option value="">Select product…</option></select>
-      <input id="b2bQuoteQuantity" type="number" min="1" step="1" value="1" placeholder="Quantity">
+      <select id="b2bQuoteSourceMode">
+        <option value="CATALOG">Quote Catalog item</option>
+        <option value="OFFERING" disabled>Configure from Offering</option>
+      </select>
+      <div id="b2bQuoteProductField">
+        <select id="b2bQuoteProduct"><option value="">Select product…</option></select>
+      </div>
+      <div id="b2bQuoteQuantityField">
+        <input id="b2bQuoteQuantity" type="number" min="1" step="1" value="1" placeholder="Quantity">
+      </div>
+      <div id="b2bQuoteOfferingField" style="display:none;">
+        <select id="b2bQuoteOffering"><option value="">Select published Offering…</option></select>
+      </div>
+      <div id="b2bQuoteOfferingComponents" style="display:none;grid-column:1/-1;"></div>
       <input id="b2bQuoteNotes" type="text" placeholder="Notes (optional)">
       <input id="b2bQuoteTerms" type="text" placeholder="Terms (optional)">
       <button id="b2bQuoteCreate" class="btn-secondary" type="button" style="width:auto;padding:8px 12px;">Create quote</button>

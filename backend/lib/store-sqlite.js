@@ -3951,6 +3951,82 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(90, nowIso());
   }
 
+  // Phase 23 — Offering-aware commercial quote line snapshots.
+  // Exact scaled quantity units are authoritative; the legacy quantity column
+  // remains a numeric display/compatibility projection.
+  if (!applied.includes(91)) {
+    db.exec(`
+      ALTER TABLE quote_items ADD COLUMN quantity_units INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE quote_items ADD COLUMN quantity_precision INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE quote_items ADD COLUMN unit_code TEXT NOT NULL DEFAULT '';
+      ALTER TABLE quote_items ADD COLUMN catalog_item_type TEXT NOT NULL DEFAULT 'product';
+      ALTER TABLE quote_items ADD COLUMN offering_selection_id TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_id TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_version_id TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_version_number INTEGER;
+      ALTER TABLE quote_items ADD COLUMN offering_component_key TEXT;
+      ALTER TABLE quote_items ADD COLUMN offering_name_snapshot TEXT NOT NULL DEFAULT '';
+      ALTER TABLE quote_items ADD COLUMN offering_description_snapshot TEXT NOT NULL DEFAULT '';
+      ALTER TABLE quote_items ADD COLUMN price_treatment TEXT NOT NULL DEFAULT 'CHARGEABLE';
+
+      ALTER TABLE purchase_order_items ADD COLUMN quantity_units INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchase_order_items ADD COLUMN quantity_precision INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchase_order_items ADD COLUMN unit_code TEXT NOT NULL DEFAULT '';
+      ALTER TABLE purchase_order_items ADD COLUMN catalog_item_type TEXT NOT NULL DEFAULT 'product';
+      ALTER TABLE purchase_order_items ADD COLUMN offering_selection_id TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_id TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_version_id TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_version_number INTEGER;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_component_key TEXT;
+      ALTER TABLE purchase_order_items ADD COLUMN offering_name_snapshot TEXT NOT NULL DEFAULT '';
+      ALTER TABLE purchase_order_items ADD COLUMN offering_description_snapshot TEXT NOT NULL DEFAULT '';
+      ALTER TABLE purchase_order_items ADD COLUMN price_treatment TEXT NOT NULL DEFAULT 'CHARGEABLE';
+
+      CREATE INDEX IF NOT EXISTS idx_quote_items_offering_component
+        ON quote_items (offering_id, offering_version_id, offering_component_key);
+      CREATE INDEX IF NOT EXISTS idx_purchase_order_items_offering_component
+        ON purchase_order_items (offering_id, offering_version_id, offering_component_key);
+    `);
+
+    const quoteRows = db.prepare('SELECT id, quantity, pricing_evaluation_json FROM quote_items').all();
+    const updateQuoteQuantity = db.prepare(
+      'UPDATE quote_items SET quantity_units = ?, quantity_precision = ? WHERE id = ?'
+    );
+    for (const row of quoteRows) {
+      const evaluation = parseJSON(row.pricing_evaluation_json, {});
+      let precision = Number(evaluation.quantityPrecision ?? 0);
+      let units;
+      try {
+        units = parseQuantityUnits(evaluation.quantity ?? String(row.quantity), precision, { label: 'Legacy quote quantity' });
+      } catch {
+        precision = 0;
+        units = parseQuantityUnits(String(row.quantity), precision, { label: 'Legacy quote quantity' });
+      }
+      updateQuoteQuantity.run(units, precision, String(row.id));
+    }
+
+    const purchaseOrderRows = db.prepare(
+      'SELECT id, quantity, pricing_evaluation_json FROM purchase_order_items'
+    ).all();
+    const updatePurchaseOrderQuantity = db.prepare(
+      'UPDATE purchase_order_items SET quantity_units = ?, quantity_precision = ? WHERE id = ?'
+    );
+    for (const row of purchaseOrderRows) {
+      const evaluation = parseJSON(row.pricing_evaluation_json, {});
+      let precision = Number(evaluation.quantityPrecision ?? 0);
+      let units;
+      try {
+        units = parseQuantityUnits(evaluation.quantity ?? String(row.quantity), precision, { label: 'Legacy purchase-order quantity' });
+      } catch {
+        precision = 0;
+        units = parseQuantityUnits(String(row.quantity), precision, { label: 'Legacy purchase-order quantity' });
+      }
+      updatePurchaseOrderQuantity.run(units, precision, String(row.id));
+    }
+
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(91, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -5925,9 +6001,30 @@ function quoteFromRow(row, items = []) {
     validUntil: row.valid_until, notes: row.notes || '', terms: row.terms || '',
     createdByUserId: row.created_by_user_id, sentAt: row.sent_at, acceptedAt: row.accepted_at,
     rejectedAt: row.rejected_at, cancelledAt: row.cancelled_at, createdAt: row.created_at, updatedAt: row.updated_at,
-    items: items.map(item => ({ id: item.id, quoteId: item.quote_id, productId: item.product_id,
-      description: item.description || '', quantity: Number(item.quantity), unitPriceMinor: Number(item.unit_price_minor),
-      currency: normaliseCurrency(item.currency, row.currency), lineTotalMinor: Number(item.line_total_minor), pricingRuleId: item.pricing_rule_id || null, pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at }))
+    items: items.map(item => {
+      const hasExactQuantityUnits = Number(item.quantity_units) > 0;
+      const quantityPrecision = hasExactQuantityUnits ? Number(item.quantity_precision || 0) : 0;
+      const quantityUnits = hasExactQuantityUnits ? Number(item.quantity_units) : Number(item.quantity);
+      return {
+        id: item.id, quoteId: item.quote_id, productId: item.product_id,
+        description: item.description || '',
+        quantity: quantityUnitsToNumber(quantityUnits, quantityPrecision),
+        quantityText: formatQuantityUnits(quantityUnits, quantityPrecision),
+        quantityUnits: String(quantityUnits), quantityPrecision,
+        unitCode: item.unit_code || '', catalogItemType: item.catalog_item_type || 'product',
+        offeringSelectionId: item.offering_selection_id || null, offeringId: item.offering_id || null,
+        offeringVersionId: item.offering_version_id || null,
+        offeringVersionNumber: item.offering_version_number == null ? null : Number(item.offering_version_number),
+        offeringComponentKey: item.offering_component_key || null,
+        offeringName: item.offering_name_snapshot || '',
+        offeringDescription: item.offering_description_snapshot || '',
+        priceTreatment: item.price_treatment || 'CHARGEABLE',
+        unitPriceMinor: Number(item.unit_price_minor),
+        currency: normaliseCurrency(item.currency, row.currency), lineTotalMinor: Number(item.line_total_minor),
+        pricingRuleId: item.pricing_rule_id || null,
+        pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at,
+      };
+    })
   };
 }
 
@@ -5964,89 +6061,290 @@ function nextQuoteNumber(organizationId) {
   return `Q-${String(Number(row?.count || 0) + 1).padStart(6, '0')}`;
 }
 
+function parseOfferingSelectionQuantity(value, precision, componentKey) {
+  try {
+    return parseQuantityUnits(value, precision, { label: componentKey + ' quantity' });
+  } catch (error) {
+    throw Object.assign(new Error(error.message || 'Offering component quantity is invalid'), {
+      statusCode: 400, code: 'OFFERING_COMPONENT_QUANTITY_INVALID', details: { componentKey },
+    });
+  }
+}
+
+async function resolveOfferingSelectionForQuote(chatId, selection) {
+  const offeringId = String(selection?.offeringId ?? selection?.offering_id ?? '').trim();
+  if (!offeringId) throw Object.assign(new Error('offeringId is required'), { statusCode: 400, code: 'OFFERING_ID_REQUIRED' });
+  const offering = await getOffering(chatId, offeringId);
+  if (!offering) throw Object.assign(new Error('Offering not found'), { statusCode: 404, code: 'OFFERING_NOT_FOUND' });
+  if (String(offering.status).toUpperCase() !== 'PUBLISHED' || offering.currentPublishedVersion == null) {
+    throw Object.assign(new Error('Only a currently published Offering can be quoted'), { statusCode: 409, code: 'OFFERING_NOT_QUOTABLE' });
+  }
+  const versionNumber = Number(selection.versionNumber ?? selection.version_number ?? offering.currentPublishedVersion);
+  if (versionNumber !== Number(offering.currentPublishedVersion)) {
+    throw Object.assign(new Error('Offering version is no longer the current published version'), { statusCode: 409, code: 'OFFERING_VERSION_STALE' });
+  }
+  const version = (offering.versions || []).find(item => Number(item.versionNumber) === versionNumber);
+  if (!version || version.status !== 'PUBLISHED' || !version.isCurrentPublished) {
+    throw Object.assign(new Error('Current published Offering version was not found'), { statusCode: 409, code: 'OFFERING_VERSION_NOT_PUBLISHED' });
+  }
+  if (!version.catalogValidation?.isFresh) {
+    throw Object.assign(new Error('Offering references stale or unavailable Catalog items'), {
+      statusCode: 409, code: 'OFFERING_CATALOG_STALE',
+      details: version.catalogValidation?.reasonCodes || [],
+    });
+  }
+
+  const components = Array.isArray(version.components) ? version.components : [];
+  const componentByKey = new Map(components.map(component => [String(component.componentKey), component]));
+  const selectedInput = Array.isArray(selection.components) ? selection.components : [];
+  const selectedInputByKey = new Map();
+  for (const input of selectedInput) {
+    const key = String(input?.componentKey ?? input?.component_key ?? '').trim();
+    if (!key || !componentByKey.has(key)) {
+      throw Object.assign(new Error('Offering selection contains an unknown component'), { statusCode: 400, code: 'OFFERING_COMPONENT_UNKNOWN', details: { componentKey: key || null } });
+    }
+    if (selectedInputByKey.has(key)) {
+      throw Object.assign(new Error('Offering selection contains a duplicate component'), { statusCode: 400, code: 'OFFERING_COMPONENT_DUPLICATE', details: { componentKey: key } });
+    }
+    selectedInputByKey.set(key, input);
+  }
+
+  const selectedComponents = components.filter(component =>
+    component.selectionMode === 'REQUIRED' || selectedInputByKey.has(String(component.componentKey))
+  );
+  const selectedKeys = new Set(selectedComponents.map(component => String(component.componentKey)));
+  for (const group of version.groups || []) {
+    const count = selectedComponents.filter(component =>
+      component.selectionMode === 'ALTERNATIVE'
+      && String(component.selectionGroupKey) === String(group.groupKey)
+    ).length;
+    if (count < Number(group.minSelect) || count > Number(group.maxSelect)) {
+      throw Object.assign(new Error('Offering selection does not satisfy an alternative group'), {
+        statusCode: 409, code: 'OFFERING_ALTERNATIVE_SELECTION_INVALID',
+        details: { groupKey: group.groupKey, minSelect: group.minSelect, maxSelect: group.maxSelect, selected: count },
+      });
+    }
+  }
+
+  const selectionId = crypto.randomUUID();
+  const lines = [];
+  for (const component of selectedComponents) {
+    const componentKey = String(component.componentKey);
+    if (component.dependsOnComponentKey && !selectedKeys.has(String(component.dependsOnComponentKey))) {
+      throw Object.assign(new Error('Selected Offering component requires another component'), {
+        statusCode: 409, code: 'OFFERING_COMPONENT_DEPENDENCY_REQUIRED',
+        details: { componentKey, dependsOnComponentKey: component.dependsOnComponentKey },
+      });
+    }
+    const precision = Number(component.quantityPrecision || 0);
+    const supplied = selectedInputByKey.get(componentKey);
+    let quantityUnits = parseQuantityUnits(component.defaultQuantity, precision, { label: componentKey + ' default quantity' });
+    if (component.quantityMode === 'SELECTABLE') {
+      const requestedQuantity = supplied?.quantity ?? supplied?.qty ?? component.defaultQuantity;
+      quantityUnits = parseOfferingSelectionQuantity(requestedQuantity, precision, componentKey);
+      const minUnits = parseQuantityUnits(component.minQuantity, precision, { label: componentKey + ' minimum quantity' });
+      const maxUnits = parseQuantityUnits(component.maxQuantity, precision, { label: componentKey + ' maximum quantity' });
+      const stepUnits = parseQuantityUnits(component.quantityStep, precision, { label: componentKey + ' quantity step' });
+      if (quantityUnits < minUnits || quantityUnits > maxUnits
+        || (BigInt(quantityUnits) - BigInt(minUnits)) % BigInt(stepUnits) !== 0n) {
+        throw Object.assign(new Error('Selected Offering component quantity is outside its allowed range or step'), {
+          statusCode: 409, code: 'OFFERING_COMPONENT_QUANTITY_OUT_OF_RANGE',
+          details: { componentKey, minQuantity: component.minQuantity, maxQuantity: component.maxQuantity, quantityStep: component.quantityStep },
+        });
+      }
+    } else if (supplied?.quantity != null || supplied?.qty != null) {
+      const requestedUnits = parseOfferingSelectionQuantity(supplied.quantity ?? supplied.qty, precision, componentKey);
+      if (requestedUnits !== quantityUnits) {
+        throw Object.assign(new Error('Fixed Offering component quantity cannot be changed'), {
+          statusCode: 409, code: 'OFFERING_COMPONENT_QUANTITY_FIXED',
+          details: { componentKey, quantity: component.defaultQuantity },
+        });
+      }
+    }
+
+    lines.push({
+      productId: String(component.catalogItemId),
+      quantity: formatQuantityUnits(quantityUnits, precision),
+      description: String(component.catalogItemName || component.catalogItemId),
+      _offering: {
+        selectionId,
+        offeringId: String(offering.id),
+        offeringVersionId: String(version.id),
+        offeringVersionNumber: Number(version.versionNumber),
+        componentKey,
+        offeringName: String(version.name || offering.name || ''),
+        offeringDescription: String(version.description || offering.description || ''),
+        priceTreatment: String(component.priceTreatment || 'CHARGEABLE').toUpperCase(),
+        catalogItemType: String(component.itemType || 'product').toLowerCase(),
+        unitCode: String(component.unit || '').trim(),
+        quantityPrecision: precision,
+      },
+    });
+  }
+  if (!lines.length) {
+    throw Object.assign(new Error('Offering selection must contain at least one component'), { statusCode: 409, code: 'OFFERING_SELECTION_EMPTY' });
+  }
+  return lines;
+}
+
 export async function createQuote(chatId, input = {}, actor = null) {
   const organizationId = await tenantOrganizationId(chatId);
   const customerId = String(input.customerId ?? input.customer_id ?? '').trim();
   if (!customerId) throw Object.assign(new Error('customerId is required'), { statusCode: 400, code: 'QUOTE_CUSTOMER_REQUIRED' });
   assertQuoteCustomer(organizationId, customerId);
   const rawItems = Array.isArray(input.items) ? input.items : [];
-  if (!rawItems.length) throw Object.assign(new Error('At least one quote item is required'), { statusCode: 400, code: 'QUOTE_ITEMS_REQUIRED' });
+  const rawOfferings = Array.isArray(input.offerings) ? input.offerings
+    : (Array.isArray(input.offeringSelections) ? input.offeringSelections : []);
+  if (!rawItems.length && !rawOfferings.length) {
+    throw Object.assign(new Error('At least one Catalog item or Offering selection is required'), { statusCode: 400, code: 'QUOTE_ITEMS_REQUIRED' });
+  }
   const currency = tenantCurrency(chatId);
   const id = String(input.id || crypto.randomUUID());
   db.exec('BEGIN IMMEDIATE');
   try {
-  const items = [];
-  // All quote lines use one evaluation instant and one server-owned pricing
-  // configuration snapshot. Browser-supplied price/discount fields are ignored.
-  const pricingAt = nowIso();
-  const settings = db.prepare('SELECT volume_discounts_enabled FROM pricing_settings WHERE organization_id = ?').get(organizationId);
-  const assignedTier = db.prepare(`
-    SELECT pt.* FROM customer_pricing_tier_assignments a
-    JOIN pricing_tiers pt ON pt.organization_id = a.organization_id AND pt.id = a.pricing_tier_id
-    WHERE a.organization_id = ? AND a.customer_id = ? AND pt.status = 'active'
-    LIMIT 1
-  `).get(organizationId, customerId);
-  const customerTier = assignedTier ? pricingTierFromRow(assignedTier) : null;
-  const volumeDiscountRules = db.prepare(
-    'SELECT * FROM volume_discount_rules WHERE organization_id = ? ORDER BY min_qty_units DESC, display_order, id'
-  ).all(organizationId).map(volumeDiscountRuleFromRow);
-  for (const raw of rawItems) {
-    const productId = String(raw.productId ?? raw.product_id ?? '').trim();
-    const quantity = Number(raw.quantity ?? raw.qty);
-    if (!productId || !Number.isInteger(quantity) || quantity <= 0) {
-      throw Object.assign(new Error('Quote items require productId and positive integer quantity'), { statusCode: 400, code: 'INVALID_QUOTE_ITEM' });
+    const quoteInputs = rawItems.map(raw => ({ ...raw, _offering: null }));
+    for (const selection of rawOfferings) {
+      quoteInputs.push(...await resolveOfferingSelectionForQuote(chatId, selection));
     }
-    const productRow = assertCatalogProductForOrganization(chatId, productId, organizationId);
-    const product = parseJSON(productRow.product_json, {});
-    const productCurrency = normaliseCurrency(productRow.currency, currency);
-    if (productCurrency !== currency) throw Object.assign(new Error('Quote item currency must match tenant currency'), { statusCode: 409, code: 'CURRENCY_MISMATCH' });
-    // Customer/Product contract price has precedence. Otherwise the canonical
-    // server tier and exact Product/unit volume rules are evaluated centrally.
-    const rule = db.prepare(`
-      SELECT * FROM customer_pricing_rules
-      WHERE organization_id = ? AND customer_id = ? AND product_id = ? AND status = 'active'
-        AND (effective_from IS NULL OR julianday(effective_from) <= julianday(?))
-        AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
+    if (!quoteInputs.length) {
+      throw Object.assign(new Error('Quote must contain at least one commercial line'), { statusCode: 400, code: 'QUOTE_ITEMS_REQUIRED' });
+    }
+
+    const items = [];
+    // All quote lines use one evaluation instant and one server-owned pricing
+    // configuration snapshot. Browser-supplied price/discount fields are ignored.
+    const pricingAt = nowIso();
+    const settings = db.prepare('SELECT volume_discounts_enabled FROM pricing_settings WHERE organization_id = ?').get(organizationId);
+    const assignedTier = db.prepare(`
+      SELECT pt.* FROM customer_pricing_tier_assignments a
+      JOIN pricing_tiers pt ON pt.organization_id = a.organization_id AND pt.id = a.pricing_tier_id
+      WHERE a.organization_id = ? AND a.customer_id = ? AND pt.status = 'active'
       LIMIT 1
-    `).get(organizationId, customerId, productId, pricingAt, pricingAt);
-    const quantityPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
-    const unitCode = String(product.unit || '').trim();
-    const evaluation = evaluatePrice({
-      profile: 'QUOTE',
-      catalogPriceMinor: Number(productRow.price_minor),
-      currency: productCurrency,
-      quantity,
-      quantityPrecision,
-      productId,
-      unitCode,
-      evaluatedAt: pricingAt,
-      customerPriceRule: rule ? {
-        id: rule.id, status: rule.status, priceMinor: Number(rule.price_minor),
-        currency: rule.currency, effectiveFrom: rule.effective_from, effectiveTo: rule.effective_to,
-      } : null,
-      customerTier,
-      volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
-      volumeDiscountRules,
-    });
-    items.push({
-      id: crypto.randomUUID(), productId,
-      description: String(raw.description ?? product.name ?? productId),
-      quantity, unitPriceMinor: evaluation.unitPriceMinor, currency,
-      lineTotalMinor: evaluation.lineTotalMinor, pricingRuleId: rule?.id || null,
-      pricingEvaluation: evaluation,
-    });
-  }
-  const subtotalMinor = items.reduce((sum, item) => sum + item.lineTotalMinor, 0);
-  if (!Number.isSafeInteger(subtotalMinor)) throw Object.assign(new Error('Quote total exceeds supported money precision'), { statusCode: 409, code: 'QUOTE_TOTAL_OUT_OF_RANGE' });
-  const totalMinor = subtotalMinor;
-  const quoteNumber = String(input.quoteNumber ?? input.quote_number ?? '').trim() || nextQuoteNumber(organizationId);
-  const now = nowIso();
-  const status = String(input.status || 'DRAFT').toUpperCase();
-  if (status !== 'DRAFT') throw Object.assign(new Error('New quotes must start in DRAFT state'), { statusCode: 409, code: 'INVALID_QUOTE_STATE' });
+    `).get(organizationId, customerId);
+    const customerTier = assignedTier ? pricingTierFromRow(assignedTier) : null;
+    const volumeDiscountRules = db.prepare(
+      'SELECT * FROM volume_discount_rules WHERE organization_id = ? ORDER BY min_qty_units DESC, display_order, id'
+    ).all(organizationId).map(volumeDiscountRuleFromRow);
+
+    for (const raw of quoteInputs) {
+      const productId = String(raw.productId ?? raw.product_id ?? '').trim();
+      if (!productId) {
+        throw Object.assign(new Error('Quote items require a Catalog productId'), { statusCode: 400, code: 'INVALID_QUOTE_ITEM' });
+      }
+      const productRow = assertCatalogProductForOrganization(chatId, productId, organizationId);
+      const product = parseJSON(productRow.product_json, {});
+      const productCurrency = normaliseCurrency(productRow.currency, currency);
+      if (productCurrency !== currency) {
+        throw Object.assign(new Error('Quote item currency must match tenant currency'), { statusCode: 409, code: 'CURRENCY_MISMATCH' });
+      }
+      const quantityPrecision = Number(product.quantity_precision ?? product.quantityPrecision ?? 0);
+      const unitCode = String(product.unit || '').trim();
+      const catalogItemType = String(product.item_type || 'product').toLowerCase();
+      let quantityUnits;
+      try {
+        quantityUnits = parseQuantityUnits(raw.quantity ?? raw.qty, quantityPrecision, { label: 'Quote item quantity' });
+      } catch (error) {
+        throw Object.assign(new Error(error.message || 'Quote item quantity is invalid'), {
+          statusCode: 400, code: 'INVALID_QUOTE_ITEM',
+        });
+      }
+      const quantityText = formatQuantityUnits(quantityUnits, quantityPrecision);
+      const quantity = quantityUnitsToNumber(quantityUnits, quantityPrecision);
+      const offering = raw._offering || null;
+      if (offering && (offering.catalogItemType !== catalogItemType
+        || offering.unitCode !== unitCode || offering.quantityPrecision !== quantityPrecision)) {
+        throw Object.assign(new Error('Offering component no longer matches its canonical Catalog item'), {
+          statusCode: 409, code: 'OFFERING_CATALOG_STALE',
+          details: { offeringId: offering.offeringId, componentKey: offering.componentKey, productId },
+        });
+      }
+      const priceTreatment = offering?.priceTreatment || 'CHARGEABLE';
+      if (priceTreatment === 'INCLUDED') {
+        throw Object.assign(new Error('Included Offering components require an explicit server-side package pricing rule'), {
+          statusCode: 409, code: 'OFFERING_PRICE_PENDING',
+          details: { offeringId: offering.offeringId, offeringVersionNumber: offering.offeringVersionNumber, componentKey: offering.componentKey },
+        });
+      }
+
+      let rule = null;
+      let evaluation;
+      if (priceTreatment === 'DISPLAY_ONLY') {
+        evaluation = {
+          schemaVersion: 1, status: 'NOT_CHARGED', profile: 'QUOTE', source: 'DISPLAY_ONLY',
+          currency, evaluatedAt: pricingAt, quantity: quantityText, quantityPrecision,
+          unitPriceMinor: 0, lineTotalMinor: 0, appliedRules: [],
+        };
+      } else {
+        // Customer/Product contract price has precedence. Otherwise the canonical
+        // server tier and exact Product/unit volume rules are evaluated centrally.
+        rule = db.prepare(`
+          SELECT * FROM customer_pricing_rules
+          WHERE organization_id = ? AND customer_id = ? AND product_id = ? AND status = 'active'
+            AND (effective_from IS NULL OR julianday(effective_from) <= julianday(?))
+            AND (effective_to IS NULL OR julianday(effective_to) >= julianday(?))
+          LIMIT 1
+        `).get(organizationId, customerId, productId, pricingAt, pricingAt);
+        evaluation = evaluatePrice({
+          profile: 'QUOTE',
+          catalogPriceMinor: Number(productRow.price_minor),
+          currency: productCurrency,
+          quantity: quantityText,
+          quantityPrecision,
+          productId,
+          unitCode,
+          evaluatedAt: pricingAt,
+          customerPriceRule: rule ? {
+            id: rule.id, status: rule.status, priceMinor: Number(rule.price_minor),
+            currency: rule.currency, effectiveFrom: rule.effective_from, effectiveTo: rule.effective_to,
+          } : null,
+          customerTier,
+          volumeDiscountsEnabled: Boolean(settings?.volume_discounts_enabled),
+          volumeDiscountRules,
+        });
+      }
+
+      items.push({
+        id: crypto.randomUUID(), productId,
+        description: String(raw.description ?? product.name ?? productId),
+        quantity, quantityUnits, quantityPrecision, unitCode, catalogItemType,
+        unitPriceMinor: evaluation.unitPriceMinor, currency,
+        lineTotalMinor: evaluation.lineTotalMinor, pricingRuleId: rule?.id || null,
+        pricingEvaluation: evaluation, priceTreatment,
+        offeringSelectionId: offering?.selectionId || null,
+        offeringId: offering?.offeringId || null,
+        offeringVersionId: offering?.offeringVersionId || null,
+        offeringVersionNumber: offering?.offeringVersionNumber ?? null,
+        offeringComponentKey: offering?.componentKey || null,
+        offeringName: offering?.offeringName || '',
+        offeringDescription: offering?.offeringDescription || '',
+      });
+    }
+    const subtotalMinor = items.reduce((sum, item) => sum + item.lineTotalMinor, 0);
+    if (!Number.isSafeInteger(subtotalMinor)) throw Object.assign(new Error('Quote total exceeds supported money precision'), { statusCode: 409, code: 'QUOTE_TOTAL_OUT_OF_RANGE' });
+    const totalMinor = subtotalMinor;
+    const quoteNumber = String(input.quoteNumber ?? input.quote_number ?? '').trim() || nextQuoteNumber(organizationId);
+    const now = nowIso();
+    const status = String(input.status || 'DRAFT').toUpperCase();
+    if (status !== 'DRAFT') throw Object.assign(new Error('New quotes must start in DRAFT state'), { statusCode: 409, code: 'INVALID_QUOTE_STATE' });
     db.prepare(`INSERT INTO quotes (id, organization_id, customer_id, quote_number, currency, status, subtotal_minor, total_minor, valid_until, notes, terms, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, organizationId, customerId, quoteNumber, currency, subtotalMinor, totalMinor, input.validUntil ?? input.valid_until ?? null, String(input.notes || ''), String(input.terms || ''), actor?.userId || null, now, now);
-    const stmt = db.prepare(`INSERT INTO quote_items (id, quote_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, pricing_rule_id, pricing_evaluation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const item of items) stmt.run(item.id, id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.pricingRuleId, JSON.stringify(item.pricingEvaluation), now);
-    audit(String(chatId), 'b2b.quote.created', 'quote', id, { quoteNumber, customerId, totalMinor, currency, pricingProfile: 'QUOTE' }, { organizationId, actorId: actor?.userId || null });
+    const stmt = db.prepare(`INSERT INTO quote_items
+      (id, quote_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor,
+       pricing_rule_id, pricing_evaluation_json, quantity_units, quantity_precision, unit_code,
+       catalog_item_type, offering_selection_id, offering_id, offering_version_id,
+       offering_version_number, offering_component_key, offering_name_snapshot,
+       offering_description_snapshot, price_treatment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const item of items) stmt.run(
+      item.id, id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency,
+      item.lineTotalMinor, item.pricingRuleId, JSON.stringify(item.pricingEvaluation), item.quantityUnits,
+      item.quantityPrecision, item.unitCode, item.catalogItemType, item.offeringSelectionId, item.offeringId,
+      item.offeringVersionId, item.offeringVersionNumber, item.offeringComponentKey,
+      item.offeringName, item.offeringDescription, item.priceTreatment, now,
+    );
+    audit(String(chatId), 'b2b.quote.created', 'quote', id, {
+      quoteNumber, customerId, totalMinor, currency, pricingProfile: 'QUOTE',
+      offeringSelections: rawOfferings.length,
+    }, { organizationId, actorId: actor?.userId || null });
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
   return getQuoteByIdSync(organizationId, id);
@@ -6123,13 +6421,29 @@ function purchaseOrderFromRow(row, items = []) {
     cancelledAt: row.cancelled_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    items: items.map(item => ({
-      id: item.id, purchaseOrderId: item.purchase_order_id, productId: item.product_id,
-      description: item.description || '', quantity: Number(item.quantity),
-      unitPriceMinor: Number(item.unit_price_minor), currency: normaliseCurrency(item.currency, row.currency),
-      lineTotalMinor: Number(item.line_total_minor), quoteItemId: item.quote_item_id || null,
-      pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at,
-    })),
+    items: items.map(item => {
+      const hasExactQuantityUnits = Number(item.quantity_units) > 0;
+      const quantityPrecision = hasExactQuantityUnits ? Number(item.quantity_precision || 0) : 0;
+      const quantityUnits = hasExactQuantityUnits ? Number(item.quantity_units) : Number(item.quantity);
+      return {
+        id: item.id, purchaseOrderId: item.purchase_order_id, productId: item.product_id,
+        description: item.description || '',
+        quantity: quantityUnitsToNumber(quantityUnits, quantityPrecision),
+        quantityText: formatQuantityUnits(quantityUnits, quantityPrecision),
+        quantityUnits: String(quantityUnits), quantityPrecision,
+        unitCode: item.unit_code || '', catalogItemType: item.catalog_item_type || 'product',
+        offeringSelectionId: item.offering_selection_id || null, offeringId: item.offering_id || null,
+        offeringVersionId: item.offering_version_id || null,
+        offeringVersionNumber: item.offering_version_number == null ? null : Number(item.offering_version_number),
+        offeringComponentKey: item.offering_component_key || null,
+        offeringName: item.offering_name_snapshot || '',
+        offeringDescription: item.offering_description_snapshot || '',
+        priceTreatment: item.price_treatment || 'CHARGEABLE',
+        unitPriceMinor: Number(item.unit_price_minor), currency: normaliseCurrency(item.currency, row.currency),
+        lineTotalMinor: Number(item.line_total_minor), quoteItemId: item.quote_item_id || null,
+        pricingEvaluation: parseJSON(item.pricing_evaluation_json, null), createdAt: item.created_at,
+      };
+    }),
   };
 }
 
@@ -6300,8 +6614,21 @@ export async function createPurchaseOrder(chatId, input = {}, actor = null) {
       id, organizationId, quote.customerId, quote.id, poNumber, quote.currency, quote.subtotalMinor, quote.totalMinor,
       buyerReference, String(input.notes || ''), actor?.userId || null, now, now
     );
-    const stmt = db.prepare(`INSERT INTO purchase_order_items (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, quote_item_id, pricing_evaluation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const item of quote.items) stmt.run(crypto.randomUUID(), id, item.productId, item.description, item.quantity, item.unitPriceMinor, item.currency, item.lineTotalMinor, item.id, JSON.stringify(item.pricingEvaluation || {}), now);
+    const stmt = db.prepare(`INSERT INTO purchase_order_items
+      (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency,
+       line_total_minor, quote_item_id, pricing_evaluation_json, quantity_units, quantity_precision,
+       unit_code, catalog_item_type, offering_selection_id, offering_id, offering_version_id,
+       offering_version_number, offering_component_key, offering_name_snapshot,
+       offering_description_snapshot, price_treatment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const item of quote.items) stmt.run(
+      crypto.randomUUID(), id, item.productId, item.description, item.quantity, item.unitPriceMinor,
+      item.currency, item.lineTotalMinor, item.id, JSON.stringify(item.pricingEvaluation || {}),
+      Number(item.quantityUnits), Number(item.quantityPrecision || 0), item.unitCode || '',
+      item.catalogItemType || 'product', item.offeringSelectionId, item.offeringId,
+      item.offeringVersionId, item.offeringVersionNumber, item.offeringComponentKey,
+      item.offeringName || '', item.offeringDescription || '', item.priceTreatment || 'CHARGEABLE', now,
+    );
     audit(String(chatId), 'b2b.purchase-order.created', 'purchase_order', id, { poNumber, quoteId, customerId: quote.customerId, totalMinor: quote.totalMinor, currency: quote.currency, sourceType: 'B2B_QUOTE' }, { organizationId, actorId: actor?.userId || null });
     if (ownsTransaction) db.exec('COMMIT');
     return getPurchaseOrderByIdSync(organizationId, id);
@@ -6665,8 +6992,16 @@ export async function createPurchaseOrderFromProcurementAward(chatId, input = {}
     db.prepare(`INSERT INTO purchase_orders (id, organization_id, customer_id, quote_id, procurement_award_id, supplier_organization_id, source_type, po_number, currency, status, subtotal_minor, total_minor, buyer_reference, notes, rejection_reason, created_by_user_id, created_at, updated_at) VALUES (?, ?, NULL, NULL, ?, ?, 'PROCUREMENT_AWARD', ?, ?, 'DRAFT', ?, ?, ?, ?, '', ?, ?, ?)`).run(
       id, organizationId, awardId, supplierOrganizationId, poNumber, currency, subtotalMinor, subtotalMinor, buyerReference, notes, actorId, now, now
     );
-    const stmt = db.prepare(`INSERT INTO purchase_order_items (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency, line_total_minor, quote_item_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`);
-    for (const item of lines) stmt.run(crypto.randomUUID(), id, String(item.product_id), String(item.rfq_description || item.product_id), Number(item.awarded_quantity), Number(item.unit_price_minor), normaliseCurrency(item.currency, currency), Number(item.awarded_total_minor), now);
+    const stmt = db.prepare(`INSERT INTO purchase_order_items
+      (id, purchase_order_id, product_id, description, quantity, unit_price_minor, currency,
+       line_total_minor, quote_item_id, quantity_units, quantity_precision, unit_code,
+       catalog_item_type, price_treatment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, '', 'product', 'CHARGEABLE', ?)`);
+    for (const item of lines) stmt.run(
+      crypto.randomUUID(), id, String(item.product_id), String(item.rfq_description || item.product_id),
+      Number(item.awarded_quantity), Number(item.unit_price_minor), normaliseCurrency(item.currency, currency),
+      Number(item.awarded_total_minor), Number(item.awarded_quantity), now,
+    );
     audit(String(chatId), 'b2b.purchase-order.created', 'purchase_order', id, { poNumber, procurementAwardId: awardId, supplierOrganizationId, totalMinor: subtotalMinor, currency, sourceType: 'PROCUREMENT_AWARD' }, { organizationId, actorId });
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }

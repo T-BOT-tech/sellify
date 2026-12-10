@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -25,6 +26,10 @@ await store.saveCatalog(chatId, [
   { id: 'expired-cement', name: 'Expired Cement', price: 14000, currency: 'ETB', stock: 100 },
   { id: 'bounded-cement', name: 'Bounded Cement', price: 15000, currency: 'ETB', stock: 100 },
   { id: 'fixed-volume-cement', name: 'Fixed Volume Cement', price: 15000, currency: 'ETB', stock: 100, unit: 'kg', quantity_precision: 2 },
+  { id: 'delivery-info', name: 'Delivery information', price: 0, currency: 'ETB', stock: 0, unit: 'visit', quantity_precision: 0, item_type: 'service' },
+  { id: 'warranty-basic', name: 'Basic warranty', price: 2000, currency: 'ETB', stock: 0, unit: 'each', quantity_precision: 0, item_type: 'service' },
+  { id: 'warranty-premium', name: 'Premium warranty', price: 3500, currency: 'ETB', stock: 0, unit: 'each', quantity_precision: 0, item_type: 'service' },
+  { id: 'installation-service', name: 'Installation', price: 5000, currency: 'ETB', stock: 0, unit: 'visit', quantity_precision: 0, item_type: 'service' },
 ]);
 const rule = await store.upsertCustomerPricing(chatId, { customerId: customer.id, productId: 'cement', priceMinor: 11000, currency: 'ETB' }, { userId: user.id });
 
@@ -116,6 +121,159 @@ assert.equal(fixedVolumeQuote.items[0].unitPriceMinor, 9000,
   'fixed Product/unit volume price overrides the generic customer tier');
 assert.equal(fixedVolumeQuote.items[0].pricingEvaluation.source, 'VOLUME_FIXED_UNIT_PRICE');
 assert.deepEqual(fixedVolumeQuote.items[0].pricingEvaluation.appliedRules.map(item => item.type), ['VOLUME_FIXED_UNIT_PRICE']);
+
+// Offer-to-Quote: a published Offering resolves required, optional and
+// alternative components against the current Catalog and canonical Pricing.
+const offeringDraft = await store.createOffering(chatId, {
+  idempotencyKey: 'quote-offering-create-001',
+  name: 'Cement supply with warranty',
+  description: 'A configured commercial proposition',
+  groups: [{ groupKey: 'warranty', label: 'Warranty', minSelect: 1, maxSelect: 1, displayOrder: 0 }],
+  components: [
+    {
+      componentKey: 'cement-main', catalogItemId: 'future-cement', selectionMode: 'REQUIRED',
+      quantityMode: 'SELECTABLE', defaultQuantity: '1.25', minQuantity: '0.25',
+      maxQuantity: '5', quantityStep: '0.25', priceTreatment: 'CHARGEABLE', displayOrder: 0,
+    },
+    {
+      componentKey: 'delivery-info', catalogItemId: 'delivery-info', selectionMode: 'OPTIONAL',
+      quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'DISPLAY_ONLY', displayOrder: 1,
+    },
+    {
+      componentKey: 'warranty-basic', catalogItemId: 'warranty-basic', selectionMode: 'ALTERNATIVE',
+      quantityMode: 'FIXED', defaultQuantity: '1', selectionGroupKey: 'warranty',
+      priceTreatment: 'CHARGEABLE', displayOrder: 2,
+    },
+    {
+      componentKey: 'warranty-premium', catalogItemId: 'warranty-premium', selectionMode: 'ALTERNATIVE',
+      quantityMode: 'FIXED', defaultQuantity: '1', selectionGroupKey: 'warranty',
+      priceTreatment: 'CHARGEABLE', displayOrder: 3,
+    },
+    {
+      componentKey: 'installation', catalogItemId: 'installation-service', selectionMode: 'OPTIONAL',
+      quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'INCLUDED', displayOrder: 4,
+    },
+  ],
+}, { userId: user.id });
+const draftVersion = offeringDraft.versions.find(version => version.versionNumber === 1);
+const publishedOffering = await store.publishOffering(chatId, offeringDraft.id, {
+  idempotencyKey: 'quote-offering-publish-001',
+  expectedRecordVersion: draftVersion.recordVersion,
+}, { userId: user.id });
+assert.equal(publishedOffering.status, 'PUBLISHED');
+assert.equal(publishedOffering.currentPublishedVersion, 1);
+assert.equal(publishedOffering.versions[0].catalogValidation.isFresh, true);
+
+const offeringQuote = await store.createQuote(chatId, {
+  customerId: customer.id,
+  offerings: [{
+    offeringId: publishedOffering.id,
+    versionNumber: 1,
+    components: [
+      { componentKey: 'delivery-info' },
+      { componentKey: 'warranty-basic' },
+    ],
+  }],
+  notes: 'Offering-based quotation',
+}, { userId: user.id });
+assert.equal(offeringQuote.status, 'DRAFT');
+assert.equal(offeringQuote.items.length, 3, 'required component, selected optional component and one alternative are quoted');
+assert.equal(offeringQuote.subtotalMinor, 16425, 'display-only component contributes no charge');
+const cementLine = offeringQuote.items.find(item => item.offeringComponentKey === 'cement-main');
+assert.equal(cementLine.quantity, 1.25);
+assert.equal(cementLine.quantityText, '1.25');
+assert.equal(cementLine.quantityUnits, '125');
+assert.equal(cementLine.quantityPrecision, 2);
+assert.equal(cementLine.unitCode, 'kg');
+assert.equal(cementLine.catalogItemType, 'product');
+assert.equal(cementLine.unitPriceMinor, 11700);
+assert.equal(cementLine.lineTotalMinor, 14625);
+assert.equal(cementLine.offeringId, publishedOffering.id);
+assert.equal(cementLine.offeringVersionId, draftVersion.id);
+assert.equal(cementLine.offeringVersionNumber, 1);
+assert.ok(cementLine.offeringSelectionId);
+assert.equal(offeringQuote.items.every(item => item.offeringSelectionId === cementLine.offeringSelectionId), true);
+const displayOnlyLine = offeringQuote.items.find(item => item.offeringComponentKey === 'delivery-info');
+assert.equal(displayOnlyLine.priceTreatment, 'DISPLAY_ONLY');
+assert.equal(displayOnlyLine.unitPriceMinor, 0);
+assert.equal(displayOnlyLine.lineTotalMinor, 0);
+assert.equal(displayOnlyLine.pricingEvaluation.status, 'NOT_CHARGED');
+const warrantyLine = offeringQuote.items.find(item => item.offeringComponentKey === 'warranty-basic');
+assert.equal(warrantyLine.unitPriceMinor, 1800, 'selected alternative is priced through the canonical Quote evaluator');
+assert.equal(warrantyLine.priceTreatment, 'CHARGEABLE');
+
+await assert.rejects(
+  () => store.createQuote(chatId, {
+    customerId: customer.id,
+    offerings: [{
+      offeringId: publishedOffering.id,
+      versionNumber: 1,
+      components: [
+        { componentKey: 'delivery-info' },
+        { componentKey: 'warranty-basic' },
+        { componentKey: 'installation' },
+      ],
+    }],
+  }, { userId: user.id }),
+  error => error?.code === 'OFFERING_PRICE_PENDING' && error?.statusCode === 409
+);
+await assert.rejects(
+  () => store.createQuote(chatId, {
+    customerId: customer.id,
+    offerings: [{
+      offeringId: publishedOffering.id,
+      versionNumber: 1,
+      components: [{ componentKey: 'delivery-info' }],
+    }],
+  }, { userId: user.id }),
+  error => error?.code === 'OFFERING_ALTERNATIVE_SELECTION_INVALID' && error?.statusCode === 409
+);
+await assert.rejects(
+  () => store.createQuote(chatId, {
+    customerId: customer.id,
+    offerings: [{
+      offeringId: publishedOffering.id,
+      versionNumber: 1,
+      components: [
+        { componentKey: 'delivery-info' },
+        { componentKey: 'warranty-basic' },
+        { componentKey: 'warranty-premium' },
+      ],
+    }],
+  }, { userId: user.id }),
+  error => error?.code === 'OFFERING_ALTERNATIVE_SELECTION_INVALID' && error?.statusCode === 409
+);
+await assert.rejects(
+  () => store.createQuote(chatId, {
+    customerId: customer.id,
+    offerings: [{
+      offeringId: publishedOffering.id,
+      versionNumber: 1,
+      components: [
+        { componentKey: 'delivery-info' },
+        { componentKey: 'warranty-basic' },
+        { componentKey: 'cement-main', quantity: '1.30' },
+      ],
+    }],
+  }, { userId: user.id }),
+  error => error?.code === 'OFFERING_COMPONENT_QUANTITY_OUT_OF_RANGE' && error?.statusCode === 409
+);
+
+// Quote-derived buyer Purchase Orders retain exact quantities and Offering
+// component/version provenance; they remain distinct from sell-side Orders.
+await store.transitionQuote(chatId, offeringQuote.id, 'SENT', { userId: user.id });
+await store.transitionQuote(chatId, offeringQuote.id, 'ACCEPTED', { userId: user.id });
+const offeringPo = await store.createPurchaseOrder(chatId, { quoteId: offeringQuote.id }, { userId: user.id });
+assert.equal(offeringPo.totalMinor, offeringQuote.totalMinor);
+assert.equal(offeringPo.items.length, offeringQuote.items.length);
+const poCementLine = offeringPo.items.find(item => item.offeringComponentKey === 'cement-main');
+assert.equal(poCementLine.quantityText, '1.25');
+assert.equal(poCementLine.quantityUnits, '125');
+assert.equal(poCementLine.quantityPrecision, 2);
+assert.equal(poCementLine.offeringId, publishedOffering.id);
+assert.equal(poCementLine.offeringVersionId, draftVersion.id);
+assert.equal(poCementLine.priceTreatment, 'CHARGEABLE');
+assert.equal(store.getDatabaseForTests().prepare('SELECT version FROM schema_migrations WHERE version = 91').get()?.version, 91);
 
 await assert.rejects(
   () => store.upsertCustomerPricing(chatId, {
@@ -232,6 +390,15 @@ await assert.rejects(
   () => store.transitionQuote(chatId, invalidExpiryQuote.id, 'ACCEPTED', { userId: user.id }),
   error => error?.code === 'QUOTE_EXPIRED'
 );
+
+const quoteUi = readFileSync(new URL('../app/src/b2b/quotes.js', import.meta.url), 'utf8');
+const quoteHtml = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+assert.match(quoteUi, /\/offerings\?status=PUBLISHED/);
+assert.match(quoteUi, /payload\.offerings =/);
+assert.match(quoteUi, /collectOfferingComponentSelection/);
+assert.match(quoteUi, /b2b:offerings:view/);
+assert.match(quoteHtml, /id="b2bQuoteSourceMode"/);
+assert.match(quoteHtml, /id="b2bQuoteOfferingComponents"/);
 
 const listed = await store.listQuotes(chatId, { customerId: customer.id });
 assert.ok(listed.some(item => item.id === quote.id), 'original quote remains listable');

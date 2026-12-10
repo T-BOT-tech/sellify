@@ -2,6 +2,9 @@ import { config, currentStaff } from '../state.js';
 import { hasPermission } from '../auth/permissions.js';
 import { escapeHtml } from '../utils/index.js';
 
+let catalogProducts = [];
+let publishedOfferings = [];
+
 function baseUrl() {
   return (config.syncUrl || window.location.origin).replace(/\/$/, '');
 }
@@ -31,6 +34,69 @@ function canManage() {
   return Boolean(config.chatId && config.sessionToken && hasPermission(currentStaff?.role || 'owner', 'b2b:quotes:manage'));
 }
 
+function currentPublishedVersion(offering) {
+  return (offering?.versions || []).find(version =>
+    version.status === 'PUBLISHED' && version.isCurrentPublished
+  ) || null;
+}
+
+function applyQuoteSourceMode() {
+  const mode = document.getElementById('b2bQuoteSourceMode')?.value || 'CATALOG';
+  const catalogMode = mode !== 'OFFERING';
+  const productField = document.getElementById('b2bQuoteProductField');
+  const quantityField = document.getElementById('b2bQuoteQuantityField');
+  const offeringField = document.getElementById('b2bQuoteOfferingField');
+  const componentsField = document.getElementById('b2bQuoteOfferingComponents');
+  if (productField) productField.style.display = catalogMode ? '' : 'none';
+  if (quantityField) quantityField.style.display = catalogMode ? '' : 'none';
+  if (offeringField) offeringField.style.display = catalogMode ? 'none' : '';
+  if (componentsField) componentsField.style.display = catalogMode ? 'none' : '';
+}
+
+function renderOfferingComponents(offering) {
+  const container = document.getElementById('b2bQuoteOfferingComponents');
+  if (!container) return;
+  const version = currentPublishedVersion(offering);
+  if (!version) {
+    container.innerHTML = '<div class="empty">This Offering has no current published version.</div>';
+    return;
+  }
+  const groups = new Map((version.groups || []).map(group => [String(group.groupKey), group]));
+  const components = version.components || [];
+  const html = components.map((component, index) => {
+    const key = String(component.componentKey);
+    const mode = String(component.selectionMode || 'REQUIRED').toUpperCase();
+    const group = groups.get(String(component.selectionGroupKey || ''));
+    let selectionControl = '<span class="sync-note">Required</span>';
+    if (mode === 'OPTIONAL') {
+      selectionControl = `<label><input type="checkbox" data-quote-component-select data-component-key="${escapeHtml(key)}" value="${escapeHtml(key)}"> Include</label>`;
+    } else if (mode === 'ALTERNATIVE') {
+      const isSingleChoice = Number(group?.maxSelect || 1) === 1;
+      selectionControl = `<label><input type="${isSingleChoice ? 'radio' : 'checkbox'}" name="b2bQuoteGroup_${escapeHtml(String(component.selectionGroupKey || ''))}" data-quote-component-select data-component-key="${escapeHtml(key)}" value="${escapeHtml(key)}"> Choose</label>`;
+    }
+    const quantityControl = component.quantityMode === 'SELECTABLE'
+      ? `<div style="margin-top:6px;"><label>Quantity <input type="number" min="${escapeHtml(String(component.minQuantity ?? component.defaultQuantity))}" max="${escapeHtml(String(component.maxQuantity ?? component.defaultQuantity))}" step="${escapeHtml(String(component.quantityStep ?? '1'))}" value="${escapeHtml(String(component.defaultQuantity))}" data-quote-component-quantity data-component-key="${escapeHtml(key)}" style="width:120px;"></label></div>`
+      : `<div class="sync-note" style="margin-top:4px;">Quantity: ${escapeHtml(String(component.defaultQuantity))} ${escapeHtml(String(component.unit || ''))}</div>`;
+    const treatment = component.priceTreatment === 'DISPLAY_ONLY'
+      ? 'Informational only — not charged'
+      : component.priceTreatment === 'INCLUDED'
+        ? 'Included — explicit package pricing rule required'
+        : 'Chargeable — evaluated by server pricing';
+    return `<div class="table-card" style="padding:10px;margin:6px 0;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <strong>${escapeHtml(String(component.catalogItemName || key))}</strong>
+        ${selectionControl}
+      </div>
+      <div class="sync-note">${escapeHtml(key)} · ${escapeHtml(String(component.itemType || 'product'))} · ${escapeHtml(treatment)}</div>
+      ${quantityControl}
+    </div>`;
+  }).join('');
+  const freshness = version.catalogValidation?.isFresh
+    ? '<div class="sync-note">Published Catalog references are current.</div>'
+    : `<div class="empty">Catalog validation required: ${escapeHtml((version.catalogValidation?.reasonCodes || []).map(item => item.code || item).join(', ') || 'stale Catalog reference')}</div>`;
+  container.innerHTML = `<div style="grid-column:1/-1;"><strong>${escapeHtml(version.name || offering.name || 'Offering')} · v${Number(version.versionNumber)}</strong>${freshness}</div>${html}`;
+}
+
 export async function loadQuoteFormOptions() {
   const customerSelect = document.getElementById('b2bQuoteCustomer');
   const productSelect = document.getElementById('b2bQuoteProduct');
@@ -41,11 +107,39 @@ export async function loadQuoteFormOptions() {
       request(`/catalog/${encodeURIComponent(config.chatId)}`),
     ]);
     const customers = (customerData.customers || []).filter(c => String(c.customerType || '').toLowerCase() === 'business');
-    const products = catalogData.products || [];
+    catalogProducts = catalogData.products || [];
     customerSelect.innerHTML = '<option value="">Select business customer…</option>' +
       customers.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name || c.id)}</option>`).join('');
     productSelect.innerHTML = '<option value="">Select product…</option>' +
-      products.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name || p.id)} · ${escapeHtml(String(p.currency || ''))} ${Number(p.price ?? p.priceMinor ?? 0).toLocaleString()}</option>`).join('');
+      catalogProducts.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name || p.id)} · ${escapeHtml(String(p.currency || ''))} ${Number(p.price ?? p.priceMinor ?? 0).toLocaleString()}</option>`).join('');
+
+    const sourceMode = document.getElementById('b2bQuoteSourceMode');
+    const offeringSelect = document.getElementById('b2bQuoteOffering');
+    const offeringOption = sourceMode?.querySelector('option[value="OFFERING"]');
+    const canViewOfferings = hasPermission(currentStaff?.role || 'owner', 'b2b:offerings:view');
+    publishedOfferings = [];
+    if (canViewOfferings) {
+      try {
+        const data = await request(`/tenants/${encodeURIComponent(config.chatId)}/offerings?status=PUBLISHED&limit=100`);
+        publishedOfferings = (data.offerings || []).filter(offering =>
+          String(offering.status).toUpperCase() === 'PUBLISHED' && currentPublishedVersion(offering)
+        );
+      } catch {
+        publishedOfferings = [];
+      }
+    }
+    if (offeringOption) offeringOption.disabled = publishedOfferings.length === 0;
+    if (offeringSelect) {
+      offeringSelect.innerHTML = '<option value="">Select published Offering…</option>' +
+        publishedOfferings.map(offering => {
+          const version = currentPublishedVersion(offering);
+          return `<option value="${escapeHtml(offering.id)}">${escapeHtml(version?.name || offering.id)} · v${Number(version?.versionNumber || 0)}</option>`;
+        }).join('');
+    }
+    if (!publishedOfferings.length && sourceMode?.value === 'OFFERING') sourceMode.value = 'CATALOG';
+    applyQuoteSourceMode();
+    const selectedProduct = catalogProducts.find(product => String(product.id) === String(productSelect.value));
+    updateQuoteQuantityStep(selectedProduct);
   } catch (error) {
     customerSelect.innerHTML = '<option value="">Could not load quote options</option>';
     productSelect.innerHTML = '<option value="">Could not load products</option>';
@@ -53,23 +147,73 @@ export async function loadQuoteFormOptions() {
   }
 }
 
+function updateQuoteQuantityStep(product) {
+  const input = document.getElementById('b2bQuoteQuantity');
+  if (!input) return;
+  const precision = Math.max(0, Math.min(6, Number(product?.quantity_precision ?? product?.quantityPrecision ?? 0)));
+  const step = precision ? '0.' + '0'.repeat(precision - 1) + '1' : '1';
+  input.min = step;
+  input.step = step;
+}
+
+function collectOfferingComponentSelection(offering) {
+  const version = currentPublishedVersion(offering);
+  if (!version) throw new Error('Select an Offering with a current published version.');
+  return (version.components || []).filter(component => {
+    if (component.selectionMode === 'REQUIRED') return true;
+    const control = Array.from(document.querySelectorAll('[data-quote-component-select]'))
+      .find(input => input.dataset.componentKey === String(component.componentKey));
+    return Boolean(control?.checked);
+  }).map(component => {
+    const selection = { componentKey: component.componentKey };
+    if (component.quantityMode === 'SELECTABLE') {
+      const quantityInput = Array.from(document.querySelectorAll('[data-quote-component-quantity]'))
+        .find(input => input.dataset.componentKey === String(component.componentKey));
+      selection.quantity = quantityInput?.value || component.defaultQuantity;
+    }
+    return selection;
+  });
+}
+
 export async function createQuoteFromUI() {
   if (!canManage()) return;
   const customerId = document.getElementById('b2bQuoteCustomer')?.value || '';
-  const productId = document.getElementById('b2bQuoteProduct')?.value || '';
-  const quantity = Number(document.getElementById('b2bQuoteQuantity')?.value || 0);
   const notes = document.getElementById('b2bQuoteNotes')?.value.trim() || '';
   const terms = document.getElementById('b2bQuoteTerms')?.value.trim() || '';
-  if (!customerId || !productId || !Number.isInteger(quantity) || quantity <= 0) {
-    throw new Error('Select a business customer, product, and positive whole quantity.');
+  if (!customerId) throw new Error('Select a business customer.');
+  const payload = { customerId, notes, terms };
+  const mode = document.getElementById('b2bQuoteSourceMode')?.value || 'CATALOG';
+  if (mode === 'OFFERING') {
+    const offeringId = document.getElementById('b2bQuoteOffering')?.value || '';
+    const offering = publishedOfferings.find(item => String(item.id) === String(offeringId));
+    if (!offering) throw new Error('Select a published Offering.');
+    const version = currentPublishedVersion(offering);
+    payload.offerings = [{
+      offeringId: offering.id,
+      versionNumber: version.versionNumber,
+      components: collectOfferingComponentSelection(offering),
+    }];
+  } else {
+    const productId = document.getElementById('b2bQuoteProduct')?.value || '';
+    const quantity = document.getElementById('b2bQuoteQuantity')?.value || '';
+    if (!productId || !Number.isFinite(Number(quantity)) || Number(quantity) <= 0) {
+      throw new Error('Select a Catalog item and enter a positive quantity.');
+    }
+    payload.items = [{ productId, quantity }];
   }
   await request(`/tenants/${encodeURIComponent(config.chatId)}/b2b/quotes`, {
     method: 'POST',
-    body: JSON.stringify({ customerId, items: [{ productId, quantity }], notes, terms }),
+    body: JSON.stringify(payload),
   });
   document.getElementById('b2bQuoteQuantity').value = '1';
   document.getElementById('b2bQuoteNotes').value = '';
   document.getElementById('b2bQuoteTerms').value = '';
+  if (mode === 'OFFERING') {
+    document.getElementById('b2bQuoteOffering').value = '';
+    document.getElementById('b2bQuoteOfferingComponents').innerHTML = '';
+    document.getElementById('b2bQuoteSourceMode').value = 'CATALOG';
+    applyQuoteSourceMode();
+  }
   await renderQuotes();
 }
 
@@ -103,9 +247,12 @@ export async function renderQuotes() {
       return;
     }
     list.innerHTML = quotes.map(q => {
-      const items = (q.items || []).map(item =>
-        `${escapeHtml(item.description || item.productId)} × ${Number(item.quantity)}`
-      ).join(', ');
+      const items = (q.items || []).map(item => {
+        const source = item.offeringName
+          ? `${item.offeringName} v${Number(item.offeringVersionNumber)} · ${item.offeringComponentKey || item.description}`
+          : (item.description || item.productId);
+        return `${escapeHtml(source)} × ${escapeHtml(item.quantityText || String(Number(item.quantity)))}`;
+      }).join(', ');
       return `<div class="table-card account-card">
         <div class="account-name">${escapeHtml(q.quoteNumber)} · ${escapeHtml(q.status)}</div>
         <div class="account-contact">Customer ${escapeHtml(q.customerId)} · ${escapeHtml(q.currency)} ${Number(q.totalMinor).toLocaleString()}</div>
@@ -123,7 +270,19 @@ export function bindQuoteUI() {
   const refresh = document.getElementById('b2bQuoteRefresh');
   const create = document.getElementById('b2bQuoteCreate');
   const list = document.getElementById('b2bQuotesList');
+  const sourceMode = document.getElementById('b2bQuoteSourceMode');
+  const productSelect = document.getElementById('b2bQuoteProduct');
+  const offeringSelect = document.getElementById('b2bQuoteOffering');
   if (refresh) refresh.addEventListener('click', () => renderQuotes());
+  if (sourceMode) sourceMode.addEventListener('change', applyQuoteSourceMode);
+  if (productSelect) productSelect.addEventListener('change', () => {
+    const product = catalogProducts.find(item => String(item.id) === String(productSelect.value));
+    updateQuoteQuantityStep(product);
+  });
+  if (offeringSelect) offeringSelect.addEventListener('change', () => {
+    const offering = publishedOfferings.find(item => String(item.id) === String(offeringSelect.value));
+    renderOfferingComponents(offering);
+  });
   if (create) {
     create.addEventListener('click', () => createQuoteFromUI().catch(error => {
       list?.insertAdjacentHTML('afterbegin', `<div class="empty">${escapeHtml(error.message || 'Quote creation failed.')}</div>`);
