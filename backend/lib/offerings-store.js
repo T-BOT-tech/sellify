@@ -50,6 +50,9 @@ export function createOfferingStore(dependencies) {
 
   function parseCurrencyAmountMinor(value, currency) {
     const raw = String(value ?? '').trim();
+    if (raw.length > 24) {
+      throw offeringError('Fixed bundle price exceeds the supported input length', 400, 'OFFERING_FIXED_BUNDLE_PRICE_OUT_OF_RANGE');
+    }
     const match = raw.match(/^([0-9]+)(?:\.([0-9]+))?$/);
     if (!match) throw offeringError('Fixed bundle price must be a non-negative decimal amount', 400, 'OFFERING_FIXED_BUNDLE_PRICE_INVALID');
     const digits = currencyMinorDigits(currency);
