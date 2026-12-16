@@ -11,6 +11,7 @@ const required = [
   'app/src/config/locale-defaults.js',
   'app/src/config/payment-methods.js',
   'app/src/utils/money.js',
+  'shared/money.js',
   'app/src/i18n/translations.js',
   'backend/lib/store-sqlite.js',
   'backend/lib/payments/provider-registry.js',
@@ -28,13 +29,16 @@ const localeDefaults = read('app/src/config/locale-defaults.js');
 const provider = read('backend/lib/payments/provider-registry.js');
 const store = read('backend/lib/store-sqlite.js');
 const money = read('app/src/utils/money.js');
+const sharedMoney = read('shared/money.js');
 const docs = read('phase0/PHASE14.0-COUNTRY-PACK-BASELINE.md');
 
 assert(/currencyCode:\s*'ETB'/.test(state), 'Existing currency config authority changed');
 assert(localeDefaults.includes("Africa/Addis_Ababa") && localeDefaults.includes("ETB"), 'Existing Ethiopia locale hint missing');
 assert(provider.includes("'telebirr'") && provider.includes("'cbe'"), 'Existing payment provider identifiers missing');
 assert(store.includes('country TEXT') && store.includes('currency TEXT'), 'Organization country/currency authority missing');
-assert(money.includes('const DECIMAL_PLACES'), 'Existing money contract missing');
+assert(sharedMoney.includes('const DECIMAL_PLACES') && sharedMoney.includes('XOF: 2')
+  && money.includes("import { currencyMinorDigits } from '../../../shared/money.js'"),
+  'Existing money contract must remain centralized and consumed by the browser utility');
 assert(docs.includes('No country persistence schema is introduced'), 'Baseline boundary weakened');
 assert(docs.includes('No payment provider is enabled'), 'Provider activation boundary weakened');
 
