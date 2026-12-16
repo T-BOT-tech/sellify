@@ -4078,7 +4078,7 @@ if (!applied.includes(39)) {
       CREATE TABLE IF NOT EXISTS purchase_order_offering_pricing (
         id TEXT PRIMARY KEY,
         purchase_order_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
-        quote_offering_pricing_id TEXT NOT NULL,
+        quote_offering_pricing_id TEXT NOT NULL REFERENCES quote_offering_pricing(id) ON DELETE RESTRICT,
         offering_selection_id TEXT NOT NULL,
         offering_id TEXT NOT NULL,
         offering_version_id TEXT NOT NULL,
