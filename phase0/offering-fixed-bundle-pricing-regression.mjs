@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { currencyMinorDigits } from '../shared/money.js';
 
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'sellify-offering-fixed-bundle-'));
 process.env.SELLIFY_DATA_DIR = tmp;
 process.env.SELLIFY_DB_PATH = path.join(tmp, 'test.sqlite');
 
 try {
+  assert.equal(currencyMinorDigits('ETB'), 2);
+  assert.equal(currencyMinorDigits('XOF'), 2, 'existing XOF minor-unit storage remains backward-compatible');
+  assert.equal(currencyMinorDigits('XAF'), 0, 'new XAF storage follows the shared zero-decimal scale');
   const store = await import('../backend/lib/store-sqlite.js');
   const user = await store.getOrCreateUserByTelegram('fixed-bundle-' + Date.now(), 'Fixed Bundle Test');
   const tenant = await store.createTenantForUser({
@@ -99,6 +103,16 @@ try {
   }, actor);
   assert.equal(secondQuote.offeringPricing[0].amountMinor, 10001);
   assert.equal(secondQuote.totalMinor, 10001);
+
+  const duplicatedSelectionQuote = await store.createQuote(chatId, {
+    customerId: customer.id,
+    offerings: [
+      { offeringId: published.id, versionNumber: 1, components: [{ componentKey: 'option-a' }] },
+      { offeringId: published.id, versionNumber: 1, components: [{ componentKey: 'option-b' }] },
+    ],
+  }, actor);
+  assert.equal(duplicatedSelectionQuote.offeringPricing.length, 2);
+  assert.equal(duplicatedSelectionQuote.totalMinor, 20002, 'each separate Offering selection receives exactly one fixed base charge');
 
   await assert.rejects(
     () => store.createQuote(chatId, {
