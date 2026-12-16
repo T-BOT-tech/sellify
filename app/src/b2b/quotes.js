@@ -275,6 +275,7 @@ export async function renderQuotes() {
         (q.notes ? '<div class="account-notes">' + escapeHtml(q.notes) + '</div>' : '') +
         transitionButtons(q) +
         '</div>';
+    }).join('');
   } catch (error) {
     list.innerHTML = `<div class="empty">${escapeHtml(error.message || 'Could not load quotes.')}</div>`;
   }
