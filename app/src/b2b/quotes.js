@@ -262,9 +262,11 @@ export async function renderQuotes() {
           : (item.description || item.productId);
         return `${escapeHtml(source)} × ${escapeHtml(item.quantityText || String(Number(item.quantity)))}`;
       }).join(', ');
-      const bundlePrices = (q.offeringPricing || []).map(item =>
-        'Fixed bundle ' + escapeHtml(item.offeringName || item.offeringId) + ': ' + escapeHtml(item.currency) + ' ' + Number(item.amountMinor).toLocaleString()
-      ).join(' · ');
+      const bundlePrices = (q.offeringPricing || []).map(item => {
+        const digits = new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency }).resolvedOptions().maximumFractionDigits;
+        const amount = new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency }).format(Number(item.amountMinor) / (10 ** digits));
+        return 'Fixed bundle ' + escapeHtml(item.offeringName || item.offeringId) + ': ' + escapeHtml(amount);
+      }).join(' · ');
       return '<div class="table-card account-card">' +
         '<div class="account-name">' + escapeHtml(q.quoteNumber) + ' · ' + escapeHtml(q.status) + '</div>' +
         '<div class="account-contact">Customer ' + escapeHtml(q.customerId) + ' · ' + escapeHtml(q.currency) + ' ' + Number(q.totalMinor).toLocaleString() + '</div>' +
