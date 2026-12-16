@@ -270,7 +270,11 @@ function renderOfferingList() {
       published ? 'Published v' + published.versionNumber : '',
       draft ? 'Draft v' + draft.versionNumber : '',
     ].filter(Boolean).join(' · ') || 'No version';
-    const componentCount = (draft || published)?.components?.length || 0;
+    const activeVersion = draft || published;
+    const componentCount = activeVersion?.components?.length || 0;
+    const pricingSummary = activeVersion?.pricingMode === 'FIXED_BUNDLE'
+      ? 'Fixed bundle · ' + (activeVersion.fixedBundleCurrency || '') + ' ' + (activeVersion.fixedBundlePrice || '')
+      : 'Component-sum pricing';
     const actions = [];
     if (canManage() && draft) {
       actions.push('<button type="button" data-offering-action="edit" data-offering-id="' + escapeAttr(offering.id) + '">Edit draft</button>');
@@ -293,7 +297,7 @@ function renderOfferingList() {
     return `
       <div class="table-card account-card">
         <div class="account-name">${escapeHtml(draft?.name || published?.name || 'Untitled Offering')} · ${escapeHtml(offering.status)}</div>
-        <div class="account-contact">${escapeHtml(versionText)} · ${componentCount} components</div>
+        <div class="account-contact">${escapeHtml(versionText)} · ${componentCount} components · ${escapeHtml(pricingSummary)}</div>
         ${(draft?.description || published?.description) ? '<div class="account-notes">' + escapeHtml(draft?.description || published?.description) + '</div>' : ''}
         ${warning}
         ${actions.length ? '<div class="table-actions">' + actions.join('') + '</div>' : ''}
