@@ -184,6 +184,19 @@ function addComponentRow(component = {}, group = {}) {
   updateCatalogHint(row);
 }
 
+function updatePricingModeFields() {
+  const mode = document.getElementById('offeringPricingMode')?.value || 'COMPONENT_SUM';
+  const fixedFields = document.getElementById('offeringFixedBundlePriceFields');
+  const componentSumFields = document.getElementById('offeringComponentSumPolicyFields');
+  const help = document.getElementById('offeringPricingModeHelp');
+  if (fixedFields) fixedFields.style.display = mode === 'FIXED_BUNDLE' ? '' : 'none';
+  if (componentSumFields) componentSumFields.style.display = mode === 'COMPONENT_SUM' ? '' : 'none';
+  if (help) help.textContent = mode === 'FIXED_BUNDLE'
+    ? 'The fixed base price is charged once per Offering selection. INCLUDED components are covered by it; CHARGEABLE components are separately priced add-ons; DISPLAY_ONLY components are informational. Optional and alternative choices do not change the base price. INCLUDED component quantities must be fixed.'
+    : 'Component-sum pricing evaluates CHARGEABLE components individually. INCLUDED components require an explicit zero-incremental policy.';
+
+}
+
 function collectDraftDefinition() {
   const rows = [...(document.getElementById('offeringComponents')?.querySelectorAll('[data-component-row]') || [])];
   if (!rows.length) throw new Error('Add at least one Product or Service component.');
@@ -230,8 +243,15 @@ function collectDraftDefinition() {
     }
     return component;
   });
-  const includedComponentPolicy = document.getElementById('offeringIncludedComponentPolicy')?.value || null;
-  return { components, groups: [...groupMap.values()], includedComponentPolicy };
+  const pricingMode = document.getElementById('offeringPricingMode')?.value || 'COMPONENT_SUM';
+  const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice')?.value.trim() || '';
+  const includedComponentPolicy = pricingMode === 'COMPONENT_SUM'
+    ? (document.getElementById('offeringIncludedComponentPolicy')?.value || null)
+    : null;
+  if (pricingMode === 'FIXED_BUNDLE' && !fixedBundlePrice) {
+    throw new Error('Enter the fixed bundle base price in the organization currency.');
+  }
+  return { components, groups: [...groupMap.values()], includedComponentPolicy, pricingMode, fixedBundlePrice };
 }
 
 function renderOfferingList() {
@@ -346,6 +366,11 @@ function resetBuilder() {
   if (components) components.innerHTML = '';
   const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
   if (includedPolicy) includedPolicy.value = '';
+  const pricingMode = document.getElementById('offeringPricingMode');
+  if (pricingMode) pricingMode.value = 'COMPONENT_SUM';
+  const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice');
+  if (fixedBundlePrice) fixedBundlePrice.value = '';
+  updatePricingModeFields();
   setMessage('');
 }
 
@@ -382,6 +407,11 @@ function openDraftEditor(offeringId) {
   document.getElementById('offeringDescription').value = draft.description || '';
   const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
   if (includedPolicy) includedPolicy.value = draft.includedComponentPolicy || '';
+  const pricingMode = document.getElementById('offeringPricingMode');
+  if (pricingMode) pricingMode.value = draft.pricingMode || 'COMPONENT_SUM';
+  const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice');
+  if (fixedBundlePrice) fixedBundlePrice.value = draft.fixedBundlePrice || '';
+  updatePricingModeFields();
   const groups = new Map((draft.groups || []).map(group => [group.groupKey, group]));
   const container = document.getElementById('offeringComponents');
   container.innerHTML = '';
@@ -402,6 +432,8 @@ async function saveDraft() {
     name,
     description,
     includedComponentPolicy: definition.includedComponentPolicy,
+    pricingMode: definition.pricingMode,
+    fixedBundlePrice: definition.fixedBundlePrice,
     components: definition.components,
     groups: definition.groups,
   };
@@ -500,7 +532,10 @@ export function bindOfferingUI() {
   const cancelButton = document.getElementById('offeringCancelEdit');
   const list = document.getElementById('offeringsList');
   const components = document.getElementById('offeringComponents');
+  const pricingMode = document.getElementById('offeringPricingMode');
   if (newButton) newButton.addEventListener('click', openNewBuilder);
+  if (pricingMode) pricingMode.addEventListener('change', updatePricingModeFields);
+  updatePricingModeFields();
   if (refreshButton) refreshButton.addEventListener('click', () => renderOfferings());
   if (addComponentButton) addComponentButton.addEventListener('click', () => addComponentRow());
   if (saveButton) saveButton.addEventListener('click', () => saveDraft().catch(error => setMessage(error.message || 'Could not save Offering draft.', true)));
