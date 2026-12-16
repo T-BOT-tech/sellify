@@ -27,6 +27,7 @@ try {
     { id: 'bundle-main', name: 'Main Product', price: 12000, currency: 'ETB', stock: 10 },
     { id: 'bundle-alt-a', name: 'Included Option A', price: 3000, currency: 'ETB', stock: 10 },
     { id: 'bundle-alt-b', name: 'Included Option B', price: 5000, currency: 'ETB', stock: 10 },
+    { id: 'bundle-included-extra', name: 'Optional Included Extra', price: 2000, currency: 'ETB', stock: 10 },
     { id: 'bundle-addon', name: 'Installation Add-on', price: 5000, currency: 'ETB', stock: 0, unit: 'visit', item_type: 'service' },
     { id: 'bundle-info', name: 'Warranty Information', price: 0, currency: 'ETB', stock: 0, unit: 'note', item_type: 'service' },
     { id: 'bundle-selectable', name: 'Selectable Quantity Item', price: 1000, currency: 'ETB', stock: 10 },
@@ -41,8 +42,9 @@ try {
       { componentKey: 'main', catalogItemId: 'bundle-main', selectionMode: 'REQUIRED', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'INCLUDED', displayOrder: 0 },
       { componentKey: 'option-a', catalogItemId: 'bundle-alt-a', selectionMode: 'ALTERNATIVE', selectionGroupKey: 'included-option', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'INCLUDED', displayOrder: 1 },
       { componentKey: 'option-b', catalogItemId: 'bundle-alt-b', selectionMode: 'ALTERNATIVE', selectionGroupKey: 'included-option', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'INCLUDED', displayOrder: 2 },
-      { componentKey: 'installation', catalogItemId: 'bundle-addon', selectionMode: 'OPTIONAL', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 3 },
-      { componentKey: 'warranty-note', catalogItemId: 'bundle-info', selectionMode: 'REQUIRED', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'DISPLAY_ONLY', displayOrder: 4 },
+      { componentKey: 'optional-included', catalogItemId: 'bundle-included-extra', selectionMode: 'OPTIONAL', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'INCLUDED', displayOrder: 3 },
+      { componentKey: 'installation', catalogItemId: 'bundle-addon', selectionMode: 'OPTIONAL', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 4 },
+      { componentKey: 'warranty-note', catalogItemId: 'bundle-info', selectionMode: 'REQUIRED', quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'DISPLAY_ONLY', displayOrder: 5 },
     ],
     groups: [{ groupKey: 'included-option', label: 'Included option', minSelect: 1, maxSelect: 1, displayOrder: 0 }],
   };
@@ -67,7 +69,7 @@ try {
     offerings: [{
       offeringId: published.id,
       versionNumber: 1,
-      components: [{ componentKey: 'option-a' }, { componentKey: 'installation' }],
+      components: [{ componentKey: 'option-a' }, { componentKey: 'optional-included' }, { componentKey: 'installation' }],
     }],
   }, actor);
 
@@ -80,6 +82,7 @@ try {
 
   const mainLine = quote.items.find(item => item.offeringComponentKey === 'main');
   const optionLine = quote.items.find(item => item.offeringComponentKey === 'option-a');
+  const optionalIncludedLine = quote.items.find(item => item.offeringComponentKey === 'optional-included');
   const addOnLine = quote.items.find(item => item.offeringComponentKey === 'installation');
   const displayLine = quote.items.find(item => item.offeringComponentKey === 'warranty-note');
   assert.equal(mainLine.lineTotalMinor, 0);
@@ -87,6 +90,8 @@ try {
   assert.equal(mainLine.pricingEvaluation.source, 'OFFERING_FIXED_BUNDLE_INCLUDED');
   assert.equal(mainLine.pricingEvaluation.referenceEvaluation.lineTotalMinor, 12000);
   assert.equal(optionLine.pricingEvaluation.referenceEvaluation.lineTotalMinor, 3000);
+  assert.equal(optionalIncludedLine.lineTotalMinor, 0, 'selected optional INCLUDED components remain covered by the same fixed base price');
+  assert.equal(optionalIncludedLine.pricingEvaluation.source, 'OFFERING_FIXED_BUNDLE_INCLUDED');
   assert.equal(addOnLine.lineTotalMinor, 5000, 'CHARGEABLE add-ons use canonical server Pricing in addition to the fixed base');
   assert.equal(displayLine.lineTotalMinor, 0);
   assert.equal(displayLine.pricingEvaluation.source, 'DISPLAY_ONLY');
