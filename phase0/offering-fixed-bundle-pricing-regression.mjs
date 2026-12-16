@@ -173,6 +173,15 @@ try {
 
   await assert.rejects(
     () => store.createOffering(chatId, {
+      idempotencyKey: 'fixed-bundle-overlong-price',
+      ...definition,
+      fixedBundlePrice: '9'.repeat(25),
+    }, actor),
+    error => error?.code === 'OFFERING_FIXED_BUNDLE_PRICE_OUT_OF_RANGE',
+  );
+
+  await assert.rejects(
+    () => store.createOffering(chatId, {
       idempotencyKey: 'fixed-bundle-no-included',
       name: 'Invalid no included components',
       pricingMode: 'FIXED_BUNDLE',
