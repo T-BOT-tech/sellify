@@ -15,7 +15,7 @@ const sharedAllowlist = new Set(BROWSER_SHARED_MODULES);
 
 assert.equal(new Set(BROWSER_BACKEND_MODULES).size, BROWSER_BACKEND_MODULES.length, 'backend allowlist has no duplicates');
 assert.equal(new Set(BROWSER_SHARED_MODULES).size, BROWSER_SHARED_MODULES.length, 'shared allowlist has no duplicates');
-assert.deepEqual(BROWSER_SHARED_MODULES, ['vertical-pack-manifests.js'], 'only the browser-required declarative shared manifest is served');
+assert.deepEqual(BROWSER_SHARED_MODULES, ['vertical-pack-manifests.js', 'money.js'], 'only browser-required declarative shared modules are served');
 assert.ok(!BROWSER_BACKEND_MODULES.some(file => /(?:server\.js|store-sqlite|\.db$|\.sqlite$)/i.test(file)), 'server implementation and persistent data are never allowlisted');
 
 function fileForBrowserUrl(urlPath) {
