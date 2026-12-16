@@ -49,15 +49,15 @@ export function createOfferingStore(dependencies) {
 
   function parseCurrencyAmountMinor(value, currency) {
     const raw = String(value ?? '').trim();
-    const match = raw.match(/^(?:0|[1-9][0-9]*)(?:\.([0-9]+))?$/);
+    const match = raw.match(/^([0-9]+)(?:\.([0-9]+))?$/);
     if (!match) throw offeringError('Fixed bundle price must be a non-negative decimal amount', 400, 'OFFERING_FIXED_BUNDLE_PRICE_INVALID');
     const digits = currencyMinorDigits(currency);
-    const fraction = match[1] || '';
+    const fraction = match[2] || '';
     if (fraction.length > digits) {
       throw offeringError('Fixed bundle price exceeds the currency precision', 400, 'OFFERING_FIXED_BUNDLE_PRICE_PRECISION');
     }
     const scale = 10n ** BigInt(digits);
-    const minor = BigInt(raw.split('.')[0]) * scale + BigInt(fraction.padEnd(digits, '0') || '0');
+    const minor = BigInt(match[1]) * scale + BigInt(fraction.padEnd(digits, '0') || '0');
     if (minor > BigInt(Number.MAX_SAFE_INTEGER)) {
       throw offeringError('Fixed bundle price exceeds the supported money range', 400, 'OFFERING_FIXED_BUNDLE_PRICE_OUT_OF_RANGE');
     }
@@ -67,7 +67,11 @@ export function createOfferingStore(dependencies) {
   function formatCurrencyAmountMinor(value, currency) {
     if (value == null) return '';
     const digits = currencyMinorDigits(currency);
-    return (Number(value) / (10 ** digits)).toFixed(digits);
+    const amount = BigInt(value);
+    const scale = 10n ** BigInt(digits);
+    const whole = String(amount / scale);
+    if (digits === 0) return whole;
+    return whole + '.' + String(amount % scale).padStart(digits, '0');
   }
 
   function commandKey(value) {
