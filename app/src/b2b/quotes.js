@@ -80,10 +80,14 @@ function renderOfferingComponents(offering) {
     const treatment = component.priceTreatment === 'DISPLAY_ONLY'
       ? 'Informational only — not charged'
       : component.priceTreatment === 'INCLUDED'
-        ? (version.includedComponentPolicy === 'ZERO_INCREMENTAL'
-          ? 'Included — no additional charge under the published Offering policy'
-          : 'Included — explicit server pricing policy required')
-        : 'Chargeable — evaluated by server pricing';
+        ? (version.pricingMode === 'FIXED_BUNDLE'
+          ? 'Included in the fixed bundle base price'
+          : version.includedComponentPolicy === 'ZERO_INCREMENTAL'
+            ? 'Included — no additional charge under the published Offering policy'
+            : 'Included — explicit server pricing policy required')
+        : version.pricingMode === 'FIXED_BUNDLE'
+          ? 'Separately priced add-on — server evaluated'
+          : 'Chargeable — evaluated by server pricing';
     return `<div class="table-card" style="padding:10px;margin:6px 0;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <strong>${escapeHtml(String(component.catalogItemName || key))}</strong>
@@ -96,7 +100,10 @@ function renderOfferingComponents(offering) {
   const freshness = version.catalogValidation?.isFresh
     ? '<div class="sync-note">Published Catalog references are current.</div>'
     : `<div class="empty">Catalog validation required: ${escapeHtml((version.catalogValidation?.reasonCodes || []).map(item => item.code || item).join(', ') || 'stale Catalog reference')}</div>`;
-  container.innerHTML = `<div style="grid-column:1/-1;"><strong>${escapeHtml(version.name || offering.name || 'Offering')} · v${Number(version.versionNumber)}</strong>${freshness}</div>${html}`;
+  const pricingSummary = version.pricingMode === 'FIXED_BUNDLE'
+    ? '<div class="sync-note">Fixed bundle base price: ' + escapeHtml(version.fixedBundleCurrency || '') + ' ' + escapeHtml(version.fixedBundlePrice || '') + ' per Offering selection. Selected CHARGEABLE components are additional server-priced add-ons.</div>'
+    : '<div class="sync-note">Component-sum pricing: CHARGEABLE components are evaluated individually.</div>';
+  container.innerHTML = '<div style="grid-column:1/-1;"><strong>' + escapeHtml(version.name || offering.name || 'Offering') + ' · v' + Number(version.versionNumber) + '</strong>' + freshness + pricingSummary + '</div>' + html;
 }
 
 export async function loadQuoteFormOptions() {
@@ -255,14 +262,17 @@ export async function renderQuotes() {
           : (item.description || item.productId);
         return `${escapeHtml(source)} × ${escapeHtml(item.quantityText || String(Number(item.quantity)))}`;
       }).join(', ');
-      return `<div class="table-card account-card">
-        <div class="account-name">${escapeHtml(q.quoteNumber)} · ${escapeHtml(q.status)}</div>
-        <div class="account-contact">Customer ${escapeHtml(q.customerId)} · ${escapeHtml(q.currency)} ${Number(q.totalMinor).toLocaleString()}</div>
-        <div class="account-notes">${items || 'No items'}${q.validUntil ? ` · Valid until ${escapeHtml(new Date(q.validUntil).toLocaleDateString())}` : ''}</div>
-        ${q.notes ? `<div class="account-notes">${escapeHtml(q.notes)}</div>` : ''}
-        ${transitionButtons(q)}
-      </div>`;
-    }).join('');
+      const bundlePrices = (q.offeringPricing || []).map(item =>
+        'Fixed bundle ' + escapeHtml(item.offeringName || item.offeringId) + ': ' + escapeHtml(item.currency) + ' ' + Number(item.amountMinor).toLocaleString()
+      ).join(' · ');
+      return '<div class="table-card account-card">' +
+        '<div class="account-name">' + escapeHtml(q.quoteNumber) + ' · ' + escapeHtml(q.status) + '</div>' +
+        '<div class="account-contact">Customer ' + escapeHtml(q.customerId) + ' · ' + escapeHtml(q.currency) + ' ' + Number(q.totalMinor).toLocaleString() + '</div>' +
+        '<div class="account-notes">' + (items || 'No items') + (q.validUntil ? ' · Valid until ' + escapeHtml(new Date(q.validUntil).toLocaleDateString()) : '') + '</div>' +
+        (bundlePrices ? '<div class="account-notes">' + bundlePrices + '</div>' : '') +
+        (q.notes ? '<div class="account-notes">' + escapeHtml(q.notes) + '</div>' : '') +
+        transitionButtons(q) +
+        '</div>';
   } catch (error) {
     list.innerHTML = `<div class="empty">${escapeHtml(error.message || 'Could not load quotes.')}</div>`;
   }
