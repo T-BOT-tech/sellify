@@ -36,6 +36,7 @@ jobs:
         run: |
           node --check app/src/catalog/offerings.js
           node --check app/src/b2b/quotes.js
+          node --check app/src/b2b/purchase-orders.js
       - name: Run Product/unit volume pricing UI regression
         run: node phase0/b2b-volume-pricing-ui-regression.mjs
       - name: Run Offering included-component pricing regression
