@@ -191,6 +191,13 @@ function updatePricingModeFields() {
   const help = document.getElementById('offeringPricingModeHelp');
   if (fixedFields) fixedFields.style.display = mode === 'FIXED_BUNDLE' ? '' : 'none';
   if (componentSumFields) componentSumFields.style.display = mode === 'COMPONENT_SUM' ? '' : 'none';
+  if (mode === 'COMPONENT_SUM') {
+    const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice');
+    if (fixedBundlePrice) fixedBundlePrice.value = '';
+  } else {
+    const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
+    if (includedPolicy) includedPolicy.value = '';
+  }
   if (help) help.textContent = mode === 'FIXED_BUNDLE'
     ? 'The fixed base price is charged once per Offering selection. INCLUDED components are covered by it; CHARGEABLE components are separately priced add-ons; DISPLAY_ONLY components are informational. Optional and alternative choices do not change the base price. INCLUDED component quantities must be fixed.'
     : 'Component-sum pricing evaluates CHARGEABLE components individually. INCLUDED components require an explicit zero-incremental policy.';
