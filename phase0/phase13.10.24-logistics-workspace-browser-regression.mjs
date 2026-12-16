@@ -159,7 +159,12 @@ try {
   }));
   await page.goto(baseUrl);
   await page.evaluate(async () => {
-    const state = await import('/src/state.js');
+    let state;
+    try {
+      state = await import('/src/state.js');
+    } catch (error) {
+      throw new Error('Initial state module import failed: ' + (error.stack || error.message));
+    }
     state.setConfig({
       ...state.config,
       chatId: 'test-tenant',
@@ -174,7 +179,12 @@ try {
       authRoles: [],
     });
     state.setOrders([]);
-    const logistics = await import('/src/logistics/ui.js');
+    let logistics;
+    try {
+      logistics = await import('/src/logistics/ui.js');
+    } catch (error) {
+      throw new Error('Logistics UI module import failed: ' + (error.stack || error.message));
+    }
     logistics.renderLogistics();
   });
 
