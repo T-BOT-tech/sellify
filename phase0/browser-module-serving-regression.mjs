@@ -74,6 +74,7 @@ for (const file of backendRequests) {
 }
 assert.ok(backendRequests.size > 0, 'bootstrap graph exercises shared backend modules');
 assert.ok(sharedRequests.has('vertical-pack-manifests.js'), 'bootstrap graph reaches the shared vertical manifest');
+assert.ok(sharedRequests.has('money.js'), 'browser money utility reaches the shared currency precision contract');
 
 assert.match(backendServer, /BROWSER_BACKEND_MODULES\.includes\(relativePath\)/, 'backend route checks exact module allowlist membership');
 assert.match(backendServer, /BROWSER_SHARED_MODULES\.includes\(relativePath\)/, 'backend shared route checks exact module allowlist membership');
