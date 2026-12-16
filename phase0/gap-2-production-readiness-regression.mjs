@@ -12,7 +12,8 @@ const requiredScripts = [
   'test:gap-2-logistics-authz','test:gap-2-delivery-assignment','test:gap-2-delivery-lifecycle',
   'test:gap-2-delivery-exception','test:gap-2-dispatch-workload','test:gap-2-delivery-frontend',
   'test:gap-2-delivery-certification','test:gap-2-route-dispatch-scope',
-  'test:gap-2-cross-feature-consistency','test:gap-2-adversarial-delivery'
+  'test:gap-2-cross-feature-consistency','test:gap-2-adversarial-delivery',
+  'test:offering-fixed-bundle-pricing'
 ];
 for (const script of requiredScripts) assert.equal(typeof pkg.scripts?.[script], 'string', 'missing ' + script);
 assert.match(ci, /node-version: \[24\]/);
@@ -31,8 +32,8 @@ assert.ok(deliveryLifecycleCiAliases.some(script => ci.includes('npm run ' + scr
   'CI must execute the shared delivery lifecycle/exception regression through one supported alias');
 
 const migrations = [...store.matchAll(/if \(!applied\.includes\((\d+)\)\)/g)].map(m => Number(m[1]));
-assert.equal(Math.max(...migrations), 92, 'latest migration must remain explicit');
-for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92]) {
+assert.equal(Math.max(...migrations), 93, 'latest migration must remain explicit');
+for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93]) {
   assert.ok(migrations.includes(version), 'missing explicit migration ' + version);
 }
 const migrationPosition = version => store.indexOf(`if (!applied.includes(${version}))`);
@@ -69,6 +70,8 @@ assert.ok(migrationPosition(90) > migrationPosition(89), 'Quote pricing evidence
 assert.match(store, /if \(!applied\.includes\(90\)\)[\s\S]*?ALTER TABLE quote_items ADD COLUMN pricing_evaluation_json[\s\S]*?ALTER TABLE purchase_order_items ADD COLUMN pricing_evaluation_json/, 'migration 90 must preserve Quote and Purchase Order line pricing evidence');
 assert.ok(migrationPosition(92) > migrationPosition(91), 'Offering included-component policy migration must follow Offering-aware Quote snapshots');
 assert.match(store, /if \(!applied\.includes\(92\)\)[\s\S]*?ALTER TABLE offering_versions ADD COLUMN included_component_policy[\s\S]*?offering_versions_included_policy_immutable_after_publish/, 'migration 92 must add the versioned included-component policy and publication immutability');
+assert.ok(migrationPosition(93) > migrationPosition(92), 'fixed-bundle pricing and Quote/PO snapshots must follow included-component policy');
+assert.match(store, /if \(!applied\.includes\(93\)\)[\s\S]*?ADD COLUMN pricing_mode TEXT[\s\S]*?ADD COLUMN fixed_bundle_price_minor INTEGER[\s\S]*?CREATE TABLE IF NOT EXISTS quote_offering_pricing[\s\S]*?CREATE TABLE IF NOT EXISTS purchase_order_offering_pricing/, 'migration 93 must add versioned Offering pricing mode and immutable Quote/PO bundle snapshots');
 assert.match(store, /if \(!applied\.includes\(89\)\)[\s\S]*?ADD COLUMN min_qty_units INTEGER[\s\S]*?ADD COLUMN quantity_precision INTEGER[\s\S]*?ADD COLUMN rule_type TEXT[\s\S]*?ADD COLUMN fixed_unit_price_minor INTEGER/,
   'migration 89 must add exact threshold units, precision, rule type, and fixed unit price');
 assert.match(store, /if \(!applied\.includes\(88\)\)[\s\S]*?ALTER TABLE volume_discount_rules ADD COLUMN product_id TEXT[\s\S]*?ALTER TABLE volume_discount_rules ADD COLUMN unit_code TEXT[\s\S]*?idx_volume_discount_rules_product_unit/, 'migration 88 must add Product/unit scope and its lookup index');
