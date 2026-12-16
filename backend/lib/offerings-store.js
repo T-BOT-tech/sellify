@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { parseQuantityUnits as parseScaledQuantityUnits, formatQuantityUnits } from './quantity.js';
+import { currencyMinorDigits as sharedCurrencyMinorDigits } from '../../shared/money.js';
 
 export function createOfferingStore(dependencies) {
   const {
@@ -40,11 +41,11 @@ export function createOfferingStore(dependencies) {
   }
 
   function currencyMinorDigits(currency) {
-    try {
-      return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
-    } catch {
+    const code = String(currency || '').trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code)) {
       throw offeringError('Offering bundle currency is invalid', 400, 'OFFERING_BUNDLE_CURRENCY_INVALID');
     }
+    return sharedCurrencyMinorDigits(code);
   }
 
   function parseCurrencyAmountMinor(value, currency) {
