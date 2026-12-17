@@ -15,4 +15,5 @@ export const BROWSER_BACKEND_MODULES = Object.freeze([
 
 export const BROWSER_SHARED_MODULES = Object.freeze([
   'vertical-pack-manifests.js',
+  'money.js',
 ]);

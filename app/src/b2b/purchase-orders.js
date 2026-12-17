@@ -1,6 +1,7 @@
 import { config, currentStaff } from '../state.js';
 import { hasPermission } from '../auth/permissions.js';
 import { escapeHtml } from '../utils/index.js';
+import { formatMoney } from '../utils/money.js';
 
 function baseUrl() { return (config.syncUrl || window.location.origin).replace(/\/$/, ''); }
 function headers() { return { 'Content-Type': 'application/json', ...(config.sessionToken ? { Authorization: `Bearer ${config.sessionToken}` } : {}) }; }
@@ -27,7 +28,10 @@ export async function renderPurchaseOrders() {
     list.innerHTML = orders.map(po => {
       const approval = po.status === 'SUBMITTED' && hasPermission(currentStaff?.role || '', 'b2b:po:approve')
         ? `<div class="table-actions"><button type="button" data-po-action="approve" data-po-id="${escapeHtml(po.id)}">Approve</button><button type="button" class="table-remove" data-po-action="reject" data-po-id="${escapeHtml(po.id)}">Reject</button></div>` : '';
-      return `<div class="table-card account-card"><div class="account-name">${escapeHtml(po.poNumber)} · ${escapeHtml(po.status)}</div><div class="account-contact">${escapeHtml(po.buyerReference || 'No buyer reference')} · ${escapeHtml(po.currency)} ${Number(po.totalMinor).toLocaleString()}</div><div class="account-notes">Quote ${escapeHtml(po.quoteId)}</div>${approval}</div>`;
+      const bundlePrices = (po.offeringPricing || []).map(item =>
+        'Fixed bundle ' + escapeHtml(item.offeringName || item.offeringId) + ': ' + escapeHtml(item.currency) + ' ' + escapeHtml(formatMoney(item.amountMinor, item.currency))
+      ).join(' · ');
+      return `<div class="table-card account-card"><div class="account-name">${escapeHtml(po.poNumber)} · ${escapeHtml(po.status)}</div><div class="account-contact">${escapeHtml(po.buyerReference || 'No buyer reference')} · ${escapeHtml(po.currency)} ${Number(po.totalMinor).toLocaleString()}</div><div class="account-notes">Quote ${escapeHtml(po.quoteId)}</div>${bundlePrices ? `<div class="account-notes">${bundlePrices}</div>` : ''}${approval}</div>`;
     }).join('');
   } catch (error) {
     list.innerHTML = `<div class="empty">${escapeHtml(error.message || 'Could not load purchase orders.')}</div>`;

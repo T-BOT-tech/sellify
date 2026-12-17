@@ -184,6 +184,26 @@ function addComponentRow(component = {}, group = {}) {
   updateCatalogHint(row);
 }
 
+function updatePricingModeFields() {
+  const mode = document.getElementById('offeringPricingMode')?.value || 'COMPONENT_SUM';
+  const fixedFields = document.getElementById('offeringFixedBundlePriceFields');
+  const componentSumFields = document.getElementById('offeringComponentSumPolicyFields');
+  const help = document.getElementById('offeringPricingModeHelp');
+  if (fixedFields) fixedFields.style.display = mode === 'FIXED_BUNDLE' ? '' : 'none';
+  if (componentSumFields) componentSumFields.style.display = mode === 'COMPONENT_SUM' ? '' : 'none';
+  if (mode === 'COMPONENT_SUM') {
+    const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice');
+    if (fixedBundlePrice) fixedBundlePrice.value = '';
+  } else {
+    const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
+    if (includedPolicy) includedPolicy.value = '';
+  }
+  if (help) help.textContent = mode === 'FIXED_BUNDLE'
+    ? 'The fixed base price is charged once per Offering selection. INCLUDED components are covered by it; CHARGEABLE components are separately priced add-ons; DISPLAY_ONLY components are informational. Optional and alternative choices do not change the base price. INCLUDED component quantities must be fixed.'
+    : 'Component-sum pricing evaluates CHARGEABLE components individually. INCLUDED components require an explicit zero-incremental policy.';
+
+}
+
 function collectDraftDefinition() {
   const rows = [...(document.getElementById('offeringComponents')?.querySelectorAll('[data-component-row]') || [])];
   if (!rows.length) throw new Error('Add at least one Product or Service component.');
@@ -230,7 +250,15 @@ function collectDraftDefinition() {
     }
     return component;
   });
-  return { components, groups: [...groupMap.values()] };
+  const pricingMode = document.getElementById('offeringPricingMode')?.value || 'COMPONENT_SUM';
+  const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice')?.value.trim() || '';
+  const includedComponentPolicy = pricingMode === 'COMPONENT_SUM'
+    ? (document.getElementById('offeringIncludedComponentPolicy')?.value || null)
+    : null;
+  if (pricingMode === 'FIXED_BUNDLE' && !fixedBundlePrice) {
+    throw new Error('Enter the fixed bundle base price in the organization currency.');
+  }
+  return { components, groups: [...groupMap.values()], includedComponentPolicy, pricingMode, fixedBundlePrice };
 }
 
 function renderOfferingList() {
@@ -249,7 +277,11 @@ function renderOfferingList() {
       published ? 'Published v' + published.versionNumber : '',
       draft ? 'Draft v' + draft.versionNumber : '',
     ].filter(Boolean).join(' · ') || 'No version';
-    const componentCount = (draft || published)?.components?.length || 0;
+    const activeVersion = draft || published;
+    const componentCount = activeVersion?.components?.length || 0;
+    const pricingSummary = activeVersion?.pricingMode === 'FIXED_BUNDLE'
+      ? 'Fixed bundle · ' + (activeVersion.fixedBundleCurrency || '') + ' ' + (activeVersion.fixedBundlePrice || '')
+      : 'Component-sum pricing';
     const actions = [];
     if (canManage() && draft) {
       actions.push('<button type="button" data-offering-action="edit" data-offering-id="' + escapeAttr(offering.id) + '">Edit draft</button>');
@@ -272,7 +304,7 @@ function renderOfferingList() {
     return `
       <div class="table-card account-card">
         <div class="account-name">${escapeHtml(draft?.name || published?.name || 'Untitled Offering')} · ${escapeHtml(offering.status)}</div>
-        <div class="account-contact">${escapeHtml(versionText)} · ${componentCount} components</div>
+        <div class="account-contact">${escapeHtml(versionText)} · ${componentCount} components · ${escapeHtml(pricingSummary)}</div>
         ${(draft?.description || published?.description) ? '<div class="account-notes">' + escapeHtml(draft?.description || published?.description) + '</div>' : ''}
         ${warning}
         ${actions.length ? '<div class="table-actions">' + actions.join('') + '</div>' : ''}
@@ -343,6 +375,13 @@ function resetBuilder() {
   if (description) description.value = '';
   const components = document.getElementById('offeringComponents');
   if (components) components.innerHTML = '';
+  const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
+  if (includedPolicy) includedPolicy.value = '';
+  const pricingMode = document.getElementById('offeringPricingMode');
+  if (pricingMode) pricingMode.value = 'COMPONENT_SUM';
+  const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice');
+  if (fixedBundlePrice) fixedBundlePrice.value = '';
+  updatePricingModeFields();
   setMessage('');
 }
 
@@ -377,6 +416,13 @@ function openDraftEditor(offeringId) {
   document.getElementById('offeringRecordVersion').value = String(draft.recordVersion);
   document.getElementById('offeringName').value = draft.name || '';
   document.getElementById('offeringDescription').value = draft.description || '';
+  const includedPolicy = document.getElementById('offeringIncludedComponentPolicy');
+  if (includedPolicy) includedPolicy.value = draft.includedComponentPolicy || '';
+  const pricingMode = document.getElementById('offeringPricingMode');
+  if (pricingMode) pricingMode.value = draft.pricingMode || 'COMPONENT_SUM';
+  const fixedBundlePrice = document.getElementById('offeringFixedBundlePrice');
+  if (fixedBundlePrice) fixedBundlePrice.value = draft.fixedBundlePrice || '';
+  updatePricingModeFields();
   const groups = new Map((draft.groups || []).map(group => [group.groupKey, group]));
   const container = document.getElementById('offeringComponents');
   container.innerHTML = '';
@@ -396,6 +442,9 @@ async function saveDraft() {
     idempotencyKey: uid(),
     name,
     description,
+    includedComponentPolicy: definition.includedComponentPolicy,
+    pricingMode: definition.pricingMode,
+    fixedBundlePrice: definition.fixedBundlePrice,
     components: definition.components,
     groups: definition.groups,
   };
@@ -494,7 +543,10 @@ export function bindOfferingUI() {
   const cancelButton = document.getElementById('offeringCancelEdit');
   const list = document.getElementById('offeringsList');
   const components = document.getElementById('offeringComponents');
+  const pricingMode = document.getElementById('offeringPricingMode');
   if (newButton) newButton.addEventListener('click', openNewBuilder);
+  if (pricingMode) pricingMode.addEventListener('change', updatePricingModeFields);
+  updatePricingModeFields();
   if (refreshButton) refreshButton.addEventListener('click', () => renderOfferings());
   if (addComponentButton) addComponentButton.addEventListener('click', () => addComponentRow());
   if (saveButton) saveButton.addEventListener('click', () => saveDraft().catch(error => setMessage(error.message || 'Could not save Offering draft.', true)));

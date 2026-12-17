@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import { parseQuantityUnits as parseScaledQuantityUnits, formatQuantityUnits } from './quantity.js';
+import { currencyMinorDigits as sharedCurrencyMinorDigits } from '../../shared/money.js';
 
 export function createOfferingStore(dependencies) {
   const {
     getDb,
     ensureDatabase,
     tenantOrganizationId,
+    tenantCurrency,
     assertProcurementActor,
     normaliseProduct,
     parseJSON,
@@ -38,6 +40,44 @@ export function createOfferingStore(dependencies) {
     return result;
   }
 
+  function currencyMinorDigits(currency) {
+    const code = String(currency || '').trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code)) {
+      throw offeringError('Offering bundle currency is invalid', 400, 'OFFERING_BUNDLE_CURRENCY_INVALID');
+    }
+    return sharedCurrencyMinorDigits(code);
+  }
+
+  function parseCurrencyAmountMinor(value, currency) {
+    const raw = String(value ?? '').trim();
+    if (raw.length > 24) {
+      throw offeringError('Fixed bundle price exceeds the supported input length', 400, 'OFFERING_FIXED_BUNDLE_PRICE_OUT_OF_RANGE');
+    }
+    const match = raw.match(/^([0-9]+)(?:\.([0-9]+))?$/);
+    if (!match) throw offeringError('Fixed bundle price must be a non-negative decimal amount', 400, 'OFFERING_FIXED_BUNDLE_PRICE_INVALID');
+    const digits = currencyMinorDigits(currency);
+    const fraction = match[2] || '';
+    if (fraction.length > digits) {
+      throw offeringError('Fixed bundle price exceeds the currency precision', 400, 'OFFERING_FIXED_BUNDLE_PRICE_PRECISION');
+    }
+    const scale = 10n ** BigInt(digits);
+    const minor = BigInt(match[1]) * scale + BigInt(fraction.padEnd(digits, '0') || '0');
+    if (minor > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw offeringError('Fixed bundle price exceeds the supported money range', 400, 'OFFERING_FIXED_BUNDLE_PRICE_OUT_OF_RANGE');
+    }
+    return Number(minor);
+  }
+
+  function formatCurrencyAmountMinor(value, currency) {
+    if (value == null) return '';
+    const digits = currencyMinorDigits(currency);
+    const amount = BigInt(value);
+    const scale = 10n ** BigInt(digits);
+    const whole = String(amount / scale);
+    if (digits === 0) return whole;
+    return whole + '.' + String(amount % scale).padStart(digits, '0');
+  }
+
   function commandKey(value) {
     const result = String(value ?? '').trim();
     if (!result || result.length > 128) {
@@ -57,6 +97,25 @@ export function createOfferingStore(dependencies) {
   function normalizeOfferingDefinition(chatId, input) {
     const name = requiredText(input.name, 'Offering name', 200);
     const description = optionalText(input.description, 4000);
+    const pricingMode = String(input.pricingMode ?? 'COMPONENT_SUM').trim().toUpperCase();
+    if (!['COMPONENT_SUM', 'FIXED_BUNDLE'].includes(pricingMode)) {
+      throw offeringError('Unsupported Offering pricing mode', 400, 'OFFERING_PRICING_MODE_INVALID');
+    }
+    const includedComponentPolicy = input.includedComponentPolicy == null || input.includedComponentPolicy === ''
+      ? null : String(input.includedComponentPolicy).trim().toUpperCase();
+    if (includedComponentPolicy != null && includedComponentPolicy !== 'ZERO_INCREMENTAL') {
+      throw offeringError('Unsupported included-component pricing policy', 400, 'OFFERING_INCLUDED_POLICY_INVALID');
+    }
+    const fixedBundleCurrency = String(tenantCurrency(chatId) || 'ETB').trim().toUpperCase();
+    const fixedBundlePriceMinor = pricingMode === 'FIXED_BUNDLE'
+      ? parseCurrencyAmountMinor(input.fixedBundlePrice, fixedBundleCurrency)
+      : null;
+    if (pricingMode === 'COMPONENT_SUM' && input.fixedBundlePrice != null && String(input.fixedBundlePrice).trim() !== '') {
+      throw offeringError('A fixed bundle price is only valid in FIXED_BUNDLE mode', 400, 'OFFERING_FIXED_BUNDLE_MODE_REQUIRED');
+    }
+    if (pricingMode === 'FIXED_BUNDLE' && includedComponentPolicy != null) {
+      throw offeringError('ZERO_INCREMENTAL is a component-sum policy; fixed bundles use their versioned base price', 400, 'OFFERING_INCLUDED_POLICY_MODE_CONFLICT');
+    }
     const componentInputs = Array.isArray(input.components) ? input.components : null;
     if (!componentInputs || componentInputs.length < 1 || componentInputs.length > 100) {
       throw offeringError('Offering must contain between 1 and 100 components', 400, 'OFFERING_COMPONENTS_REQUIRED');
@@ -224,6 +283,16 @@ export function createOfferingStore(dependencies) {
         throw offeringError('A component cannot depend on itself', 400, 'OFFERING_COMPONENT_DEPENDENCY_CYCLE');
       }
     }
+    if (pricingMode === 'FIXED_BUNDLE') {
+      const includedComponents = components.filter(component => component.priceTreatment === 'INCLUDED');
+      if (!includedComponents.length) {
+        throw offeringError('A fixed bundle must define at least one INCLUDED component', 400, 'OFFERING_FIXED_BUNDLE_INCLUDED_COMPONENT_REQUIRED');
+      }
+      if (includedComponents.some(component => component.quantityMode === 'SELECTABLE')) {
+        throw offeringError('INCLUDED component quantities must be fixed for a fixed-price bundle; use CHARGEABLE for quantity-priced add-ons', 400, 'OFFERING_FIXED_BUNDLE_SELECTABLE_INCLUDED_QUANTITY');
+      }
+    }
+
     for (const component of components) {
       const visited = new Set([component.componentKey]);
       let next = component.dependsOnComponentKey;
@@ -236,7 +305,7 @@ export function createOfferingStore(dependencies) {
       }
     }
 
-    return { name, description, groups, components };
+    return { name, description, groups, components, includedComponentPolicy, pricingMode, fixedBundlePriceMinor, fixedBundleCurrency };
   }
 
   function insertOfferingDefinition(versionId, definition) {
@@ -373,6 +442,11 @@ export function createOfferingStore(dependencies) {
         status: versionRow.status,
         name: versionRow.name,
         description: versionRow.description,
+        includedComponentPolicy: versionRow.included_component_policy || null,
+        pricingMode: versionRow.pricing_mode || 'COMPONENT_SUM',
+        fixedBundlePriceMinor: versionRow.fixed_bundle_price_minor == null ? null : Number(versionRow.fixed_bundle_price_minor),
+        fixedBundlePrice: versionRow.fixed_bundle_price_minor == null ? '' : formatCurrencyAmountMinor(versionRow.fixed_bundle_price_minor, versionRow.fixed_bundle_currency || tenantCurrency(chatId)),
+        fixedBundleCurrency: versionRow.fixed_bundle_currency || null,
         recordVersion: Number(versionRow.record_version || 1),
         publishedAt: versionRow.published_at,
         createdAt: versionRow.created_at,
@@ -431,6 +505,9 @@ export function createOfferingStore(dependencies) {
     const payload = {
       name: input.name,
       description: input.description,
+      includedComponentPolicy: input.includedComponentPolicy ?? null,
+      pricingMode: input.pricingMode ?? 'COMPONENT_SUM',
+      fixedBundlePrice: input.fixedBundlePrice ?? '',
       components: input.components,
       groups: input.groups || [],
     };
@@ -459,15 +536,21 @@ export function createOfferingStore(dependencies) {
         db.prepare(`
           INSERT INTO offering_versions
             (id, offering_id, organization_id, chat_id, version_number, status,
-             name, description, record_version, created_by_user_id, updated_by_user_id,
-             published_by_user_id, published_at, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 1, 'DRAFT', ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
-        `).run(versionId, offeringId, organizationId, String(chatId), definition.name, definition.description, String(actorId), String(actorId), now, now);
+             name, description, included_component_policy, pricing_mode, fixed_bundle_price_minor, fixed_bundle_currency,
+             record_version, created_by_user_id, updated_by_user_id, published_by_user_id, published_at, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 1, 'DRAFT', ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
+        `).run(versionId, offeringId, organizationId, String(chatId), definition.name, definition.description,
+          definition.includedComponentPolicy, definition.pricingMode, definition.fixedBundlePriceMinor,
+          definition.fixedBundlePriceMinor == null ? null : definition.fixedBundleCurrency,
+          String(actorId), String(actorId), now, now);
         insertOfferingDefinition(versionId, definition);
         audit(String(chatId), 'offering.created', 'offering', offeringId, {
           versionNumber: 1,
           componentCount: definition.components.length,
           groupCount: definition.groups.length,
+          includedComponentPolicy: definition.includedComponentPolicy,
+          pricingMode: definition.pricingMode,
+          fixedBundlePriceMinor: definition.fixedBundlePriceMinor,
         }, { organizationId, actorId: String(actorId) });
         recordCommand(organizationId, chatId, offeringId, key, 'CREATE', fingerprint);
       }
@@ -494,6 +577,10 @@ export function createOfferingStore(dependencies) {
       expectedRecordVersion,
       name: input.name,
       description: input.description,
+      includedComponentPolicy: Object.prototype.hasOwnProperty.call(input, 'includedComponentPolicy')
+        ? input.includedComponentPolicy : '__PRESERVE_EXISTING__',
+      pricingMode: Object.prototype.hasOwnProperty.call(input, 'pricingMode') ? input.pricingMode : '__PRESERVE_EXISTING__',
+      fixedBundlePrice: Object.prototype.hasOwnProperty.call(input, 'fixedBundlePrice') ? input.fixedBundlePrice : '__PRESERVE_EXISTING__',
       components: input.components,
       groups: input.groups || [],
     };
@@ -522,6 +609,12 @@ export function createOfferingStore(dependencies) {
         const definition = normalizeOfferingDefinition(chatId, {
           name: input.name ?? version.name,
           description: input.description ?? version.description,
+          includedComponentPolicy: Object.prototype.hasOwnProperty.call(input, 'includedComponentPolicy')
+            ? input.includedComponentPolicy : version.included_component_policy,
+          pricingMode: Object.prototype.hasOwnProperty.call(input, 'pricingMode') ? input.pricingMode : (version.pricing_mode || 'COMPONENT_SUM'),
+          fixedBundlePrice: Object.prototype.hasOwnProperty.call(input, 'fixedBundlePrice')
+            ? input.fixedBundlePrice
+            : formatCurrencyAmountMinor(version.fixed_bundle_price_minor, version.fixed_bundle_currency || tenantCurrency(chatId)),
           components: input.components,
           groups: input.groups || [],
         });
@@ -531,10 +624,13 @@ export function createOfferingStore(dependencies) {
         const now = nowIso();
         db.prepare(`
           UPDATE offering_versions
-          SET name = ?, description = ?, record_version = record_version + 1,
+          SET name = ?, description = ?, included_component_policy = ?, pricing_mode = ?,
+              fixed_bundle_price_minor = ?, fixed_bundle_currency = ?, record_version = record_version + 1,
               updated_by_user_id = ?, updated_at = ?
           WHERE id = ? AND status = 'DRAFT' AND record_version = ?
-        `).run(definition.name, definition.description, String(actorId), now, version.id, expectedRecordVersion);
+        `).run(definition.name, definition.description, definition.includedComponentPolicy, definition.pricingMode,
+          definition.fixedBundlePriceMinor, definition.fixedBundlePriceMinor == null ? null : definition.fixedBundleCurrency,
+          String(actorId), now, version.id, expectedRecordVersion);
         db.prepare(`
           UPDATE offerings
           SET updated_by_user_id = ?, updated_at = ?, row_version = row_version + 1
@@ -544,6 +640,9 @@ export function createOfferingStore(dependencies) {
           versionNumber: Number(version.version_number),
           recordVersion: expectedRecordVersion + 1,
           componentCount: definition.components.length,
+          includedComponentPolicy: definition.includedComponentPolicy,
+          pricingMode: definition.pricingMode,
+          fixedBundlePriceMinor: definition.fixedBundlePriceMinor,
         }, { organizationId, actorId: String(actorId) });
         recordCommand(organizationId, chatId, offeringId, key, 'UPDATE_DRAFT', fingerprint);
       }
@@ -594,11 +693,13 @@ export function createOfferingStore(dependencies) {
         db.prepare(`
           INSERT INTO offering_versions
             (id, offering_id, organization_id, chat_id, version_number, status,
-             name, description, record_version, created_by_user_id, updated_by_user_id,
-             published_by_user_id, published_at, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
+             name, description, included_component_policy, pricing_mode, fixed_bundle_price_minor, fixed_bundle_currency,
+             record_version, created_by_user_id, updated_by_user_id, published_by_user_id, published_at, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, NULL, ?, ?)
         `).run(versionId, String(offeringId), String(organizationId), String(chatId), versionNumber,
-          source.name, source.description, String(actorId), String(actorId), now, now);
+          source.name, source.description, source.included_component_policy || null, source.pricing_mode || 'COMPONENT_SUM',
+          source.fixed_bundle_price_minor ?? null, source.fixed_bundle_currency || null,
+          String(actorId), String(actorId), now, now);
 
         const groups = db.prepare(
           'SELECT * FROM offering_component_groups WHERE offering_version_id = ?'

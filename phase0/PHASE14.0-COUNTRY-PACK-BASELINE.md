@@ -15,7 +15,8 @@ Date Formats. Ethiopia is the first implementation candidate.
 ## Source-derived existing authorities
 - Organization country/currency/timezone: `backend/lib/store-sqlite.js` organization authority.
 - Client persisted configuration: `app/src/state.js`.
-- Currency formatting: `app/src/config/currency.js` + `app/src/utils/money.js`.
+- Currency formatting: `app/src/config/currency.js`.
+- Persisted minor-unit precision: `shared/money.js`, consumed by `app/src/utils/money.js` and backend fixed-bundle price parsing.
 - Locale defaults: `app/src/config/locale-defaults.js` (best-effort onboarding hint only).
 - Languages: `app/src/i18n/translations.js` and `app/src/i18n/locales/*`.
 - Payment provider boundary: `backend/lib/payments/provider-registry.js`.
@@ -28,7 +29,9 @@ Date Formats. Ethiopia is the first implementation candidate.
    order state, fulfillment, authorization, audit, or event persistence.
 3. Provider-specific behavior remains behind the existing provider adapter boundary.
 4. Existing currency/money behavior is preserved until a deliberate migration
-   proves any scale change safe.
+   proves any scale change safe. The shared precision map preserves existing
+   persisted scales (including XOF at two decimals); centralizing the map does
+   not itself change any stored amount.
 5. Existing timezone country guessing remains non-authoritative.
 6. Country-specific tax/document/compliance rules stay outside universal Core.
 7. No country persistence schema is introduced in this baseline lock.

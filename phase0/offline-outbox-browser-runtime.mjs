@@ -15,7 +15,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     // Match the production browser-module boundary: only exact, reviewed
-    // browser-safe backend policy modules and the declarative shared manifest
+    // browser-safe backend policy modules and declarative shared modules
     // may be served. Never expose the backend tree or persistent data.
     const backendModules = new Set([
       'lib/authorization.js',
@@ -28,7 +28,7 @@ const server = http.createServer(async (req, res) => {
       'lib/security-context.js',
       'lib/tenant-isolation.js',
     ]);
-    const sharedModules = new Set(['vertical-pack-manifests.js']);
+    const sharedModules = new Set(['vertical-pack-manifests.js', 'money.js']);
     let filePath;
     if (pathname.startsWith('/app/src/')) {
       filePath = path.resolve(root, `.${pathname}`);

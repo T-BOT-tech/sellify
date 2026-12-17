@@ -149,6 +149,8 @@ jobs:
         run: npm run phase11.3:quotes-test
       - name: B2B canonical customer pricing regression
         run: npm run phase11.3:b2b-test
+      - name: Offering fixed-bundle pricing regression
+        run: npm run test:offering-fixed-bundle-pricing
       - name: B2B purchase order creation and approval regression
         run: npm run phase11.3:po-test
       - name: Phase 17.7 Procurement receiving reservation and atomic posting regression
