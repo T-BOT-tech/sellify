@@ -6340,6 +6340,18 @@ function stableQuoteRequestValue(value) {
   return value;
 }
 
+async function waitForDatabaseTransactionSlot() {
+  const deadline = Date.now() + 5000;
+  while (db.isTransaction) {
+    if (Date.now() >= deadline) {
+      throw Object.assign(new Error('Quote creation is waiting for another database transaction'), {
+        statusCode: 503, code: 'DATABASE_TRANSACTION_BUSY',
+      });
+    }
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
 export async function createQuote(chatId, input = {}, actor = null) {
   const organizationId = await tenantOrganizationId(chatId);
   const customerId = String(input.customerId ?? input.customer_id ?? '').trim();
@@ -6366,6 +6378,7 @@ export async function createQuote(chatId, input = {}, actor = null) {
     explicitQuoteId: input.id == null ? null : String(input.id),
   }))).digest('hex') : null;
   const id = String(input.id || crypto.randomUUID());
+  await waitForDatabaseTransactionSlot();
   db.exec('BEGIN IMMEDIATE');
   try {
     if (idempotencyKey) {

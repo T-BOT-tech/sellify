@@ -229,11 +229,20 @@ try {
     idempotencyKey: 'b4-fixed-bundle-publish-0001',
     expectedRecordVersion: fixedBundleDraftVersion.recordVersion,
   }, actor);
-  const fixedBundleQuote = await store.createQuote(chatId, {
+  const fixedBundleQuotePayload = {
     customerId: customer.id,
     offerings: [{ offeringId: fixedBundleOffering.id, versionNumber: 1 }],
     notes: 'B4 fixed-bundle conversion snapshot',
-  }, actor);
+  };
+  const fixedBundleQuoteKey = 'b4-fixed-bundle-quote-create-0001';
+  const fixedBundleQuotes = await Promise.all([
+    store.createQuote(chatId, { ...fixedBundleQuotePayload, idempotencyKey: fixedBundleQuoteKey }, actor),
+    store.createQuote(chatId, { ...fixedBundleQuotePayload, idempotencyKey: fixedBundleQuoteKey }, actor),
+  ]);
+  assert.equal(new Set(fixedBundleQuotes.map(item => item.id)).size, 1,
+    'concurrent Offering Quote creation must return one canonical Quote');
+  assert.equal(fixedBundleQuotes.filter(item => item.replayed).length, 1);
+  const fixedBundleQuote = fixedBundleQuotes.find(item => !item.replayed) || fixedBundleQuotes[0];
   assert.equal(fixedBundleQuote.offeringPricing.length, 1);
   assert.equal(fixedBundleQuote.offeringPricing[0].pricingMode, 'FIXED_BUNDLE');
   assert.equal(fixedBundleQuote.offeringPricing[0].amountMinor, 25000);
