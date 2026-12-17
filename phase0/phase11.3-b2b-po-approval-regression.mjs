@@ -95,7 +95,7 @@ function transitionInChild(target) {
         process.stdout.write(JSON.stringify({ ok: true, status: result.status }));
       } catch (error) {
         process.stdout.write(JSON.stringify({
-          ok: false, code: error?.code || 'UNKNOWN', statusCode: error?.statusCode || 500,
+          ok: false, code: error?.code || 'UNKNOWN', statusCode: error?.statusCode || 500, message: String(error?.message || error),
         }));
       }
     `;
@@ -129,6 +129,7 @@ const competingTransitions = await Promise.all([
   transitionInChild('APPROVED'),
   transitionInChild('REJECTED'),
 ]);
+console.log('Concurrent Purchase Order transition outcomes:', JSON.stringify(competingTransitions));
 assert.equal(competingTransitions.filter(result => result.ok).length, 1,
   'only one concurrent terminal Purchase Order transition may succeed');
 assert.equal(competingTransitions.filter(result => !result.ok).length, 1);
