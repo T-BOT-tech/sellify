@@ -80,8 +80,8 @@ assert.equal(idempotentQuoteReplay.replayed, true);
 const quoteIdempotencyDb = store.getDatabaseForTests();
 assert.equal(quoteIdempotencyDb.prepare(`
   SELECT COUNT(*) AS n FROM b2b_quote_creation_idempotency
-  WHERE organization_id = ? AND idempotency_key = ?
-`).get(tenant.organizationId, quoteIdempotencyKey).n, 1);
+  WHERE idempotency_key = ?
+`).get(quoteIdempotencyKey).n, 1);
 await assert.rejects(
   () => store.createQuote(chatId, {
     ...quoteIdempotencyPayload,
@@ -103,8 +103,8 @@ const concurrentQuotes = await Promise.all([
 assert.equal(new Set(concurrentQuotes.map(item => item.id)).size, 1);
 assert.equal(quoteIdempotencyDb.prepare(`
   SELECT COUNT(*) AS n FROM b2b_quote_creation_idempotency
-  WHERE organization_id = ? AND idempotency_key = ?
-`).get(tenant.organizationId, concurrentQuoteKey).n, 1);
+  WHERE idempotency_key = ?
+`).get(concurrentQuoteKey).n, 1);
 
 // Caller-supplied prices in either supported legacy spelling are untrusted.
 // The canonical customer price must win even when supplied values undercut it.

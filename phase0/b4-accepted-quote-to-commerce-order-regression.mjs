@@ -407,8 +407,8 @@ try {
   assert.equal(replayedQuoteResponse.body.quote.id, createdQuoteResponse.body.quote.id);
   assert.equal(db.prepare(`
     SELECT COUNT(*) AS n FROM b2b_quote_creation_idempotency
-    WHERE organization_id = ? AND idempotency_key = ?
-  `).get(tenant.organizationId, quoteCreateKey).n, 1);
+    WHERE idempotency_key = ?
+  `).get(quoteCreateKey).n, 1);
   const mismatchedQuoteReplay = await createQuoteHttp(ownerSession.token, quoteCreateKey, {
     ...quoteCreatePayload, items: [{ productId: 'b4-item', quantity: 3 }],
   });
