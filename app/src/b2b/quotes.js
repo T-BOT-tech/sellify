@@ -185,7 +185,64 @@ function collectOfferingComponentSelection(offering) {
   });
 }
 
-export async function createQuoteFromUI() {
+export async const pendingQuoteCreateKeys = new Map();
+
+function stableQuotePayload(value) {
+  if (Array.isArray(value)) return value.map(stableQuotePayload);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort()
+      .map(key => [key, stableQuotePayload(value[key])]));
+  }
+  return value;
+}
+
+async function quotePayloadFingerprint(payload) {
+  const serialized = JSON.stringify(stableQuotePayload(payload));
+  if (globalThis.crypto?.subtle && typeof TextEncoder !== 'undefined') {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized));
+    return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  let hash = 2166136261;
+  for (let index = 0; index < serialized.length; index += 1) {
+    hash ^= serialized.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv1a-${(hash >>> 0).toString(16)}-${serialized.length}`;
+}
+
+async function pendingQuoteCreateKey(payload) {
+  const fingerprint = await quotePayloadFingerprint(payload);
+  const storageKey = `sellify:b2b-quote-create:${config.chatId}`;
+  const mapKey = `${config.chatId}:${fingerprint}`;
+  let entries = {};
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(storageKey) || '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) entries = parsed;
+  } catch {}
+  let key = entries[fingerprint] || pendingQuoteCreateKeys.get(mapKey);
+  if (!key) {
+    key = globalThis.crypto?.randomUUID?.()
+      || `quote-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    entries[fingerprint] = key;
+    entries = Object.fromEntries(Object.entries(entries).slice(-12));
+    pendingQuoteCreateKeys.set(mapKey, key);
+    try { sessionStorage.setItem(storageKey, JSON.stringify(entries)); } catch {}
+  }
+  return { fingerprint, storageKey, mapKey, key };
+}
+
+function clearPendingQuoteCreateKey(pending) {
+  pendingQuoteCreateKeys.delete(pending.mapKey);
+  try {
+    const entries = JSON.parse(sessionStorage.getItem(pending.storageKey) || '{}');
+    if (entries[pending.fingerprint] === pending.key) {
+      delete entries[pending.fingerprint];
+      sessionStorage.setItem(pending.storageKey, JSON.stringify(entries));
+    }
+  } catch {}
+}
+
+function createQuoteFromUI() {
   if (!canManage()) return;
   const customerId = document.getElementById('b2bQuoteCustomer')?.value || '';
   const notes = document.getElementById('b2bQuoteNotes')?.value.trim() || '';
@@ -211,10 +268,13 @@ export async function createQuoteFromUI() {
     }
     payload.items = [{ productId, quantity }];
   }
+  const pending = await pendingQuoteCreateKey(payload);
   await request(`/tenants/${encodeURIComponent(config.chatId)}/b2b/quotes`, {
     method: 'POST',
+    headers: { 'Idempotency-Key': pending.key },
     body: JSON.stringify(payload),
   });
+  clearPendingQuoteCreateKey(pending);
   document.getElementById('b2bQuoteQuantity').value = '1';
   document.getElementById('b2bQuoteNotes').value = '';
   document.getElementById('b2bQuoteTerms').value = '';

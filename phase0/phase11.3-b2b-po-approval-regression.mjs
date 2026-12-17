@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'sellify-11-3-po-'));
 process.env.SELLIFY_DATA_DIR = tmp;
@@ -71,6 +72,71 @@ try {
 } finally {
   auditDb.exec('DROP TRIGGER IF EXISTS fail_b2b_po_audit_insert');
 }
+
+// Separate Node processes exercise the same SQLite file concurrently. Exactly
+// one competing terminal transition may win from SUBMITTED.
+const concurrentPo = await store.createPurchaseOrder(chatId, {
+  quoteId: secondQuote.id,
+  buyerReference: 'ACME-PO-CONCURRENT-001',
+}, { userId: user.id });
+await store.transitionPurchaseOrder(chatId, concurrentPo.id, 'SUBMITTED', { userId: user.id });
+const storeModuleUrl = new URL('../backend/lib/store-sqlite.js', import.meta.url).href;
+function transitionInChild(target) {
+  return new Promise((resolve, reject) => {
+    const source = `
+      const store = await import(${JSON.stringify(storeModuleUrl)});
+      try {
+        const result = await store.transitionPurchaseOrder(
+          process.env.SELLIFY_TEST_CHAT_ID,
+          process.env.SELLIFY_TEST_PO_ID,
+          process.env.SELLIFY_TEST_TARGET,
+          { userId: process.env.SELLIFY_TEST_USER_ID },
+        );
+        process.stdout.write(JSON.stringify({ ok: true, status: result.status }));
+      } catch (error) {
+        process.stdout.write(JSON.stringify({
+          ok: false, code: error?.code || 'UNKNOWN', statusCode: error?.statusCode || 500,
+        }));
+      }
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', source], {
+      env: {
+        ...process.env,
+        SELLIFY_TEST_CHAT_ID: String(chatId),
+        SELLIFY_TEST_PO_ID: String(concurrentPo.id),
+        SELLIFY_TEST_TARGET: target,
+        SELLIFY_TEST_USER_ID: String(user.id),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', () => {
+      try {
+        const resultLine = stdout.trim().split(/\r?\n/).filter(Boolean).at(-1);
+        resolve(JSON.parse(resultLine));
+      } catch {
+        reject(new Error('Purchase Order transition worker returned invalid output: ' + stderr + stdout));
+      }
+    });
+  });
+}
+const competingTransitions = await Promise.all([
+  transitionInChild('APPROVED'),
+  transitionInChild('REJECTED'),
+]);
+assert.equal(competingTransitions.filter(result => result.ok).length, 1,
+  'only one concurrent terminal Purchase Order transition may succeed');
+assert.equal(competingTransitions.filter(result => !result.ok).length, 1);
+assert.ok(['INVALID_PO_TRANSITION', 'PO_STATE_CONFLICT'].includes(
+  competingTransitions.find(result => !result.ok).code
+));
+const finalConcurrentPo = await store.getPurchaseOrder(chatId, concurrentPo.id);
+assert.ok(['APPROVED', 'REJECTED'].includes(finalConcurrentPo.status));
 
 const submitted = await store.transitionPurchaseOrder(chatId, po.id, 'SUBMITTED', { userId: user.id });
 assert.equal(submitted.status, 'SUBMITTED');

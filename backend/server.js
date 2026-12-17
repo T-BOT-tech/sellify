@@ -1877,8 +1877,15 @@ async function handleB2BQuotes(req, res, chatId, quoteId = null) {
   }
   const body = await readBody(req);
   if (req.method === 'POST') {
-    const quote = await createQuote(chatId, body, session);
-    return sendJSON(res, 201, { quote }, req);
+    const idempotencyKey = String(req.headers['idempotency-key'] || '').trim();
+    if (!idempotencyKey) {
+      return sendJSON(res, 400, { error: {
+        message: 'Idempotency-Key header is required for Quote creation',
+        status: 400, code: 'QUOTE_IDEMPOTENCY_KEY_REQUIRED',
+      } }, req);
+    }
+    const quote = await createQuote(chatId, { ...body, idempotencyKey }, session);
+    return sendJSON(res, quote.replayed ? 200 : 201, { quote }, req);
   }
   const target = body.status ?? body.state;
   if (!target) return sendJSON(res, 400, { error: { message: 'status is required', status: 400 } }, req);

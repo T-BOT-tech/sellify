@@ -363,6 +363,49 @@ try {
   }
   assert.equal(ready, true, 'B4 HTTP backend did not become ready: ' + serverStderr);
 
+  const quoteCreatePayload = {
+    customerId: customer.id,
+    items: [{ productId: 'b4-item', quantity: 2 }],
+    notes: 'B4 HTTP Quote creation idempotency',
+  };
+  async function createQuoteHttp(token, key, payload = quoteCreatePayload) {
+    const response = await fetch('http://127.0.0.1:' + port
+      + '/tenants/' + encodeURIComponent(chatId) + '/b2b/quotes', {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        'Content-Type': 'application/json',
+        ...(key ? { 'Idempotency-Key': key } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    return { response, body: await response.json().catch(() => ({})) };
+  }
+  const missingQuoteKey = await createQuoteHttp(ownerSession.token, null);
+  assert.equal(missingQuoteKey.response.status, 400);
+  assert.equal(missingQuoteKey.body.error.code, 'QUOTE_IDEMPOTENCY_KEY_REQUIRED');
+  const quoteCreateKey = 'b4-http-quote-create-0001';
+  const concurrentQuoteCreates = await Promise.all([
+    createQuoteHttp(ownerSession.token, quoteCreateKey),
+    createQuoteHttp(ownerSession.token, quoteCreateKey),
+  ]);
+  assert.deepEqual(concurrentQuoteCreates.map(item => item.response.status).sort(), [200, 201]);
+  const createdQuoteResponse = concurrentQuoteCreates.find(item => item.response.status === 201);
+  const replayedQuoteResponse = concurrentQuoteCreates.find(item => item.response.status === 200);
+  assert.ok(createdQuoteResponse?.body.quote?.id);
+  assert.equal(createdQuoteResponse.body.quote.replayed, false);
+  assert.equal(replayedQuoteResponse.body.quote.replayed, true);
+  assert.equal(replayedQuoteResponse.body.quote.id, createdQuoteResponse.body.quote.id);
+  assert.equal(db.prepare(`
+    SELECT COUNT(*) AS n FROM b2b_quote_creation_idempotency
+    WHERE organization_id = ? AND idempotency_key = ?
+  `).get(tenant.organizationId, quoteCreateKey).n, 1);
+  const mismatchedQuoteReplay = await createQuoteHttp(ownerSession.token, quoteCreateKey, {
+    ...quoteCreatePayload, items: [{ productId: 'b4-item', quantity: 3 }],
+  });
+  assert.equal(mismatchedQuoteReplay.response.status, 409);
+  assert.equal(mismatchedQuoteReplay.body.error.code, 'QUOTE_IDEMPOTENCY_CONFLICT');
+
   const conversionPath = '/tenants/' + encodeURIComponent(chatId)
     + '/b2b/quotes/' + encodeURIComponent(httpQuote.id) + '/convert';
   const acceptanceEvidence = {

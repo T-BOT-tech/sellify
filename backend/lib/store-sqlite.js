@@ -4126,6 +4126,23 @@ if (!applied.includes(39)) {
     `);
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(94, nowIso());
   }
+  if (!applied.includes(95)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS b2b_quote_creation_idempotency (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        idempotency_key TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE RESTRICT,
+        created_at TEXT NOT NULL,
+        UNIQUE (organization_id, idempotency_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_b2b_quote_creation_idempotency_quote
+        ON b2b_quote_creation_idempotency (organization_id, quote_id);
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(95, nowIso());
+  }
+
 
 
 }
@@ -6313,6 +6330,16 @@ async function resolveOfferingSelectionForQuote(chatId, selection) {
   return lines;
 }
 
+function stableQuoteRequestValue(value) {
+  if (Array.isArray(value)) return value.map(stableQuoteRequestValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort()
+      .filter(key => value[key] !== undefined)
+      .map(key => [key, stableQuoteRequestValue(value[key])]));
+  }
+  return value;
+}
+
 export async function createQuote(chatId, input = {}, actor = null) {
   const organizationId = await tenantOrganizationId(chatId);
   const customerId = String(input.customerId ?? input.customer_id ?? '').trim();
@@ -6325,9 +6352,43 @@ export async function createQuote(chatId, input = {}, actor = null) {
     throw Object.assign(new Error('At least one Catalog item or Offering selection is required'), { statusCode: 400, code: 'QUOTE_ITEMS_REQUIRED' });
   }
   const currency = tenantCurrency(chatId);
+  const idempotencyKey = String(input.idempotencyKey ?? input.idempotency_key ?? '').trim();
+  if (idempotencyKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+    throw Object.assign(new Error('Idempotency-Key must be 8–128 characters using letters, numbers, dot, underscore, colon or hyphen'), {
+      statusCode: 400, code: 'QUOTE_IDEMPOTENCY_KEY_INVALID',
+    });
+  }
+  const requestHash = idempotencyKey ? crypto.createHash('sha256').update(JSON.stringify(stableQuoteRequestValue({
+    customerId, currency, items: rawItems, offerings: rawOfferings,
+    notes: String(input.notes || ''), terms: String(input.terms || ''),
+    validUntil: input.validUntil ?? input.valid_until ?? null,
+    quoteNumber: String(input.quoteNumber ?? input.quote_number ?? '').trim(),
+    explicitQuoteId: input.id == null ? null : String(input.id),
+  }))).digest('hex') : null;
   const id = String(input.id || crypto.randomUUID());
   db.exec('BEGIN IMMEDIATE');
   try {
+    if (idempotencyKey) {
+      const existingCommand = db.prepare(`
+        SELECT request_hash, quote_id FROM b2b_quote_creation_idempotency
+        WHERE organization_id = ? AND idempotency_key = ?
+      `).get(organizationId, idempotencyKey);
+      if (existingCommand) {
+        if (existingCommand.request_hash !== requestHash) {
+          throw Object.assign(new Error('Idempotency-Key was already used for a different Quote request'), {
+            statusCode: 409, code: 'QUOTE_IDEMPOTENCY_CONFLICT',
+          });
+        }
+        const existingQuote = getQuoteByIdSync(organizationId, existingCommand.quote_id);
+        if (!existingQuote) {
+          throw Object.assign(new Error('The original Quote for this Idempotency-Key is unavailable'), {
+            statusCode: 500, code: 'QUOTE_IDEMPOTENCY_RECORD_INVALID',
+          });
+        }
+        db.exec('COMMIT');
+        return { ...existingQuote, replayed: true };
+      }
+    }
     const quoteInputs = rawItems.map(raw => ({ ...raw, _offering: null }));
     for (const selection of rawOfferings) {
       quoteInputs.push(...await resolveOfferingSelectionForQuote(chatId, selection));
@@ -6564,6 +6625,13 @@ export async function createQuote(chatId, input = {}, actor = null) {
       snapshot.offeringVersionNumber, snapshot.offeringName, snapshot.pricingMode,
       snapshot.amountMinor, snapshot.currency, JSON.stringify(snapshot.pricingEvaluation), now,
     );
+    if (idempotencyKey) {
+      db.prepare(`
+        INSERT INTO b2b_quote_creation_idempotency
+          (id, organization_id, idempotency_key, request_hash, quote_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(crypto.randomUUID(), organizationId, idempotencyKey, requestHash, id, now);
+    }
     audit(String(chatId), 'b2b.quote.created', 'quote', id, {
       quoteNumber, customerId, totalMinor, currency, pricingProfile: 'QUOTE',
       offeringSelections: rawOfferings.length,
@@ -6572,7 +6640,8 @@ export async function createQuote(chatId, input = {}, actor = null) {
     }, { organizationId, actorId: actor?.userId || null });
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
-  return getQuoteByIdSync(organizationId, id);
+  const createdQuote = getQuoteByIdSync(organizationId, id);
+  return idempotencyKey ? { ...createdQuote, replayed: false } : createdQuote;
 }
 
 const QUOTE_TRANSITIONS = Object.freeze({ DRAFT: new Set(['SENT','CANCELLED']), SENT: new Set(['ACCEPTED','REJECTED','EXPIRED','CANCELLED']), ACCEPTED: new Set([]), REJECTED: new Set([]), EXPIRED: new Set([]), CANCELLED: new Set([]) });
@@ -7428,19 +7497,38 @@ const PURCHASE_ORDER_TRANSITIONS = Object.freeze({
 
 export async function transitionPurchaseOrder(chatId, poId, targetState, actor = null, reason = '') {
   const organizationId = await tenantOrganizationId(chatId);
-  const current = getPurchaseOrderByIdSync(organizationId, poId);
-  if (!current) throw Object.assign(new Error('Purchase order not found'), { statusCode: 404, code: 'PO_NOT_FOUND' });
-  const target = String(targetState || '').toUpperCase();
-  if (!PURCHASE_ORDER_TRANSITIONS[current.status]?.has(target)) throw Object.assign(new Error(`Invalid purchase order transition ${current.status} -> ${target}`), { statusCode: 409, code: 'INVALID_PO_TRANSITION' });
-  const now = nowIso();
-  const fields = ['status = ?', 'updated_at = ?']; const params = [target, now];
-  if (target === 'SUBMITTED') { fields.push('submitted_at = ?'); params.push(now); }
-  if (target === 'APPROVED') { fields.push('approved_at = ?', 'approved_by_user_id = ?'); params.push(now, actor?.userId || null); }
-  if (target === 'REJECTED') { fields.push('rejected_at = ?', 'rejection_reason = ?'); params.push(now, String(reason || '')); }
-  if (target === 'CANCELLED') { fields.push('cancelled_at = ?'); params.push(now); }
-  params.push(String(poId), organizationId);
-  db.prepare(`UPDATE purchase_orders SET ${fields.join(', ')} WHERE id = ? AND organization_id = ?`).run(...params);
-  audit(String(chatId), 'b2b.purchase-order.transitioned', 'purchase_order', poId, { from: current.status, to: target, reason: String(reason || '') }, { organizationId, actorId: actor?.userId || null, reason: String(reason || '') });
+  const ownsTransaction = !db.isTransaction;
+  if (ownsTransaction) db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = getPurchaseOrderByIdSync(organizationId, poId);
+    if (!current) throw Object.assign(new Error('Purchase order not found'), { statusCode: 404, code: 'PO_NOT_FOUND' });
+    const target = String(targetState || '').toUpperCase();
+    if (!PURCHASE_ORDER_TRANSITIONS[current.status]?.has(target)) {
+      throw Object.assign(new Error(`Invalid purchase order transition ${current.status} -> ${target}`), {
+        statusCode: 409, code: 'INVALID_PO_TRANSITION',
+      });
+    }
+    const now = nowIso();
+    const fields = ['status = ?', 'updated_at = ?']; const params = [target, now];
+    if (target === 'SUBMITTED') { fields.push('submitted_at = ?'); params.push(now); }
+    if (target === 'APPROVED') { fields.push('approved_at = ?', 'approved_by_user_id = ?'); params.push(now, actor?.userId || null); }
+    if (target === 'REJECTED') { fields.push('rejected_at = ?', 'rejection_reason = ?'); params.push(now, String(reason || '')); }
+    if (target === 'CANCELLED') { fields.push('cancelled_at = ?'); params.push(now); }
+    params.push(String(poId), organizationId, current.status);
+    const update = db.prepare(`UPDATE purchase_orders SET ${fields.join(', ')} WHERE id = ? AND organization_id = ? AND status = ?`).run(...params);
+    if (Number(update.changes) !== 1) {
+      throw Object.assign(new Error('Purchase Order state changed; reload and retry'), {
+        statusCode: 409, code: 'PO_STATE_CONFLICT',
+      });
+    }
+    audit(String(chatId), 'b2b.purchase-order.transitioned', 'purchase_order', poId,
+      { from: current.status, to: target, reason: String(reason || '') },
+      { organizationId, actorId: actor?.userId || null, reason: String(reason || '') });
+    if (ownsTransaction) db.exec('COMMIT');
+  } catch (error) {
+    if (ownsTransaction && db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
   return getPurchaseOrderByIdSync(organizationId, poId);
 }
 
