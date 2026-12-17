@@ -21,6 +21,8 @@ assert(quotes.includes("/b2b/quotes"), 'Quotes UI must call the canonical B2B qu
 assert(quotes.includes("request(`/catalog/${encodeURIComponent(config.chatId)}`)"), 'Quote product selector must use the existing canonical Catalog read route');
 assert(!quotes.includes("/tenants/${encodeURIComponent(config.chatId)}/catalog"), 'Quote product selector must not call a nonexistent tenant Catalog route');
 assert(quotes.includes("method: 'POST'"), 'Quotes UI must create quotes through POST');
+assert(quotes.includes("'Idempotency-Key'"), 'Quote creation must send a durable Idempotency-Key header');
+assert(quotes.includes('sessionStorage'), 'Only pending Quote command keys/fingerprints may persist across refreshes');
 assert(quotes.includes("method: 'PATCH'"), 'Quotes UI must transition quotes through PATCH');
 assert(quotes.includes('Authorization'), 'Quotes UI must send the canonical session authorization');
 assert(quotes.includes('b2b:quotes:view'), 'Quotes UI must gate read access');

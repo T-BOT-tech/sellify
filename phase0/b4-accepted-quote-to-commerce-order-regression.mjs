@@ -229,11 +229,20 @@ try {
     idempotencyKey: 'b4-fixed-bundle-publish-0001',
     expectedRecordVersion: fixedBundleDraftVersion.recordVersion,
   }, actor);
-  const fixedBundleQuote = await store.createQuote(chatId, {
+  const fixedBundleQuotePayload = {
     customerId: customer.id,
     offerings: [{ offeringId: fixedBundleOffering.id, versionNumber: 1 }],
     notes: 'B4 fixed-bundle conversion snapshot',
-  }, actor);
+  };
+  const fixedBundleQuoteKey = 'b4-fixed-bundle-quote-create-0001';
+  const fixedBundleQuotes = await Promise.all([
+    store.createQuote(chatId, { ...fixedBundleQuotePayload, idempotencyKey: fixedBundleQuoteKey }, actor),
+    store.createQuote(chatId, { ...fixedBundleQuotePayload, idempotencyKey: fixedBundleQuoteKey }, actor),
+  ]);
+  assert.equal(new Set(fixedBundleQuotes.map(item => item.id)).size, 1,
+    'concurrent Offering Quote creation must return one canonical Quote');
+  assert.equal(fixedBundleQuotes.filter(item => item.replayed).length, 1);
+  const fixedBundleQuote = fixedBundleQuotes.find(item => !item.replayed) || fixedBundleQuotes[0];
   assert.equal(fixedBundleQuote.offeringPricing.length, 1);
   assert.equal(fixedBundleQuote.offeringPricing[0].pricingMode, 'FIXED_BUNDLE');
   assert.equal(fixedBundleQuote.offeringPricing[0].amountMinor, 25000);
@@ -362,6 +371,49 @@ try {
     await sleep(50);
   }
   assert.equal(ready, true, 'B4 HTTP backend did not become ready: ' + serverStderr);
+
+  const quoteCreatePayload = {
+    customerId: customer.id,
+    items: [{ productId: 'b4-item', quantity: 2 }],
+    notes: 'B4 HTTP Quote creation idempotency',
+  };
+  async function createQuoteHttp(token, key, payload = quoteCreatePayload) {
+    const response = await fetch('http://127.0.0.1:' + port
+      + '/tenants/' + encodeURIComponent(chatId) + '/b2b/quotes', {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        'Content-Type': 'application/json',
+        ...(key ? { 'Idempotency-Key': key } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    return { response, body: await response.json().catch(() => ({})) };
+  }
+  const missingQuoteKey = await createQuoteHttp(ownerSession.token, null);
+  assert.equal(missingQuoteKey.response.status, 400);
+  assert.equal(missingQuoteKey.body.error.code, 'QUOTE_IDEMPOTENCY_KEY_REQUIRED');
+  const quoteCreateKey = 'b4-http-quote-create-0001';
+  const concurrentQuoteCreates = await Promise.all([
+    createQuoteHttp(ownerSession.token, quoteCreateKey),
+    createQuoteHttp(ownerSession.token, quoteCreateKey),
+  ]);
+  assert.deepEqual(concurrentQuoteCreates.map(item => item.response.status).sort(), [200, 201]);
+  const createdQuoteResponse = concurrentQuoteCreates.find(item => item.response.status === 201);
+  const replayedQuoteResponse = concurrentQuoteCreates.find(item => item.response.status === 200);
+  assert.ok(createdQuoteResponse?.body.quote?.id);
+  assert.equal(createdQuoteResponse.body.quote.replayed, false);
+  assert.equal(replayedQuoteResponse.body.quote.replayed, true);
+  assert.equal(replayedQuoteResponse.body.quote.id, createdQuoteResponse.body.quote.id);
+  assert.equal(db.prepare(`
+    SELECT COUNT(*) AS n FROM b2b_quote_creation_idempotency
+    WHERE idempotency_key = ?
+  `).get(quoteCreateKey).n, 1);
+  const mismatchedQuoteReplay = await createQuoteHttp(ownerSession.token, quoteCreateKey, {
+    ...quoteCreatePayload, items: [{ productId: 'b4-item', quantity: 3 }],
+  });
+  assert.equal(mismatchedQuoteReplay.response.status, 409);
+  assert.equal(mismatchedQuoteReplay.body.error.code, 'QUOTE_IDEMPOTENCY_CONFLICT');
 
   const conversionPath = '/tenants/' + encodeURIComponent(chatId)
     + '/b2b/quotes/' + encodeURIComponent(httpQuote.id) + '/convert';

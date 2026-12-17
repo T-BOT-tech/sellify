@@ -72,6 +72,8 @@ try {
   auditDb.exec('DROP TRIGGER IF EXISTS fail_b2b_po_audit_insert');
 }
 
+
+
 const submitted = await store.transitionPurchaseOrder(chatId, po.id, 'SUBMITTED', { userId: user.id });
 assert.equal(submitted.status, 'SUBMITTED');
 assert.ok(submitted.submittedAt);
@@ -104,5 +106,35 @@ assert.equal(authz.authorize(buyer, tenant.organizationId, null, 'b2b_purchase_o
 const manager = { userId: 'manager-1', role: 'manager', organizationId: tenant.organizationId };
 assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:approve'), authz.AUTHZ.ALLOW);
 
+// Create and submit a second Purchase Order after the original single-order
+// assertions, then race its two possible terminal decisions.
+const concurrentPo = await store.createPurchaseOrder(chatId, {
+  quoteId: secondQuote.id,
+  buyerReference: 'ACME-PO-CONCURRENT-001',
+}, { userId: user.id });
+await store.transitionPurchaseOrder(chatId, concurrentPo.id, 'SUBMITTED', { userId: user.id });
+
+// Submit competing terminal transitions together. BEGIN IMMEDIATE and the
+// expected-state update ensure only one transition can win.
+const competingTransitions = await Promise.all([
+  store.transitionPurchaseOrder(chatId, concurrentPo.id, 'APPROVED', { userId: user.id })
+    .then(result => ({ ok: true, status: result.status }))
+    .catch(error => ({ ok: false, code: error?.code || 'UNKNOWN', statusCode: error?.statusCode || 500 })),
+  store.transitionPurchaseOrder(chatId, concurrentPo.id, 'REJECTED', { userId: user.id })
+    .then(result => ({ ok: true, status: result.status }))
+    .catch(error => ({ ok: false, code: error?.code || 'UNKNOWN', statusCode: error?.statusCode || 500 })),
+]);
+assert.equal(competingTransitions.filter(result => result.ok).length, 1,
+  'only one concurrent terminal Purchase Order transition may succeed');
+assert.equal(competingTransitions.filter(result => !result.ok).length, 1);
+assert.ok(['INVALID_PO_TRANSITION', 'PO_STATE_CONFLICT'].includes(
+  competingTransitions.find(result => !result.ok).code
+));
+const finalConcurrentPo = await store.getPurchaseOrder(chatId, concurrentPo.id);
+assert.ok(['APPROVED', 'REJECTED'].includes(finalConcurrentPo.status));
+
 await rm(tmp, { recursive: true, force: true });
+
+
+
 console.log('Phase 11.3 B2B PO Approval Regression: PASS');

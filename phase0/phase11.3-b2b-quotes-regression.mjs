@@ -60,6 +60,52 @@ assert.equal(quote.items[0].pricingRuleId, rule.id);
 assert.equal(quote.items[0].pricingEvaluation.source, 'CUSTOMER_PRODUCT_FIXED');
 assert.equal(quote.items[0].pricingEvaluation.appliedRules[0].id, rule.id);
 
+// Quote creation retries return the original server-authoritative Quote.
+// Reusing the key with a changed request is a conflict, not a second Quote.
+const quoteIdempotencyPayload = {
+  customerId: customer.id,
+  items: [{ productId: 'cement', quantity: 2 }],
+  notes: 'Durable Quote creation idempotency',
+};
+const quoteIdempotencyKey = 'quotes-idempotency-0001';
+const idempotentQuote = await store.createQuote(chatId, {
+  ...quoteIdempotencyPayload, idempotencyKey: quoteIdempotencyKey,
+}, { userId: user.id });
+assert.equal(idempotentQuote.replayed, false);
+const idempotentQuoteReplay = await store.createQuote(chatId, {
+  ...quoteIdempotencyPayload, idempotencyKey: quoteIdempotencyKey,
+}, { userId: user.id });
+assert.equal(idempotentQuoteReplay.id, idempotentQuote.id);
+assert.equal(idempotentQuoteReplay.replayed, true);
+const quoteIdempotencyDb = store.getDatabaseForTests();
+assert.equal(quoteIdempotencyDb.prepare(`
+  SELECT COUNT(*) AS n FROM b2b_quote_creation_idempotency
+  WHERE idempotency_key = ?
+`).get(quoteIdempotencyKey).n, 1);
+await assert.rejects(
+  () => store.createQuote(chatId, {
+    ...quoteIdempotencyPayload,
+    items: [{ productId: 'cement', quantity: 3 }],
+    idempotencyKey: quoteIdempotencyKey,
+  }, { userId: user.id }),
+  error => error?.code === 'QUOTE_IDEMPOTENCY_CONFLICT' && error?.statusCode === 409
+);
+const concurrentQuoteKey = 'quotes-concurrent-0001';
+const concurrentQuotePayload = {
+  customerId: customer.id,
+  items: [{ productId: 'cement', quantity: 4 }],
+  notes: 'Concurrent Quote command',
+};
+const concurrentQuotes = await Promise.all([
+  store.createQuote(chatId, { ...concurrentQuotePayload, idempotencyKey: concurrentQuoteKey }, { userId: user.id }),
+  store.createQuote(chatId, { ...concurrentQuotePayload, idempotencyKey: concurrentQuoteKey }, { userId: user.id }),
+]);
+assert.equal(new Set(concurrentQuotes.map(item => item.id)).size, 1);
+assert.equal(quoteIdempotencyDb.prepare(`
+  SELECT COUNT(*) AS n FROM b2b_quote_creation_idempotency
+  WHERE idempotency_key = ?
+`).get(concurrentQuoteKey).n, 1);
+
 // Caller-supplied prices in either supported legacy spelling are untrusted.
 // The canonical customer price must win even when supplied values undercut it.
 const tamperedQuote = await store.createQuote(chatId, {
