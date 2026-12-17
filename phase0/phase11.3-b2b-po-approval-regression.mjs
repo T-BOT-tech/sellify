@@ -106,7 +106,14 @@ assert.equal(authz.authorize(buyer, tenant.organizationId, null, 'b2b_purchase_o
 const manager = { userId: 'manager-1', role: 'manager', organizationId: tenant.organizationId };
 assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:approve'), authz.AUTHZ.ALLOW);
 
-await rm(tmp, { recursive: true, force: true });
+// Create and submit a second Purchase Order after the original single-order
+// assertions, then race its two possible terminal decisions.
+const concurrentPo = await store.createPurchaseOrder(chatId, {
+  quoteId: secondQuote.id,
+  buyerReference: 'ACME-PO-CONCURRENT-001',
+}, { userId: user.id });
+await store.transitionPurchaseOrder(chatId, concurrentPo.id, 'SUBMITTED', { userId: user.id });
+
 // Submit competing terminal transitions together. BEGIN IMMEDIATE and the
 // expected-state update ensure only one transition can win.
 const competingTransitions = await Promise.all([
@@ -125,6 +132,8 @@ assert.ok(['INVALID_PO_TRANSITION', 'PO_STATE_CONFLICT'].includes(
 ));
 const finalConcurrentPo = await store.getPurchaseOrder(chatId, concurrentPo.id);
 assert.ok(['APPROVED', 'REJECTED'].includes(finalConcurrentPo.status));
+
+await rm(tmp, { recursive: true, force: true });
 
 
 
