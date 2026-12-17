@@ -12,9 +12,13 @@ assert.equal(quantityToUnits('10.25', 2), 1025n);
 assert.equal(quantityToUnits('10.250', 2), 1025n);
 assert.equal(quantityToUnits('10.251', 2), null);
 assert.equal(quantityToUnits('-1', 2), null);
+assert.equal(quantityToUnits(9007199254740992, 2), null,
+  'unsafe JavaScript numeric quantities are rejected rather than rounded');
+assert.equal(quantityToUnits('900719925474099200.25', 2), 90071992547409920025n,
+  'string quantities retain exact scaled units beyond Number safe-integer precision');
 
 const coffee = {
-  id: 'coffee', price: 1, unit: 'kg', quantity_precision: 2,
+  id: 'coffee', price: 100, unit: 'kg', quantity_precision: 2, currency: 'ETB',
 };
 const baseSnapshot = {
   schemaVersion: 1,
@@ -49,7 +53,7 @@ const fixedSnapshot = {
     ruleType: 'FIXED_UNIT_PRICE', fixedUnitPriceMinor: 9000, status: 'active',
   }],
 };
-assert.equal(calculateServerPreviewUnitPrice(coffee, 5, fixedSnapshot), 9000,
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, price: 15000 }, 5, fixedSnapshot), 9000,
   'fixed Product/unit volume price overrides tier discount');
 
 const customerContractSnapshot = {
@@ -59,7 +63,7 @@ const customerContractSnapshot = {
     priceMinor: 7000, currency: 'ETB', status: 'active',
   }],
 };
-assert.equal(calculateServerPreviewUnitPrice(coffee, 5, customerContractSnapshot), 7000,
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, price: 15000 }, 5, customerContractSnapshot), 7000,
   'customer/Product contract price takes precedence over tier and volume rules');
 
 const wrongUnitSnapshot = {
@@ -98,10 +102,33 @@ assert.equal(calculateServerPreviewUnitPrice(coffee, 1, {
   ...baseSnapshot, products: [],
 }), null, 'missing snapshot Product leaves the caller on the explicit legacy fallback');
 
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, price: 101 }, 10, baseSnapshot), null,
+  'a changed Catalog price invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, unit: 'each' }, 10, baseSnapshot), null,
+  'a changed Catalog unit invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, quantity_precision: 3 }, 10, baseSnapshot), null,
+  'a changed Catalog quantity precision invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice({ ...coffee, currency: 'USD' }, 10, baseSnapshot), null,
+  'a changed Catalog currency invalidates the cached snapshot for preview');
+assert.equal(calculateServerPreviewUnitPrice(coffee, '10.251', baseSnapshot), null,
+  'excess quantity precision never silently falls back to a tier-only server preview');
+
+
 assert.match(pricing, /\/b2b\/pos-pricing\//);
 assert.match(pricing, /product_ids=/);
 assert.match(pricing, /pricingConfigRowVersion/);
 assert.match(pricing, /customerProductRules/);
+assert.match(pricing, /cachedCurrency === expectedCurrency/);
+assert.match(pricing, /snapshotIsFresh\(snapshot\)/);
+assert.match(pricing, /SNAPSHOT_TTL_MS/);
+assert.match(pricing, /cacheAge >= 0 && cacheAge < SNAPSHOT_TTL_MS/,
+  'future-dated cache timestamps are not treated as fresh');
+assert.match(pricing, /cached && snapshotIsFresh\(cached\) && snapshotCoversProducts\(cached, catalogProducts\)/,
+  'offline cache is surfaced as usable only while fresh and Catalog-compatible');
+assert.match(pricing, /snapshot\.currency \|\| ''/);
+assert.match(pricing, /snapshotRefreshAttemptedAt/);
+assert.match(pricing, /SNAPSHOT_REFRESH_BACKOFF_MS/);
+assert.match(pricing, /snapshotCacheKey\(tenantId, customerId\)/);
 assert.match(pricing, /MAX_PRODUCTS_PER_SNAPSHOT = 100/);
 assert.match(pricing, /offlineFallback/);
 assert.doesNotMatch(pricing, /\/b2b\/pricing-preview\//,
