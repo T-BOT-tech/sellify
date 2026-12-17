@@ -41,7 +41,7 @@ export function formatReceiptText(o) {
   (Array.isArray(o.offering_pricing) ? o.offering_pricing : []).forEach(pricing => {
     const name = String(pricing.offeringNameSnapshot || pricing.offering_name_snapshot || 'Fixed bundle');
     const amount = Number(pricing.amountMinor ?? pricing.amount_minor ?? 0);
-    text += `Fixed bundle — ${name} = ${CS()}${formatMoney(amount, pricing.currency)}\\n`;
+    text += `Fixed bundle — ${name} = ${CS()}${formatMoney(amount, pricing.currency)}\n`;
   });
   text += `------------------------\n`;
   text += `${t('total').toUpperCase()}: ${CS()}${formatMoney(o.total)}\n`;
