@@ -7,6 +7,10 @@ on:
       - "app/src/b2b/**"
       - "backend/server.js"
       - "backend/lib/store-sqlite.js"
+      - "backend/lib/offerings-store.js"
+      - "app/src/catalog/offerings.js"
+      - "phase0/offering-included-component-pricing-regression.mjs"
+      - "phase0/offering-fixed-bundle-pricing-regression.mjs"
       - "phase0/b2b-pos-pricing-snapshot-http-regression.mjs"
       - "phase0/b2b-pos-pricing-client-cache-regression.mjs"
       - "backend/lib/pricing-evaluator.js"
@@ -29,10 +33,19 @@ jobs:
           node-version: 24
       - name: Install root dependencies
         run: npm install --ignore-scripts
+      - name: Syntax check Offering and Quote browser modules
+        run: |
+          node --check app/src/catalog/offerings.js
+          node --check app/src/b2b/quotes.js
+          node --check app/src/b2b/purchase-orders.js
       - name: Run Product/unit volume pricing UI regression
         run: node phase0/b2b-volume-pricing-ui-regression.mjs
       - name: Run server tier and canonical Customer assignment UI regression
         run: node phase0/b2b-server-tier-management-ui-regression.mjs
+      - name: Run Offering included-component pricing regression
+        run: node phase0/offering-included-component-pricing-regression.mjs
+      - name: Run Offering fixed-bundle pricing regression
+        run: npm run test:offering-fixed-bundle-pricing
       - name: Run scoped POS pricing snapshot HTTP regression
         run: node phase0/b2b-pos-pricing-snapshot-http-regression.mjs
       - name: Run POS pricing snapshot client cache regression

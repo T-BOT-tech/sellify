@@ -27,22 +27,7 @@
 // scale factor for a currency tenants may already have stored data
 // under would corrupt existing amounts without a migration, which is a
 // separate, deliberate change this fix does not make.
-const DECIMAL_PLACES = {
-  INR: 2, USD: 2, EUR: 2, GBP: 2, KES: 2, ETB: 2, NGN: 2, GHS: 2, TZS: 2, ZAR: 2,
-  // Existing XOF storage remains at 2 decimals for backward compatibility.
-  XOF: 2,
-  // New regional/future currencies can use their canonical minor-unit scale.
-  XAF: 0, BIF: 0, RWF: 0, UGX: 0,
-  CDF: 2, SOS: 2, SSP: 2, ZMW: 2,
-};
-const DEFAULT_DECIMAL_PLACES = 2;
-
-function decimalPlacesFor(currencyCode) {
-  if (currencyCode && Object.prototype.hasOwnProperty.call(DECIMAL_PLACES, currencyCode)) {
-    return DECIMAL_PLACES[currencyCode];
-  }
-  return DEFAULT_DECIMAL_PLACES;
-}
+import { currencyMinorDigits } from '../../../shared/money.js';
 
 // Major-unit input (e.g. "19.99" from a price field, or a raw legacy
 // float loaded from pre-migration storage) -> integer minor units.
@@ -51,7 +36,7 @@ function decimalPlacesFor(currencyCode) {
 export function toMinorUnits(major, currencyCode) {
   const n = Number(major);
   if (!Number.isFinite(n)) return 0;
-  const scale = 10 ** decimalPlacesFor(currencyCode);
+  const scale = 10 ** currencyMinorDigits(currencyCode);
   return Math.round(n * scale);
 }
 
@@ -59,7 +44,7 @@ export function toMinorUnits(major, currencyCode) {
 // form field (never for display text — use formatMoney for that).
 export function fromMinorUnits(minor, currencyCode) {
   const n = Number(minor);
-  const scale = 10 ** decimalPlacesFor(currencyCode);
+  const scale = 10 ** currencyMinorDigits(currencyCode);
   return (Number.isFinite(n) ? n : 0) / scale;
 }
 
@@ -68,7 +53,7 @@ export function fromMinorUnits(minor, currencyCode) {
 // instead of each call site rolling its own toFixed()/rounding. Callers
 // prepend the currency symbol (CS()) themselves.
 export function formatMoney(minor, currencyCode) {
-  return fromMinorUnits(minor, currencyCode).toFixed(decimalPlacesFor(currencyCode));
+  return fromMinorUnits(minor, currencyCode).toFixed(currencyMinorDigits(currencyCode));
 }
 
 // Sum of already-integer minor-unit values. A named helper (over a bare

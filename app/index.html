@@ -434,6 +434,28 @@
             <textarea id="offeringDescription" rows="2" maxlength="4000" placeholder="Describe the commercial proposition"></textarea>
           </label>
         </div>
+        <div class="customer-fields" style="margin:10px 0;">
+          <label style="flex:1;">Offering pricing mode
+            <select id="offeringPricingMode">
+              <option value="COMPONENT_SUM">Component-sum pricing</option>
+              <option value="FIXED_BUNDLE">Fixed bundle price</option>
+            </select>
+          </label>
+        </div>
+        <div id="offeringFixedBundlePriceFields" class="customer-fields" style="display:none;margin:10px 0;">
+          <label style="flex:1;">Fixed bundle base price (organization currency)
+            <input id="offeringFixedBundlePrice" type="text" inputmode="decimal" maxlength="24" placeholder="e.g. 1250.00">
+          </label>
+        </div>
+        <div id="offeringComponentSumPolicyFields" class="customer-fields" style="margin:10px 0;">
+          <label style="flex:1;">Included component pricing
+            <select id="offeringIncludedComponentPolicy">
+              <option value="">Not configured — included components cannot be quoted</option>
+              <option value="ZERO_INCREMENTAL">Included at no additional charge</option>
+            </select>
+          </label>
+        </div>
+        <div id="offeringPricingModeHelp" class="sync-note">Component-sum pricing evaluates chargeable components individually. Included components require an explicit zero-incremental policy.</div>
         <h4 style="margin:12px 0 6px;">Components</h4>
         <div class="sync-note">Choose items from Catalog. Unit and quantity precision are always inherited from Catalog. Use a shared group key for alternatives; all components in that group must use the same selection limits.</div>
         <div id="offeringComponents"></div>
