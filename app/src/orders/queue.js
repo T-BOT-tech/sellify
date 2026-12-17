@@ -177,6 +177,11 @@ export function ticketInnerHtml(o) {
   const itemsHtml = o.items.map(i =>
     `<div class="item-row"><span>${i.qty} × ${escapeHtml(i.name)}</span><span>${CS()}${formatMoney(i.qty * i.price)}</span></div>`
   ).join('');
+  const offeringPricingHtml = (Array.isArray(o.offering_pricing) ? o.offering_pricing : []).map(pricing => {
+    const name = escapeHtml(String(pricing.offeringNameSnapshot || pricing.offering_name_snapshot || 'Fixed bundle'));
+    const amount = Number(pricing.amountMinor ?? pricing.amount_minor ?? 0);
+    return `<div class="item-row"><span>Fixed bundle · ${name}</span><span>${CS()}${formatMoney(amount, pricing.currency)}</span></div>`;
+  }).join('');
   const customerLine = o.customer_name || o.customer_phone
     ? `<div class="ticket-customer">${escapeHtml(o.customer_name || '')} ${escapeHtml(o.customer_phone || '')}</div>` : '';
   const cashLine = (o.cash_tendered !== null && o.cash_tendered !== undefined)
@@ -265,7 +270,7 @@ export function ticketInnerHtml(o) {
       <span class="badge ${o.status}">${statusLabel}</span>
     </div>
     ${provenanceLine}
-    <div class="ticket-items">${itemsHtml}</div>
+    <div class="ticket-items">${itemsHtml}${offeringPricingHtml}</div>
     <div class="ticket-total"><span>${t('total')}</span><span>${CS()}${formatMoney(o.total)}</span></div>
     ${payMethodLine}
     ${paymentLinkageLine}

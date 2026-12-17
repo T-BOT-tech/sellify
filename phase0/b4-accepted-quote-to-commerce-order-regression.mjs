@@ -98,6 +98,10 @@ try {
   const convertedQuote = await store.getQuote(chatId, quote.id);
   assert.equal(convertedQuote.orderConversion.orderId, first.order.server_order_id);
   const quoteUi = readFileSync(new URL('../app/src/b2b/quotes.js', import.meta.url), 'utf8');
+  const orderQueueUi = readFileSync(new URL('../app/src/orders/queue.js', import.meta.url), 'utf8');
+  const orderReceiptUi = readFileSync(new URL('../app/src/orders/receipts.js', import.meta.url), 'utf8');
+  assert.match(orderQueueUi, /offering_pricing/, 'seller Order queue must display fixed-bundle pricing snapshots');
+  assert.match(orderReceiptUi, /offering_pricing/, 'seller Order receipts must display fixed-bundle pricing snapshots');
   assert.match(quoteUi, /quote\.orderConversion\?\.orderId/);
   assert.equal(first.order.total, quote.totalMinor);
   assert.equal(first.order.currency, quote.currency);
