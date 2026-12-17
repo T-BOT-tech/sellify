@@ -38,6 +38,11 @@ export function formatReceiptText(o) {
   o.items.forEach(i => {
     text += `${i.qty} x ${i.name} = ${CS()}${formatMoney(i.qty * i.price)}\n`;
   });
+  (Array.isArray(o.offering_pricing) ? o.offering_pricing : []).forEach(pricing => {
+    const name = String(pricing.offeringNameSnapshot || pricing.offering_name_snapshot || 'Fixed bundle');
+    const amount = Number(pricing.amountMinor ?? pricing.amount_minor ?? 0);
+    text += `Fixed bundle — ${name} = ${CS()}${formatMoney(amount, pricing.currency)}\n`;
+  });
   text += `------------------------\n`;
   text += `${t('total').toUpperCase()}: ${CS()}${formatMoney(o.total)}\n`;
   if (o.cash_tendered !== null && o.cash_tendered !== undefined) {
@@ -108,6 +113,14 @@ export function printReceipt(id) {
       <span>${CS()}${formatMoney(i.qty * i.price)}</span>
     </div>`
   ).join('');
+  const offeringPricingHtml = (Array.isArray(o.offering_pricing) ? o.offering_pricing : []).map(pricing => {
+    const name = escapeHtml(String(pricing.offeringNameSnapshot || pricing.offering_name_snapshot || 'Fixed bundle'));
+    const amount = Number(pricing.amountMinor ?? pricing.amount_minor ?? 0);
+    return `<div style="display:flex; justify-content:space-between; margin:4px 0;">
+      <span>Fixed bundle · ${name}</span>
+      <span>${CS()}${formatMoney(amount, pricing.currency)}</span>
+    </div>`;
+  }).join('');
 
   const cashHtml = (o.cash_tendered !== null && o.cash_tendered !== undefined)
     ? `<div style="display:flex; justify-content:space-between; margin-top:4px;">
@@ -131,7 +144,7 @@ export function printReceipt(id) {
       ${custHtml}
     </div>
     <div style="border-top:1px dashed #000; margin:6px 0; padding-top:6px;">
-      ${itemsHtml}
+      ${itemsHtml}${offeringPricingHtml}
     </div>
     <div style="border-top:1px dashed #000; padding-top:6px; font-weight:bold; display:flex; justify-content:space-between;">
       <span>${t('total')}</span>
@@ -155,9 +168,11 @@ export function drawCanvasReceipt(o) {
 
   const baseHeight = 220;
   const itemHeight = ((o && o.items) ? o.items.length : 0) * 30;
+  const offeringPricing = Array.isArray(o?.offering_pricing) ? o.offering_pricing : [];
+  const offeringPricingHeight = offeringPricing.length * 30;
   const cashHeight = (o && o.cash_tendered !== null && o.cash_tendered !== undefined) ? 60 : 0;
   const custHeight = (o && (o.customer_name || o.customer_phone)) ? 40 : 0;
-  const height = baseHeight + itemHeight + cashHeight + custHeight;
+  const height = baseHeight + itemHeight + offeringPricingHeight + cashHeight + custHeight;
 
   canvas.width = width;
   canvas.height = height;
@@ -217,6 +232,15 @@ export function drawCanvasReceipt(o) {
     ctx.fillText(`${i.qty} x ${i.name}`, padding, y);
     ctx.textAlign = 'right';
     ctx.fillText(`${CS()}${formatMoney(i.qty * i.price)}`, width - padding, y);
+    y += 28;
+  });
+  offeringPricing.forEach(pricing => {
+    const name = String(pricing.offeringNameSnapshot || pricing.offering_name_snapshot || 'Fixed bundle');
+    const amount = Number(pricing.amountMinor ?? pricing.amount_minor ?? 0);
+    ctx.textAlign = 'left';
+    ctx.fillText(`Fixed bundle · ${name}`, padding, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${CS()}${formatMoney(amount, pricing.currency)}`, width - padding, y);
     y += 28;
   });
 

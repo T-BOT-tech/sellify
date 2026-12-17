@@ -128,7 +128,7 @@ import {
   createComplianceRequest, getComplianceRequest, listComplianceRequests, resolveComplianceRequest, buildComplianceExport,
   listPaymentAccounts, createPaymentAccount, createPayment, createPaymentWithIntent, getPayment, getPaymentIdempotency, insertPaymentIdempotency, updatePaymentIdempotencyProgress, completePaymentIdempotency, getPaymentIntent, getOrderPaymentSummary, getPaymentRefundByIdempotencyKey, getPaymentRefunds, createPaymentRefundRequest, finalizePaymentRefund, listPayments, listPaymentLedger, listPaymentEvidence, listPaymentVerifications, listPaymentDecisions, reconcilePayment, recordPaymentReconciliation, listPaymentReconciliations, insertPaymentEvidence, insertProviderNotificationEvidence, getPaymentAccountForProviderNotification, resolvePaymentIntentForProviderEvidence, createPaymentConfirmationAttempt, updatePaymentConfirmationAttempt, getPaymentConfirmationAttempt, getPaymentConfirmationAttemptByProviderTransaction, insertPaymentVerification, insertPaymentDecision, commitPaymentDecision, beginPaymentStatusQuery, markPaymentStatusQueryProviderStarted, completePaymentStatusQuery, listPaymentOutboundIntents, getPaymentOutboundIntent, createPaymentOutboundIntent, transitionPaymentOutboundIntent, createProcurementPaymentIntent, getProcurementSettlement, listProcurementSettlements, listProcurementSettlementAllocations, allocateConfirmedOutboundPaymentToProcurementSettlement,
   listCustomerPricing, getCustomerPricing, upsertCustomerPricing, updateCustomerPricing, getB2BPricingConfiguration, getPosPricingSnapshot, upsertB2BPricingConfiguration,
-  listQuotes, getQuote, createQuote, transitionQuote,
+  listQuotes, getQuote, createQuote, transitionQuote, createOrderFromAcceptedQuote,
   listPurchaseOrders, getPurchaseOrder, createPurchaseOrder, createPurchaseOrderFromProcurementAward, transitionPurchaseOrder,
   getProcurementReceipt, listProcurementReceipts, createProcurementReceipt,
   assignDeliveryCourier, getDeliveryAssignment, listDeliveryAssignments, assertCourierOwnsDelivery, transitionDeliveryAssignment,
@@ -1884,6 +1884,20 @@ async function handleB2BQuotes(req, res, chatId, quoteId = null) {
   if (!target) return sendJSON(res, 400, { error: { message: 'status is required', status: 400 } }, req);
   const quote = await transitionQuote(chatId, quoteId, target, session, body.reason || '');
   return sendJSON(res, 200, { quote }, req);
+}
+
+
+async function handleB2BQuoteConversion(req, res, chatId, quoteId) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, tenant.chatId);
+  await requireAuthorization(session, tenant, 'b2b_quotes', 'b2b:quotes:manage', {
+    deniedMessage: 'B2B quote conversion permission required',
+  });
+  const body = await readBody(req);
+  const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
+  const result = await createOrderFromAcceptedQuote(chatId, quoteId, { ...body, idempotencyKey }, session);
+  return sendJSON(res, result.replayed ? 200 : 201, result, req);
 }
 
 async function handleB2BPurchaseOrders(req, res, chatId, poId = null) {
@@ -4090,6 +4104,7 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/demands\/([^/]+)\/submit$/, handler: (req, res, m) => handleProcurementDemands(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'submit') },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/demands\/([^/]+)\/cancel$/, handler: (req, res, m) => handleProcurementDemands(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'cancel') },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/demands\/([^/]+)\/start-sourcing$/, handler: (req, res, m) => handleProcurementDemands(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'start-sourcing') },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes\/([^/]+)\/convert$/, handler: (req, res, m) => handleB2BQuoteConversion(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes$/, handler: (req, res, m) => handleB2BQuotes(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/offerings$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/offerings$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1])) },
