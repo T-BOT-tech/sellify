@@ -16,7 +16,7 @@
 - A Purchase Order transition reads current state, validates the transition, conditionally updates the row and writes its audit event inside one `BEGIN IMMEDIATE` transaction.
 - The update compares the expected current state in the `WHERE` clause. A stale concurrent transition returns HTTP 409 (`PO_STATE_CONFLICT`) or the corresponding invalid-transition error.
 - The business state and audit event commit or roll back together.
-- Competing approvals/rejections from the same submitted state may produce exactly one successful terminal transition.
+- Competing approval/rejection commands submitted together from the same submitted state may produce exactly one successful terminal transition. SQLite's immediate write transaction and expected-state conditional update provide the cross-connection serialization boundary.
 
 ## Non-goals
 
