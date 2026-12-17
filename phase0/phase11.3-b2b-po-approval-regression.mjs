@@ -119,6 +119,8 @@ const storeModuleUrl = new URL('../backend/lib/store-sqlite.js', import.meta.url
 function transitionInChild(target) {
   return new Promise((resolve, reject) => {
     const source = `
+      process.env.SELLIFY_DB_PATH = process.env.SELLIFY_TEST_DB_PATH;
+      process.env.SELLIFY_DATA_DIR = process.env.SELLIFY_TEST_DATA_DIR;
       const store = await import(${JSON.stringify(storeModuleUrl)});
       store.getDatabaseForTests();
       try {
@@ -142,6 +144,8 @@ function transitionInChild(target) {
         SELLIFY_TEST_PO_ID: String(concurrentPo.id),
         SELLIFY_TEST_TARGET: target,
         SELLIFY_TEST_USER_ID: String(user.id),
+        SELLIFY_TEST_DB_PATH: process.env.SELLIFY_DB_PATH,
+        SELLIFY_TEST_DATA_DIR: process.env.SELLIFY_DATA_DIR,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
