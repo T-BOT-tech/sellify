@@ -55,7 +55,7 @@ const secondQuote = await store.createQuote(chatId, {
 }, { userId: user.id });
 await store.transitionQuote(chatId, secondQuote.id, 'SENT', { userId: user.id });
 await store.transitionQuote(chatId, secondQuote.id, 'ACCEPTED', { userId: user.id });
-const auditDb = store.connectExistingDatabaseForTests();
+const auditDb = store.getDatabaseForTests();
 auditDb.exec(`
   CREATE TRIGGER fail_b2b_po_audit_insert
   BEFORE INSERT ON audit_events
@@ -122,7 +122,7 @@ function transitionInChild(target) {
       process.env.SELLIFY_DB_PATH = process.env.SELLIFY_TEST_DB_PATH;
       process.env.SELLIFY_DATA_DIR = process.env.SELLIFY_TEST_DATA_DIR;
       const store = await import(${JSON.stringify(storeModuleUrl)});
-      store.getDatabaseForTests();
+      store.connectExistingDatabaseForTests();
       try {
         const result = await store.transitionPurchaseOrder(
           process.env.SELLIFY_TEST_CHAT_ID,
