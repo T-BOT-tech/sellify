@@ -73,6 +73,41 @@ try {
   auditDb.exec('DROP TRIGGER IF EXISTS fail_b2b_po_audit_insert');
 }
 
+
+
+const submitted = await store.transitionPurchaseOrder(chatId, po.id, 'SUBMITTED', { userId: user.id });
+assert.equal(submitted.status, 'SUBMITTED');
+assert.ok(submitted.submittedAt);
+
+const approved = await store.transitionPurchaseOrder(chatId, po.id, 'APPROVED', { userId: user.id });
+assert.equal(approved.status, 'APPROVED');
+assert.equal(approved.approvedByUserId, user.id);
+assert.ok(approved.approvedAt);
+
+await assert.rejects(
+  () => store.transitionPurchaseOrder(chatId, po.id, 'REJECTED', { userId: user.id }, 'too late'),
+  error => error?.code === 'INVALID_PO_TRANSITION' && error?.statusCode === 409
+);
+
+const listed = await store.listPurchaseOrders(chatId, { customerId: customer.id });
+assert.equal(listed.length, 1);
+assert.equal(listed[0].id, po.id);
+
+const db = store.getDatabaseForTests();
+assert.ok(db);
+assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 16').get()?.version, 16);
+assert.throws(
+  () => db.prepare('UPDATE purchase_order_items SET quantity = 99 WHERE purchase_order_id = ?').run(po.id),
+  error => String(error?.message || '').includes('submitted purchase order items are immutable')
+);
+
+const buyer = { userId: 'buyer-1', role: 'buyer', organizationId: tenant.organizationId };
+assert.equal(authz.authorize(buyer, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:create'), authz.AUTHZ.ALLOW);
+assert.equal(authz.authorize(buyer, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:approve'), authz.AUTHZ.DENY);
+const manager = { userId: 'manager-1', role: 'manager', organizationId: tenant.organizationId };
+assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:approve'), authz.AUTHZ.ALLOW);
+
+await rm(tmp, { recursive: true, force: true });
 // Separate Node processes exercise the same SQLite file concurrently. Exactly
 // one competing terminal transition may win from SUBMITTED.
 const concurrentPo = await store.createPurchaseOrder(chatId, {
@@ -140,37 +175,4 @@ assert.ok(['INVALID_PO_TRANSITION', 'PO_STATE_CONFLICT'].includes(
 const finalConcurrentPo = await store.getPurchaseOrder(chatId, concurrentPo.id);
 assert.ok(['APPROVED', 'REJECTED'].includes(finalConcurrentPo.status));
 
-const submitted = await store.transitionPurchaseOrder(chatId, po.id, 'SUBMITTED', { userId: user.id });
-assert.equal(submitted.status, 'SUBMITTED');
-assert.ok(submitted.submittedAt);
-
-const approved = await store.transitionPurchaseOrder(chatId, po.id, 'APPROVED', { userId: user.id });
-assert.equal(approved.status, 'APPROVED');
-assert.equal(approved.approvedByUserId, user.id);
-assert.ok(approved.approvedAt);
-
-await assert.rejects(
-  () => store.transitionPurchaseOrder(chatId, po.id, 'REJECTED', { userId: user.id }, 'too late'),
-  error => error?.code === 'INVALID_PO_TRANSITION' && error?.statusCode === 409
-);
-
-const listed = await store.listPurchaseOrders(chatId, { customerId: customer.id });
-assert.equal(listed.length, 1);
-assert.equal(listed[0].id, po.id);
-
-const db = store.getDatabaseForTests();
-assert.ok(db);
-assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 16').get()?.version, 16);
-assert.throws(
-  () => db.prepare('UPDATE purchase_order_items SET quantity = 99 WHERE purchase_order_id = ?').run(po.id),
-  error => String(error?.message || '').includes('submitted purchase order items are immutable')
-);
-
-const buyer = { userId: 'buyer-1', role: 'buyer', organizationId: tenant.organizationId };
-assert.equal(authz.authorize(buyer, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:create'), authz.AUTHZ.ALLOW);
-assert.equal(authz.authorize(buyer, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:approve'), authz.AUTHZ.DENY);
-const manager = { userId: 'manager-1', role: 'manager', organizationId: tenant.organizationId };
-assert.equal(authz.authorize(manager, tenant.organizationId, null, 'b2b_purchase_orders', 'b2b:po:approve'), authz.AUTHZ.ALLOW);
-
-await rm(tmp, { recursive: true, force: true });
 console.log('Phase 11.3 B2B PO Approval Regression: PASS');
