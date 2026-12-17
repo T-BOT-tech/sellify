@@ -17040,6 +17040,17 @@ export function getDatabaseForTests() {
   return db;
 }
 
+// Test-only connection for a child process that must use an already-migrated
+// database without rerunning the repository's startup migration sequence.
+export function connectExistingDatabaseForTests() {
+  if (db) return db;
+  mkdirSync(DATA_DIR, { recursive: true });
+  db = new DatabaseSync(DB_PATH);
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA foreign_keys = ON');
+  return db;
+}
+
 function normalizeRestaurantRecipeInput(chatId, input = {}) {
   const name = String(input.name || '').trim();
   const description = String(input.description || '').trim();

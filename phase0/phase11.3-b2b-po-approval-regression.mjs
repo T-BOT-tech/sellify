@@ -55,7 +55,7 @@ const secondQuote = await store.createQuote(chatId, {
 }, { userId: user.id });
 await store.transitionQuote(chatId, secondQuote.id, 'SENT', { userId: user.id });
 await store.transitionQuote(chatId, secondQuote.id, 'ACCEPTED', { userId: user.id });
-const auditDb = store.getDatabaseForTests();
+const auditDb = store.connectExistingDatabaseForTests();
 auditDb.exec(`
   CREATE TRIGGER fail_b2b_po_audit_insert
   BEFORE INSERT ON audit_events
