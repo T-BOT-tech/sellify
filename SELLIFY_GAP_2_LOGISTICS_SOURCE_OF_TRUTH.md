@@ -77,7 +77,7 @@ The repository requires Node >=24.
 - phase0/gap-2-adversarial-delivery-regression.mjs
   - content SHA: f8365097c48997a7fd0412e42a48e445f4c7a974
 - phase0/gap-2-production-readiness-regression.mjs
-  - content SHA: 5e67f359ace5d47579cdb435af5931b22a3c517675d5f5a9ececd94e5802b89d
+  - content SHA: de631687eaab059aac61b9ce8d6d57e5a22a5f23943333756534b605f5c1b144
 
 ## 6. Explicit non-goals / deferred work
 
