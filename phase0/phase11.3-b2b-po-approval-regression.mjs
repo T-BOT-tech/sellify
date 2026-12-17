@@ -85,6 +85,7 @@ function transitionInChild(target) {
   return new Promise((resolve, reject) => {
     const source = `
       const store = await import(${JSON.stringify(storeModuleUrl)});
+      store.getDatabaseForTests();
       try {
         const result = await store.transitionPurchaseOrder(
           process.env.SELLIFY_TEST_CHAT_ID,
