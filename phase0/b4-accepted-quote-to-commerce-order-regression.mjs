@@ -219,7 +219,7 @@ try {
     groups: [],
     components: [
       { componentKey: 'bundle-product', catalogItemId: 'b4-item', selectionMode: 'REQUIRED',
-        quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 0 },
+        quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'INCLUDED', displayOrder: 0 },
       { componentKey: 'bundle-installation', catalogItemId: 'b4-installation', selectionMode: 'REQUIRED',
         quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 1 },
     ],
