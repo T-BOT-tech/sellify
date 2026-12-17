@@ -185,7 +185,7 @@ function collectOfferingComponentSelection(offering) {
   });
 }
 
-export async const pendingQuoteCreateKeys = new Map();
+const pendingQuoteCreateKeys = new Map();
 
 function stableQuotePayload(value) {
   if (Array.isArray(value)) return value.map(stableQuotePayload);
@@ -242,7 +242,7 @@ function clearPendingQuoteCreateKey(pending) {
   } catch {}
 }
 
-function createQuoteFromUI() {
+export async function createQuoteFromUI() {
   if (!canManage()) return;
   const customerId = document.getElementById('b2bQuoteCustomer')?.value || '';
   const notes = document.getElementById('b2bQuoteNotes')?.value.trim() || '';
