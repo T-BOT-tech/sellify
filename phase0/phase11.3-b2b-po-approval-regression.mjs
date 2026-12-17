@@ -144,8 +144,8 @@ function transitionInChild(target) {
         SELLIFY_TEST_PO_ID: String(concurrentPo.id),
         SELLIFY_TEST_TARGET: target,
         SELLIFY_TEST_USER_ID: String(user.id),
-        SELLIFY_TEST_DB_PATH: process.env.SELLIFY_DB_PATH,
-        SELLIFY_TEST_DATA_DIR: process.env.SELLIFY_DATA_DIR,
+        SELLIFY_TEST_DB_PATH: path.join(tmp, 'test.sqlite'),
+        SELLIFY_TEST_DATA_DIR: tmp,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
