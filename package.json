@@ -488,6 +488,7 @@
     "test:service-availability-contract": "node phase0/service-availability-contract-regression.mjs",
     "test:service-availability-api": "node phase0/service-availability-api-regression.mjs",
     "test:p1-14": "node phase0/p1-14-pack-recovery-regression.mjs",
+    "test:b4-quote-order": "node phase0/b4-accepted-quote-to-commerce-order-regression.mjs",
     "test:offering-fixed-bundle-pricing": "node phase0/offering-fixed-bundle-pricing-regression.mjs"
   },
   "engines": {
