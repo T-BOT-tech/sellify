@@ -1,0 +1,62 @@
+# Sellify Batch 2.1 — Catalog identity foundation
+
+**Status:** Draft implementation on `batch2/catalog-identity-foundation-20261218`  
+**Scope:** Canonical Product identity and legacy reference continuity. This is not the complete Product → Variant → SKU → External Identifier model.
+
+## Decisions
+
+1. **Catalog remains the canonical Product/Service authority.** No parallel global Product registry or new Catalog service is introduced.
+2. **Existing tenant-scoped IDs remain valid.** The legacy key remains `(chat_id, product_id)`; the new opaque identity ID is a stable internal reference mapped to that key.
+3. **Ownership is explicit.** Every identity records its owning canonical Organization and tenant. Equal legacy IDs in different tenants produce different identities; no automatic cross-tenant or cross-organization merge is performed.
+4. **Simple Products and Services remain complete without Variants.** Variant modeling, seller SKU, GTIN/manufacturer identifiers, serials and lots remain separate increments, each justified by validated journeys.
+5. **Retirement is not physical deletion.** A version-matched snapshot that omits an active item retires its identity, preserves the Catalog row and tombstone, and removes Marketplace publication. A retired legacy ID cannot be rebound; a replacement item must receive a new ID.
+6. **Historical commercial facts remain unchanged.** Quote/Order/PO/Payment and inventory records are not rewritten by Catalog changes. Existing accepted fulfillment/receiving paths continue to use their accepted references and snapshots.
+7. **Catalog snapshots are optimistic-concurrency controlled.** The server compares the submitted `catalogVersion` with the current tenant Catalog version before applying the full snapshot. Stale writes fail with a conflict. An omitted version is accepted only for an empty, never-populated Catalog.
+8. **Internal trusted store calls remain compatible.** In-process calls that omit the version are applied against the current canonical version. The HTTP handler always passes either the submitted version or explicit `null`, so external clients cannot bypass the version check.
+9. **Persistence uses UPSERT, not SQLite REPLACE.** Updates no longer delete-and-reinsert the Catalog row, avoiding REPLACE delete side effects for dependent references.
+10. **Retired identities are excluded from new Catalog-bound propositions.** Marketplace publication is removed; new Offering components, customer pricing/product bindings, volume pricing, service-resource bindings, restaurant recipe bindings and Supplier Network Catalog/commercial listings reject or hide retired Catalog items. Offering versions referencing a retired item become stale.
+
+## Data model
+
+### `catalog_product_identities`
+
+- `id`: opaque stable identity.
+- `organization_id`: canonical owner.
+- `chat_id`: legacy tenant namespace.
+- `legacy_product_id`: original product ID.
+- `status`: `ACTIVE` or `RETIRED`.
+- `created_at`, `updated_at`, `retired_at`.
+- Unique `(chat_id, legacy_product_id)`.
+
+### `catalog_sync_state`
+
+- `chat_id`: tenant key.
+- `version`: monotonically increasing Catalog snapshot version.
+- `updated_at`.
+
+Migration 97 creates both tables, backfills identities for existing Catalog rows, and seeds each tenant's sync version. Existing non-empty Catalogs start at version 1; empty Catalogs start at version 0.
+
+## Sync contract
+
+- Public `GET /catalog/:chatId` remains public and returns the current `catalogVersion`; it does not expose internal identity IDs.
+- Authenticated owner `POST /catalog/:chatId` submits `{ products, catalogVersion }`.
+- A version mismatch returns HTTP 409 with `CATALOG_VERSION_CONFLICT` and the current version.
+- A missing version against an existing Catalog returns HTTP 409 with `CATALOG_VERSION_REQUIRED`.
+- The PWA persists the version alongside its pending offline snapshot. On a version conflict, pending local edits are retained rather than silently overwritten by the server response.
+- Legacy offline snapshots that have no recorded version therefore fail closed and need reconciliation before retrying.
+
+## Explicit non-goals
+
+- No automatic Product matching across sellers or organizations.
+- No mandatory Variant model.
+- No seller SKU, external identifier, GTIN, serial, lot or packaging hierarchy in this increment.
+- No new public identity endpoint.
+- No DB replacement, broad rewrite, production migration or deployment.
+
+## Remaining validation before merge
+
+- Run the focused identity, Offering freshness, service Catalog HTTP and Golden regressions.
+- Run full Sellify CI, B2B Pricing Regression, Supplier Network regressions and Repository Security Checks.
+- Review every remaining direct Catalog consumer before treating retirement behavior as fully certified.
+- Validate migration 97 on a representative pre-migration database copy and verify backup/restore before any production migration.
+- Design a user-facing three-way reconciliation experience for offline Catalog conflicts before requiring this protocol in a production rollout of older clients.
