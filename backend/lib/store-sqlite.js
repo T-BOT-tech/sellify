@@ -9463,9 +9463,20 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
       throw Object.assign(new Error('Catalog changed on the server; refresh and reconcile before saving'), { statusCode: 409, code: 'CATALOG_VERSION_CONFLICT', catalogVersion: currentCatalogVersion });
     }
 
-    const currentRows = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ?').all(key);
-    for (const row of currentRows) ensureCatalogProductIdentity(key, row.product_id);
-    const current = new Map(currentRows.map(row => [String(row.product_id), row]));
+    const allCurrentRows = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ?').all(key);
+    const activeCurrentRows = [];
+    for (const row of allCurrentRows) {
+      const existingIdentity = db.prepare('SELECT status FROM catalog_product_identities WHERE chat_id = ? AND legacy_product_id = ?')
+        .get(key, String(row.product_id));
+      if (!existingIdentity) {
+        ensureCatalogProductIdentity(key, row.product_id);
+        activeCurrentRows.push(row);
+      } else if (existingIdentity.status === 'ACTIVE') {
+        ensureCatalogProductIdentity(key, row.product_id);
+        activeCurrentRows.push(row);
+      }
+    }
+    const current = new Map(activeCurrentRows.map(row => [String(row.product_id), row]));
     const incomingIds = new Set(products.map(product => String(product.id)));
 
     for (const product of products) {
@@ -9525,7 +9536,7 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
       UPDATE catalog_products SET marketplace_listed = 0, updated_at = ?
       WHERE chat_id = ? AND product_id = ?
     `);
-    for (const row of currentRows) {
+    for (const row of activeCurrentRows) {
       const id = String(row.product_id);
       if (!incomingIds.has(id)) {
         const retiredAt = nowIso();
