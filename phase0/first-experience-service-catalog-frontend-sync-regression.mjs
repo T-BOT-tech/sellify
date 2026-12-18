@@ -721,8 +721,8 @@ assert.match(catalogSource, /const previousProducts = products;[\s\S]*?const rem
   'background catalog pull must durably persist the canonical response and clear its pending marker before replacing prior in-memory products');
 assert.match(catalogSource, /const previousProducts = products;[\s\S]*?setProducts\(data\.products \? sanitizeRemoteProducts\(data\.products\) : products\);[\s\S]*?const saved = await saveJSONAsync\(STORAGE_KEYS\.products, products\);[\s\S]*?persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\);[\s\S]*?if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?pending catalog snapshot; pending sync state was retained/,
   'successful catalog sync must durably persist the server-confirmed catalog and version before clearing the pending marker');
-assert.match(catalogSource, /if \(!saved\) \{\s*throw new Error\('Could not persist the refreshed catalog locally; pending sync state was retained\.'\);\s*\}\s*if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?pending sync state was retained/,
-  'stock-conflict refresh must not clear the pending marker if refreshed data or marker clearance cannot be persisted');
+assert.match(catalogSource, /if \(res\.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT'\) \{[\s\S]*?Your local edits remain saved; reconcile before retrying/,
+  'stock conflicts must preserve the complete local pending snapshot instead of overwriting unrelated offline edits');
 
 // Both the Telegram order payload and the local queued checkout derive their
 // line-item type from the local catalog. This is presentation/transport
