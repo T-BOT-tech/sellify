@@ -9559,12 +9559,14 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
       UPDATE catalog_products SET marketplace_listed = 0, updated_at = ?
       WHERE chat_id = ? AND product_id = ?
     `);
+    const retiredProductIds = [];
     for (const row of activeCurrentRows) {
       const id = String(row.product_id);
       if (!incomingIds.has(id)) {
         const retiredAt = nowIso();
         retire.run(retiredAt, retiredAt, key, id);
         unpublish.run(retiredAt, key, id);
+        retiredProductIds.push(id);
       }
     }
 
@@ -9572,7 +9574,12 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
     const nextVersion = currentCatalogVersion + 1;
     db.prepare('UPDATE catalog_sync_state SET version = ?, updated_at = ? WHERE chat_id = ?')
       .run(nextVersion, nowIso(), key);
-    audit(key, 'catalog.replaced', 'catalog', key, { productCount: products.length, catalogVersion: nextVersion, persistence: 'versioned_upsert_and_retirement' });
+    audit(key, 'catalog.replaced', 'catalog', key, {
+      productCount: products.length,
+      catalogVersion: nextVersion,
+      persistence: 'versioned_upsert_and_retirement',
+      retiredProductIds,
+    });
     const savedCatalog = await getCatalog(key);
     db.exec('COMMIT');
     return savedCatalog.products;
