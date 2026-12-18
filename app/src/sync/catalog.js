@@ -131,8 +131,12 @@ export async function syncCatalog() {
     });
     const data = await res.json().catch(() => ({}));
     const conflictCode = data.code || data.error?.code;
-    if (res.status === 409 && ['CATALOG_STOCK_CONFLICT', 'CATALOG_VERSION_REQUIRED', 'CATALOG_VERSION_CONFLICT', 'CATALOG_PRODUCT_ID_RETIRED'].includes(conflictCode)) {
-      setCatalogVersion(data.catalogVersion);
+    if (res.status === 409 && ['CATALOG_VERSION_REQUIRED', 'CATALOG_VERSION_CONFLICT', 'CATALOG_PRODUCT_ID_RETIRED'].includes(conflictCode)) {
+      // Preserve the local offline snapshot. A version conflict is not safe
+      // to auto-resolve by replacing local work with the remote snapshot.
+      throw new Error('Catalog changed elsewhere or contains a retired product ID. Your local edits remain saved; reconcile before retrying.');
+    }
+    if (res.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT') {
       if (Array.isArray(data.products)) {
         setProducts(sanitizeRemoteProducts(data.products));
         const saved = await saveJSONAsync(STORAGE_KEYS.products, products);
