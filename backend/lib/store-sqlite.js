@@ -4154,7 +4154,57 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(96, nowIso());
   }
 
-
+  // B2.1 — stable, tenant-owned Catalog identities and versioned snapshot sync.
+  // Legacy product IDs remain valid within their original tenant namespace.
+  // No cross-tenant/global product merging is inferred.
+  if (!applied.includes(97)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS catalog_product_identities (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+        chat_id TEXT NOT NULL REFERENCES tenants(chat_id) ON DELETE RESTRICT,
+        legacy_product_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RETIRED')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        retired_at TEXT,
+        UNIQUE (chat_id, legacy_product_id),
+        UNIQUE (id, organization_id, chat_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_catalog_product_identities_org_status
+        ON catalog_product_identities (organization_id, status);
+      CREATE TABLE IF NOT EXISTS catalog_sync_state (
+        chat_id TEXT PRIMARY KEY REFERENCES tenants(chat_id) ON DELETE CASCADE,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        updated_at TEXT NOT NULL
+      );
+    `);
+    const identityInsert = db.prepare(`
+      INSERT OR IGNORE INTO catalog_product_identities
+        (id, organization_id, chat_id, legacy_product_id, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?)
+    `);
+    const legacyProducts = db.prepare(`
+      SELECT cp.chat_id, cp.product_id, t.organization_id
+      FROM catalog_products cp
+      JOIN tenants t ON t.chat_id = cp.chat_id
+      ORDER BY cp.chat_id, cp.product_id
+    `).all();
+    for (const row of legacyProducts) {
+      if (!row.organization_id) throw new Error(`Catalog tenant ${row.chat_id} has no canonical organization`);
+      const now = nowIso();
+      identityInsert.run(crypto.randomUUID(), String(row.organization_id), String(row.chat_id), String(row.product_id), now, now);
+    }
+    const tenantRows = db.prepare('SELECT chat_id FROM tenants ORDER BY chat_id').all();
+    for (const tenant of tenantRows) {
+      const count = Number(db.prepare('SELECT COUNT(*) AS count FROM catalog_products WHERE chat_id = ?').get(String(tenant.chat_id))?.count || 0);
+      db.prepare(`
+        INSERT OR IGNORE INTO catalog_sync_state (chat_id, version, updated_at)
+        VALUES (?, ?, ?)
+      `).run(String(tenant.chat_id), count > 0 ? 1 : 0, nowIso());
+    }
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(97, nowIso());
+  }
 
 }
 
@@ -9134,16 +9184,50 @@ export async function recordServiceDeliveryAssessment(chatId, serverOrderId, inp
   }
 }
 
+function ensureCatalogProductIdentity(chatId, productId) {
+  const tenantId = String(chatId);
+  const legacyId = String(productId);
+  const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(tenantId);
+  if (!tenant?.organization_id) throw Object.assign(new Error('Catalog tenant has no canonical organization'), { statusCode: 409, code: 'CATALOG_ORGANIZATION_REQUIRED' });
+  let identity = db.prepare('SELECT * FROM catalog_product_identities WHERE chat_id = ? AND legacy_product_id = ?').get(tenantId, legacyId);
+  if (!identity) {
+    const now = nowIso();
+    const id = crypto.randomUUID();
+    db.prepare(`
+      INSERT INTO catalog_product_identities
+        (id, organization_id, chat_id, legacy_product_id, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?)
+    `).run(id, String(tenant.organization_id), tenantId, legacyId, now, now);
+    identity = db.prepare('SELECT * FROM catalog_product_identities WHERE id = ?').get(id);
+  }
+  if (String(identity.organization_id) !== String(tenant.organization_id)) {
+    throw Object.assign(new Error('Catalog identity organization binding does not match its tenant'), { statusCode: 409, code: 'CATALOG_IDENTITY_SCOPE_MISMATCH' });
+  }
+  if (identity.status !== 'ACTIVE') {
+    throw Object.assign(new Error('A retired Catalog identity cannot be reused; create a new product identity'), { statusCode: 409, code: 'CATALOG_PRODUCT_ID_RETIRED' });
+  }
+  return identity;
+}
+
 function insertProduct(chatId, product) {
   if (!product || product.id == null) return;
   const normalized = normaliseProduct(product);
   const revision = Number.isInteger(normalized.stock_revision) && normalized.stock_revision >= 0 ? normalized.stock_revision : 0;
   normalized.stock_revision = revision;
   normalized.currency = tenantCurrency(chatId);
+  ensureCatalogProductIdentity(chatId, normalized.id);
   db.prepare(`
-    INSERT OR REPLACE INTO catalog_products
+    INSERT INTO catalog_products
       (chat_id, product_id, product_json, price_minor, stock, marketplace_listed, updated_at, stock_revision, currency)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(chat_id, product_id) DO UPDATE SET
+      product_json = excluded.product_json,
+      price_minor = excluded.price_minor,
+      stock = excluded.stock,
+      marketplace_listed = excluded.marketplace_listed,
+      updated_at = excluded.updated_at,
+      stock_revision = excluded.stock_revision,
+      currency = excluded.currency
   `).run(String(chatId), String(normalized.id), json(normalized), normalized.price,
     typeof normalized.stock === 'number' ? normalized.stock : null,
     normalized.marketplace_listed ? 1 : 0, nowIso(), revision, tenantCurrency(chatId));
@@ -9339,27 +9423,64 @@ export async function listTenants() {
 
 export async function getCatalog(chatId) {
   ensureDatabase();
+  const key = String(chatId);
+  const state = db.prepare('SELECT version FROM catalog_sync_state WHERE chat_id = ?').get(key);
+  const rows = db.prepare(`
+    SELECT cp.*
+    FROM catalog_products cp
+    LEFT JOIN catalog_product_identities cpi
+      ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+    WHERE cp.chat_id = ? AND (cpi.status = 'ACTIVE' OR cpi.id IS NULL)
+    ORDER BY cp.product_id
+  `).all(key);
   return {
-    products: db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? ORDER BY product_id').all(String(chatId)).map(productFromRow),
+    products: rows.map(productFromRow),
+    catalogVersion: Number.isInteger(state?.version) ? state.version : 0,
   };
 }
 
-export async function saveCatalog(chatId, incomingProducts) {
+export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersion = null) {
   ensureDatabase();
   const key = String(chatId);
   const products = (Array.isArray(incomingProducts) ? incomingProducts : []).filter(p => p && p.id != null).map(normaliseProduct);
   db.exec('BEGIN IMMEDIATE');
   try {
-    const current = new Map(db.prepare('SELECT * FROM catalog_products WHERE chat_id = ?').all(key).map(row => [String(row.product_id), row]));
+    const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
+    if (!tenant?.organization_id) throw Object.assign(new Error('Catalog tenant has no canonical organization'), { statusCode: 409, code: 'CATALOG_ORGANIZATION_REQUIRED' });
+    db.prepare(`
+      INSERT OR IGNORE INTO catalog_sync_state (chat_id, version, updated_at)
+      VALUES (?, 0, ?)
+    `).run(key, nowIso());
+    const syncState = db.prepare('SELECT version FROM catalog_sync_state WHERE chat_id = ?').get(key);
+    const currentCatalogVersion = Number(syncState?.version || 0);
+    if (!Number.isInteger(expectedCatalogVersion) || expectedCatalogVersion < 0) {
+      if (currentCatalogVersion !== 0) {
+        throw Object.assign(new Error('Catalog version is required for updates to an existing Catalog'), { statusCode: 409, code: 'CATALOG_VERSION_REQUIRED', catalogVersion: currentCatalogVersion });
+      }
+      expectedCatalogVersion = 0;
+    }
+    if (expectedCatalogVersion !== currentCatalogVersion) {
+      throw Object.assign(new Error('Catalog changed on the server; refresh and reconcile before saving'), { statusCode: 409, code: 'CATALOG_VERSION_CONFLICT', catalogVersion: currentCatalogVersion });
+    }
+
+    const currentRows = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ?').all(key);
+    for (const row of currentRows) ensureCatalogProductIdentity(key, row.product_id);
+    const current = new Map(currentRows.map(row => [String(row.product_id), row]));
+    const incomingIds = new Set(products.map(product => String(product.id)));
+
     for (const product of products) {
       const row = current.get(String(product.id));
+      const identity = db.prepare('SELECT * FROM catalog_product_identities WHERE chat_id = ? AND legacy_product_id = ?')
+        .get(key, String(product.id));
+      if (identity?.status === 'RETIRED') {
+        throw Object.assign(new Error('A retired Catalog identity cannot be reused; create a new product identity'), { statusCode: 409, code: 'CATALOG_PRODUCT_ID_RETIRED' });
+      }
       if (!row) { product.stock_revision = 0; continue; }
       const previousPayload = parseJSON(row.product_json, {});
       const previousType = String(previousPayload.item_type ?? previousPayload.type ?? '').trim().toLowerCase() === 'service' ? 'service' : 'product';
       const nextType = product.item_type === 'service' ? 'service' : 'product';
       if (previousType !== nextType) {
-        const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
-        const hasInventoryHistory = tenant?.organization_id && db.prepare(
+        const hasInventoryHistory = db.prepare(
           'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? LIMIT 1'
         ).get(String(tenant.organization_id), String(product.id));
         const hasOrderHistory = db.prepare('SELECT order_json FROM orders WHERE chat_id = ?').all(key).some(orderRow => {
@@ -9385,19 +9506,41 @@ export async function saveCatalog(chatId, incomingProducts) {
         product.stock_revision = newStock !== oldStock ? currentRevision + 1 : currentRevision;
       }
     }
-    db.prepare('DELETE FROM catalog_products WHERE chat_id = ?').run(key);
+
     const currency = tenantCurrency(key);
     for (const product of products) {
       product.currency = currency;
       insertProduct(key, product);
     }
-    // Phase 10.5: if this is the first tracked catalog snapshot, seed the
-    // append-only ledger from the existing stock projection. Subsequent
-    // catalog writes do not create another opening balance.
+
+    // Missing IDs in a version-matched full snapshot are explicit retirement
+    // commands. Keep the identity tombstone and row for historical consumers;
+    // remove Marketplace publication immediately and never permit ID reuse.
+    const retire = db.prepare(`
+      UPDATE catalog_product_identities
+      SET status = 'RETIRED', updated_at = ?, retired_at = ?
+      WHERE chat_id = ? AND legacy_product_id = ? AND status = 'ACTIVE'
+    `);
+    const unpublish = db.prepare(`
+      UPDATE catalog_products SET marketplace_listed = 0, updated_at = ?
+      WHERE chat_id = ? AND product_id = ?
+    `);
+    for (const row of currentRows) {
+      const id = String(row.product_id);
+      if (!incomingIds.has(id)) {
+        const retiredAt = nowIso();
+        retire.run(retiredAt, retiredAt, key, id);
+        unpublish.run(retiredAt, key, id);
+      }
+    }
+
     ensureInventoryOpeningBalances(key);
-    audit(key, 'catalog.replaced', 'catalog', key, { productCount: products.length });
+    const nextVersion = currentCatalogVersion + 1;
+    db.prepare('UPDATE catalog_sync_state SET version = ?, updated_at = ? WHERE chat_id = ?')
+      .run(nextVersion, nowIso(), key);
+    audit(key, 'catalog.updated', 'catalog', key, { productCount: products.length, catalogVersion: nextVersion });
     db.exec('COMMIT');
-    return products;
+    return (await getCatalog(key)).products;
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
