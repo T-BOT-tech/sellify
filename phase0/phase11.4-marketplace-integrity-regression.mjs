@@ -88,12 +88,29 @@ try {
       marketplace_listed: true,
     }]);
 
+  const db = new DatabaseSync(path.join(dataDir, 'sellify.sqlite'));
+
   const payload = {
     buyer_id: 'phase11-4-buyer',
     customer_name: 'Integrity Buyer',
     customer_phone: '0900000000',
     items: [{ seller_id: seller.chatId, item_id: 'integrity-item', qty: 2 }],
   };
+
+  // Fractional quantities must be rejected, never silently rounded down.
+  for (const fractionalQty of [1.5, 1.25, 0.5]) {
+    const beforeOrders = db.prepare('SELECT COUNT(*) AS c FROM marketplace_orders').get().c;
+    const beforeMovements = db.prepare('SELECT COUNT(*) AS c FROM inventory_movements').get().c;
+    const rejected = await request('POST', '/api/marketplace/checkout', {
+      ...payload,
+      items: [{ seller_id: seller.chatId, item_id: 'integrity-item', qty: fractionalQty }],
+    }, { 'Idempotency-Key': `phase11-4-fractional-${String(fractionalQty).replace('.', '-')}` });
+    assert.equal(rejected.response.status, 400);
+    assert.equal(rejected.json?.error?.code, 'MARKETPLACE_QUANTITY_INVALID');
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM marketplace_orders').get().c, beforeOrders);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM inventory_movements').get().c, beforeMovements);
+    assert.equal((await store.getCatalog(seller.chatId)).products.find(p => p.id === 'integrity-item').stock, 5);
+  }
 
   const first = await request('POST', '/api/marketplace/checkout', payload, { 'Idempotency-Key': 'phase11-4-idem-1' });
   assert.equal(first.response.status, 200);
@@ -104,7 +121,6 @@ try {
   const afterReplay = (await store.getCatalog(seller.chatId)).products.find(p => p.id === 'integrity-item');
   assert.equal(afterReplay.stock, 3);
 
-  const db = new DatabaseSync(path.join(dataDir, 'sellify.sqlite'));
   const master = db.prepare('SELECT * FROM marketplace_orders WHERE id = ?').get(first.json.marketplace_order_id);
   assert.equal(master.total_minor, 2000);
   const sellerOrder = db.prepare('SELECT * FROM marketplace_seller_orders WHERE marketplace_order_id = ?').get(master.id);
