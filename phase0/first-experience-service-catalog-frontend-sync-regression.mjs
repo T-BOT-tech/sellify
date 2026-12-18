@@ -595,7 +595,16 @@ assert.match(mainSource, /window\.addEventListener\('online', \(\) => \{ retryPe
 
 // Contract guards for the actual client methods: catalog POST sends the live
 // products array; order POST sends queued orders; both use tenant-session auth.
-assert.match(catalogSource, /body:\s*JSON\.stringify\(\{\s*products\s*\}\)/);
+assert.match(catalogSource, /body:\s*JSON\.stringify\(\{\s*products,\s*catalogVersion:\s*getCatalogVersion\(\)\s*\}\)/,
+  'Catalog writes must include the version of the canonical snapshot being edited');
+assert.match(productsCatalogSource, /catalogVersion,\s*updatedAt:\s*Date\.now\(\)/,
+  'offline pending snapshots must durably retain their Catalog version');
+assert.match(productsCatalogSource, /setCatalogVersion\(pending\.catalogVersion\)/,
+  'restored offline Catalog snapshots must restore their original version');
+assert.match(catalogSource, /CATALOG_VERSION_REQUIRED.*CATALOG_VERSION_CONFLICT.*CATALOG_PRODUCT_ID_RETIRED/,
+  'version and retired-ID conflicts must fail closed without clearing local pending work');
+assert.match(catalogSource, /Your local edits remain saved; reconcile before retrying/,
+  'version conflicts must explicitly preserve local edits for later reconciliation');
 assert.match(catalogSource, /\.\.\.p/);
 assert.match(catalogSource, /headers:\s*\{\s*'Content-Type':\s*'application\/json',\s*\.\.\.tenantAuthHeaders\(\)\s*\}/);
 assert.match(ordersSource, /body:\s*JSON\.stringify\(\{\s*orders:\s*queued\s*\}\)/);
