@@ -9453,6 +9453,14 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
   ensureDatabase();
   const key = String(chatId);
   const products = (Array.isArray(incomingProducts) ? incomingProducts : []).filter(p => p && p.id != null).map(normaliseProduct);
+  const incomingProductIds = new Set();
+  for (const product of products) {
+    const id = String(product.id);
+    if (incomingProductIds.has(id)) {
+      throw Object.assign(new Error(`Catalog snapshot contains duplicate product ID: ${id}`), { statusCode: 400, code: 'CATALOG_DUPLICATE_PRODUCT_ID' });
+    }
+    incomingProductIds.add(id);
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
     const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
