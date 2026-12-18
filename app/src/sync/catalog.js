@@ -144,18 +144,10 @@ export async function syncCatalog() {
       throw new Error('Catalog changed elsewhere or contains a retired product ID. Your local edits remain saved; reconcile before retrying.');
     }
     if (res.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT') {
-      if (Array.isArray(data.products)) {
-        setProducts(sanitizeRemoteProducts(data.products));
-        const saved = await saveJSONAsync(STORAGE_KEYS.products, products);
-        if (!saved) {
-          throw new Error('Could not persist the refreshed catalog locally; pending sync state was retained.');
-        }
-        if (!(await markCatalogSynced())) {
-          throw new Error('Could not clear the pending catalog snapshot; pending sync state was retained.');
-        }
-        renderAll();
-      }
-      throw new Error('Catalog changed on another device. Your local catalog was refreshed; review your changes before saving again.');
+      // Stock revisions protect inventory from stale writes. Do not replace
+      // the whole local snapshot or clear its pending marker: it may also
+      // contain unrelated descriptive edits that still need reconciliation.
+      throw new Error('Catalog stock changed elsewhere. Your local edits remain saved; reconcile before retrying.');
     }
     if (!res.ok) throw new Error(`Server responded ${res.status}`);
 
