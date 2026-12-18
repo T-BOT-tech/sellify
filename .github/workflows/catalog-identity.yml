@@ -1,0 +1,38 @@
+name: Catalog Identity Foundation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/lib/store-sqlite.js'
+      - 'backend/server.js'
+      - 'app/src/products/catalog.js'
+      - 'app/src/sync/catalog.js'
+      - 'phase0/catalog-identity-regression.mjs'
+      - '.github/workflows/catalog-identity.yml'
+  push:
+    branches:
+      - 'batch2/catalog-identity-foundation-20261218'
+    paths:
+      - 'backend/lib/store-sqlite.js'
+      - 'backend/server.js'
+      - 'app/src/products/catalog.js'
+      - 'app/src/sync/catalog.js'
+      - 'phase0/catalog-identity-regression.mjs'
+      - '.github/workflows/catalog-identity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  catalog-identity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify Catalog identity, retirement, tenant isolation and sync concurrency
+        run: node phase0/catalog-identity-regression.mjs
+      - name: Verify existing Catalog and commercial regression
+        run: node phase0/golden-regression.mjs
