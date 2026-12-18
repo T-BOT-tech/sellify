@@ -9550,9 +9550,13 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
     db.prepare('UPDATE catalog_sync_state SET version = ?, updated_at = ? WHERE chat_id = ?')
       .run(nextVersion, nowIso(), key);
     audit(key, 'catalog.updated', 'catalog', key, { productCount: products.length, catalogVersion: nextVersion });
+    const savedCatalog = await getCatalog(key);
     db.exec('COMMIT');
-    return (await getCatalog(key)).products;
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return savedCatalog.products;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
 }
 
 function customerFromRow(row) {
