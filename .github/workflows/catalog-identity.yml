@@ -36,5 +36,7 @@ jobs:
         run: node phase0/catalog-identity-regression.mjs
       - name: Verify authenticated Catalog HTTP and service consumer regression
         run: node phase0/first-experience-service-catalog-http-regression.mjs
+      - name: Verify Offering freshness when a Catalog identity is retired
+        run: node phase0/offering-composition-regression.mjs
       - name: Verify existing Catalog and commercial regression
         run: node phase0/golden-regression.mjs
