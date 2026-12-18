@@ -42,7 +42,8 @@ Migration 97 creates both tables, backfills identities for existing Catalog rows
 - Authenticated owner `POST /catalog/:chatId` submits `{ products, catalogVersion }`.
 - A version mismatch returns HTTP 409 with `CATALOG_VERSION_CONFLICT` and the current version.
 - A missing version against an existing Catalog returns HTTP 409 with `CATALOG_VERSION_REQUIRED`.
-- The PWA persists the version alongside its pending offline snapshot. On a version conflict, pending local edits are retained rather than silently overwritten by the server response.
+- The PWA persists the version alongside its pending offline snapshot and separately under a tenant-scoped durable version key. Startup restores that accepted version before attempting sync, even after a successful sync cleared the pending marker and the device later restarts offline.
+- On a version conflict, pending local edits are retained rather than silently overwritten by the server response. A user-facing three-way merge/reconciliation experience is still required before production rollout of older or concurrent offline clients.
 - Legacy offline snapshots that have no recorded version therefore fail closed and need reconciliation before retrying.
 
 ## Explicit non-goals
