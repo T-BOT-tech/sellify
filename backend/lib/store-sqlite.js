@@ -14645,10 +14645,12 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
     const sellerId = raw && raw.seller_id;
     const itemId = raw && raw.item_id;
     const qty = Number(raw && raw.qty);
-    if (!sellerId || !itemId || !Number.isFinite(qty) || qty <= 0 || Math.floor(qty) < 1) {
-      throw Object.assign(new Error('Invalid line item — each item needs seller_id, item_id, and a positive whole qty'), { statusCode: 400 });
+    if (!sellerId || !itemId || !Number.isSafeInteger(qty) || qty <= 0) {
+      throw Object.assign(new Error('Invalid line item — each item needs seller_id, item_id, and a positive whole-number qty; fractional quantities are not supported'), {
+        statusCode: 400, code: 'MARKETPLACE_QUANTITY_INVALID',
+      });
     }
-    const wholeQty = Math.floor(qty);
+    const wholeQty = qty;
     if (wholeQty > 100000) {
       throw Object.assign(new Error('Line item quantity exceeds marketplace risk limit'), { statusCode: 409, code: 'MARKETPLACE_RISK_LIMIT' });
     }
