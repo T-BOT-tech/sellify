@@ -36,6 +36,9 @@ import { showToast } from '../ui/toast.js';
 
 export let editingProductId = null;
 let catalogDirty = false;
+let catalogVersion = null;
+export function getCatalogVersion() { return Number.isInteger(catalogVersion) ? catalogVersion : null; }
+export function setCatalogVersion(value) { catalogVersion = Number.isInteger(value) && value >= 0 ? value : null; }
 const pendingCatalogKey = chatId => `ledger_catalog_pending_v1:${encodeURIComponent(String(chatId))}`;
 
 export function isCatalogDirty() { return catalogDirty; }
@@ -51,6 +54,7 @@ export function markCatalogDirty() {
   return saveJSONAsync(pendingCatalogKey(chatId), {
     tenantId: chatId,
     products: structuredClone(products),
+    catalogVersion,
     updatedAt: Date.now(),
   });
 }
@@ -63,6 +67,7 @@ export async function restorePendingCatalogForTenant(chatId) {
   if (String(config.chatId || '') !== tenantId) return false;
   if (!pending || String(pending.tenantId) !== tenantId || !Array.isArray(pending.products)) return false;
   setProducts(pending.products);
+  setCatalogVersion(pending.catalogVersion);
   catalogDirty = true;
   renderCatalogSyncStatus();
   return true;
