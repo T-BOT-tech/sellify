@@ -601,6 +601,14 @@ assert.match(productsCatalogSource, /catalogVersion,\s*updatedAt:\s*Date\.now\(\
   'offline pending snapshots must durably retain their Catalog version');
 assert.match(productsCatalogSource, /setCatalogVersion\(pending\.catalogVersion\)/,
   'restored offline Catalog snapshots must restore their original version');
+assert.match(productsCatalogSource, /catalogVersionKey = chatId => `ledger_catalog_version_v1:/,
+  'each tenant must have a durable Catalog version independent of the pending-edit marker');
+assert.match(productsCatalogSource, /export async function restoreCatalogVersionForTenant\(chatId\)/,
+  'the last accepted Catalog version must be recoverable after an offline application restart');
+assert.match(mainSource, /restoreTenantStateForTenant\(config\.chatId\);[\s\S]*?restoreCatalogVersionForTenant\(config\.chatId\);[\s\S]*?restorePendingCatalogForTenant\(config\.chatId\)/,
+  'startup must restore the tenant Catalog version before restoring or syncing pending Catalog edits');
+assert.match(catalogSource, /persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\)[\s\S]*?markCatalogSynced\(\)/,
+  'server-confirmed Catalog versions must be durably stored before clearing the offline pending marker');
 assert.match(catalogSource, /CATALOG_VERSION_REQUIRED.*CATALOG_VERSION_CONFLICT.*CATALOG_PRODUCT_ID_RETIRED/,
   'version and retired-ID conflicts must fail closed without clearing local pending work');
 assert.match(catalogSource, /Your local edits remain saved; reconcile before retrying/,
