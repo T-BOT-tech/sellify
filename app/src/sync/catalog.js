@@ -21,7 +21,7 @@ import { saveJSON, saveJSONAsync } from '../storage/json.js';
 import { applyStoreBranding } from '../ui/branding.js';
 import { t } from '../ui/i18n.js';
 import { renderAll } from '../ui/render.js';
-import { isCatalogDirty, markCatalogSynced } from '../products/catalog.js';
+import { isCatalogDirty, markCatalogSynced, getCatalogVersion, setCatalogVersion } from '../products/catalog.js';
 import { authHeaders as tenantAuthHeaders } from '../auth/tenant.js';
 
 // IDs are meant to be opaque identifiers (not markup), so restricting them to a
@@ -87,6 +87,7 @@ export async function fetchRemoteCatalogAndBranding() {
     const res = await fetch(`${config.syncUrl.replace(/\/$/, '')}/catalog/${config.chatId}`);
     if (!res.ok) return;
     const data = await res.json();
+    setCatalogVersion(data.catalogVersion);
     // An empty array is a valid canonical catalog too (for example, after
     // the last item was removed). Do not leave a stale local tenant catalog
     // visible merely because the server currently has zero items.
@@ -126,10 +127,12 @@ export async function syncCatalog() {
       // Seller catalog writes use the tenant-scoped device session.
       // The PWA never sends a tenant-wide API key.
       headers: { 'Content-Type': 'application/json', ...tenantAuthHeaders() },
-      body: JSON.stringify({ products }),
+      body: JSON.stringify({ products, catalogVersion: getCatalogVersion() }),
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 409 && data.code === 'CATALOG_STOCK_CONFLICT' || res.status === 409 && data.error?.code === 'CATALOG_STOCK_CONFLICT') {
+    const conflictCode = data.code || data.error?.code;
+    if (res.status === 409 && ['CATALOG_STOCK_CONFLICT', 'CATALOG_VERSION_REQUIRED', 'CATALOG_VERSION_CONFLICT', 'CATALOG_PRODUCT_ID_RETIRED'].includes(conflictCode)) {
+      setCatalogVersion(data.catalogVersion);
       if (Array.isArray(data.products)) {
         setProducts(sanitizeRemoteProducts(data.products));
         const saved = await saveJSONAsync(STORAGE_KEYS.products, products);
@@ -150,6 +153,7 @@ export async function syncCatalog() {
       applyStoreBranding(data.branding);
     }
 
+    setCatalogVersion(data.catalogVersion);
     setProducts(data.products ? sanitizeRemoteProducts(data.products) : products);
     const saved = await saveJSONAsync(STORAGE_KEYS.products, products);
     if (!saved) throw new Error('Could not persist the server-confirmed catalog locally; pending sync state was retained.');
