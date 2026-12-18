@@ -56,24 +56,25 @@ export function openMarketCheckoutModal() {
     custInput.value = profile.name;
   }
 
-  // Group items by vendor
+  // Group by seller and currency. A Marketplace cart may contain
+  // independent seller obligations denominated in different currencies.
   const grouped = {};
-  let grandTotal = 0;
-  let curr = 'ETB';
+  const totalsByCurrency = new Map();
 
   entries.forEach(e => {
     const sId = e.listing.seller_id;
     const sName = e.listing.seller_name || 'Store';
     const vCode = e.listing.vendor_code || sId;
-    curr = e.listing.currency || curr;
+    const currency = String(e.listing.currency || 'ETB').trim().toUpperCase();
+    const groupKey = `${sId}:${currency}`;
 
-    if (!grouped[sId]) {
-      grouped[sId] = { seller_name: sName, vendor_code: vCode, items: [], sub_total: 0 };
+    if (!grouped[groupKey]) {
+      grouped[groupKey] = { seller_name: sName, vendor_code: vCode, currency, items: [], sub_total: 0 };
     }
     const itemTotal = e.qty * e.listing.price;
-    grouped[sId].items.push({ name: e.listing.title, qty: e.qty, price: e.listing.price, total: itemTotal });
-    grouped[sId].sub_total += itemTotal;
-    grandTotal += itemTotal;
+    grouped[groupKey].items.push({ name: e.listing.title, qty: e.qty, price: e.listing.price, total: itemTotal });
+    grouped[groupKey].sub_total += itemTotal;
+    totalsByCurrency.set(currency, (totalsByCurrency.get(currency) || 0) + itemTotal);
   });
 
   if (container) {
@@ -81,12 +82,12 @@ export function openMarketCheckoutModal() {
       <div class="vendor-group-card">
         <div class="vendor-group-head">
           <span><svg class="icon icon-sm"><use href="#i-store"/></svg> ${escapeHtml(g.seller_name)} (${escapeHtml(g.vendor_code)})</span>
-          <span style="color:var(--teal); font-family:var(--mono);">${formatMoney(g.sub_total)} ${curr}</span>
+          <span style="color:var(--teal); font-family:var(--mono);">${formatMoney(g.sub_total, g.currency)} ${escapeHtml(g.currency)}</span>
         </div>
         ${g.items.map(it => `
           <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
             <span>${it.qty}× ${escapeHtml(it.name)}</span>
-            <span style="font-family:var(--mono);">${formatMoney(it.total)} ${curr}</span>
+            <span style="font-family:var(--mono);">${formatMoney(it.total, g.currency)} ${escapeHtml(g.currency)}</span>
           </div>
         `).join('')}
       </div>
@@ -94,7 +95,8 @@ export function openMarketCheckoutModal() {
   }
 
   if (totalDisplay) {
-    totalDisplay.innerText = `${formatMoney(grandTotal)} ${curr}`;
+    totalDisplay.innerText = [...totalsByCurrency.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([currency, amount]) => `${formatMoney(amount, currency)} ${currency}`).join(' + ');
   }
 
   document.getElementById('marketCheckoutModal').style.display = 'flex';
@@ -237,6 +239,7 @@ async function submitMarketplaceOrderOnce() {
       vendor_code: listing.vendor_code,
       name: listing.title,
       price: listing.price,
+      currency: String(listing.currency || 'ETB').trim().toUpperCase(),
       qty: e.qty,
       category: listing.category,
       // Transport metadata only; backend catalog is authoritative.
@@ -261,8 +264,21 @@ async function submitMarketplaceOrderOnce() {
       ...(customerNote ? { customer_note: customerNote } : {}),
     };
   }
+  const platform = getActivePlatform();
+  const buyerProfile = platform.getCustomerProfile();
+  const buyerIdentity = buyerProfile?.id != null
+    ? String(buyerProfile.id)
+    : (currentStaff ? String(currentStaff.id) : 'web_user');
+  const totalsByCurrency = {};
+  for (const item of items) {
+    const currency = String(item.currency || 'ETB').trim().toUpperCase();
+    totalsByCurrency[currency] = (totalsByCurrency[currency] || 0) + (item.qty * item.price);
+  }
+  const currencyCodes = Object.keys(totalsByCurrency).sort();
+  const isSingleCurrency = currencyCodes.length === 1;
   const request = {
-    buyer_id: currentStaff ? currentStaff.id : 'web_user',
+    buyer_id: buyerIdentity,
+    buyer_identity: buyerIdentity,
     customer_name: custName,
     customer_phone: custPhone,
     items,
@@ -270,7 +286,9 @@ async function submitMarketplaceOrderOnce() {
   };
   const intent = { idempotencyKey: 'marketplace-' + uid(), request, createdAt: Date.now() };
 
-  // Telegram is a separate handoff. Never also POST via the API after sendData succeeds.
+  // The legacy Telegram bot handoff has one scalar total. Keep that channel
+  // path for single-currency carts; mixed-currency carts use the canonical API
+  // so no cross-currency sum is fabricated or sent to the bot as one amount.
   const twaPayload = {
     type: 'marketplace',
     is_marketplace: true,
@@ -278,11 +296,16 @@ async function submitMarketplaceOrderOnce() {
     customer_name: custName,
     customer_phone: custPhone,
     ...(serviceDelivery ? { service_delivery: serviceDelivery } : {}),
-    total: items.reduce((sum, item) => sum + (item.qty * item.price), 0),
+    ...(isSingleCurrency ? {
+      currency: currencyCodes[0],
+      total: totalsByCurrency[currencyCodes[0]],
+    } : {
+      currency_mode: 'MULTI',
+      totals_by_currency: totalsByCurrency,
+    }),
     items,
   };
-  const platform = getActivePlatform();
-  if (platform.id === 'telegram' && platform.isActive()) {
+  if (platform.id === 'telegram' && platform.isActive() && isSingleCurrency) {
     // Persist a separate handoff record before transport. Do not reuse the API
     // retry queue: an unacknowledged Telegram handoff must not be POSTed again
     // automatically, because the bot may already have received it.

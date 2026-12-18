@@ -583,9 +583,11 @@ assert.match(marketplaceCheckoutSource, /let marketplaceCheckoutSubmission = nul
   'concurrent submit events must share one in-flight marketplace checkout promise');
 assert.match(
   marketplaceCheckoutSource,
-  /if \(platform\.id === 'telegram' && platform\.isActive\(\)\) \{[\s\S]*?await writePendingMarketplaceTelegramHandoff\(intent\)[\s\S]*?if \(twaResult && twaResult\.ok\) \{[\s\S]*?server confirmation is pending[\s\S]*?return;[\s\S]*?\}[\s\S]*?Telegram handoff could not be confirmed[\s\S]*?return;[\s\S]*?\}[\s\S]*?await writePendingMarketplaceIntent\(intent\)/,
+  /if \(platform\.id === 'telegram' && platform\.isActive\(\) && isSingleCurrency\) \{[\s\S]*?await writePendingMarketplaceTelegramHandoff\(intent\)[\s\S]*?if \(twaResult && twaResult\.ok\) \{[\s\S]*?server confirmation is pending[\s\S]*?return;[\s\S]*?\}[\s\S]*?Telegram handoff could not be confirmed[\s\S]*?return;[\s\S]*?\}[\s\S]*?await writePendingMarketplaceIntent\(intent\)/,
   'Telegram handoff must be durably marked unconfirmed and return before API checkout, avoiding duplicate orders'
 );
+assert.match(marketplaceCheckoutSource, /const isSingleCurrency = currencyCodes\.length === 1/,
+  'only single-currency baskets may use the legacy Telegram scalar-total handoff');
 assert.match(marketplaceCheckoutSource, /Checkout was rejected/,
   'definitive marketplace 4xx errors must not be reported as pending ambiguous checkouts');
 assert.match(mainSource, /window\.addEventListener\('online', \(\) => \{ retryPendingMarketplaceCheckouts\(\); \}\)/,

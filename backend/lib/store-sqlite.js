@@ -4143,6 +4143,17 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(95, nowIso());
   }
 
+  if (!applied.includes(96)) {
+    db.exec(`ALTER TABLE marketplace_orders ADD COLUMN total_by_currency_json TEXT NOT NULL DEFAULT '{}'`);
+    const legacyOrders = db.prepare('SELECT id, currency, total_minor FROM marketplace_orders').all();
+    const updateTotals = db.prepare('UPDATE marketplace_orders SET total_by_currency_json = ? WHERE id = ?');
+    for (const row of legacyOrders) {
+      const code = String(row.currency || 'ETB').trim().toUpperCase();
+      updateTotals.run(JSON.stringify({ [code]: Number(row.total_minor || 0) }), String(row.id));
+    }
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(96, nowIso());
+  }
+
 
 
 }
@@ -14740,8 +14751,7 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
   const trackingToken = crypto.randomBytes(24).toString('base64url');
   const trackingTokenHash = hashToken(trackingToken);
   const subOrders = [];
-  let marketplaceCurrency = null;
-  let grandTotal = 0;
+  const totalsByCurrency = new Map();
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -14789,10 +14799,6 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
       const sellerItems = [];
       let subtotal = 0;
       const sellerCurrency = normaliseCurrency(tenant.branding_json ? parseJSON(tenant.branding_json, {})?.currency : null, 'ETB');
-      if (marketplaceCurrency && marketplaceCurrency !== sellerCurrency) {
-        throw Object.assign(new Error('Marketplace checkout requires one currency across all sellers'), { statusCode: 409 });
-      }
-      marketplaceCurrency = sellerCurrency;
 
       let serviceDeliveryRequest = null;
       for (const [itemId, qty] of sellerLines) {
@@ -14876,7 +14882,7 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
         const price = row.price_minor;
         const lineTotal = price * qty;
         subtotal += lineTotal;
-        grandTotal += lineTotal;
+        totalsByCurrency.set(sellerCurrency, (totalsByCurrency.get(sellerCurrency) || 0) + lineTotal);
         sellerItems.push({ item_id: product.id, item_type: product.item_type === 'service' ? 'service' : 'product', name: product.name, price, qty, total: lineTotal, currency: sellerCurrency, category: product.category });
       }
 
@@ -14995,11 +15001,22 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
       });
     }
 
-    const finalCurrency = marketplaceCurrency || 'ETB';
-    db.prepare('UPDATE marketplace_orders SET currency = ?, total_minor = ?, updated_at = ? WHERE id = ?')
-      .run(finalCurrency, grandTotal, nowIso(), marketplaceOrderId);
+    const totalsByCurrencyObject = Object.fromEntries([...totalsByCurrency.entries()].sort(([a], [b]) => a.localeCompare(b)));
+    const currencyCodes = Object.keys(totalsByCurrencyObject);
+    const singleCurrency = currencyCodes.length === 1;
+    const finalCurrency = singleCurrency ? currencyCodes[0] : 'MULTI';
+    const finalTotal = singleCurrency ? totalsByCurrencyObject[finalCurrency] : 0;
+    db.prepare('UPDATE marketplace_orders SET currency = ?, total_minor = ?, total_by_currency_json = ?, updated_at = ? WHERE id = ?')
+      .run(finalCurrency, finalTotal, JSON.stringify(totalsByCurrencyObject), nowIso(), marketplaceOrderId);
 
-    const response = { marketplace_order_id: marketplaceOrderId, tracking_token: trackingToken, sub_orders: subOrders };
+    const response = {
+      marketplace_order_id: marketplaceOrderId,
+      tracking_token: trackingToken,
+      sub_orders: subOrders,
+      currency_mode: singleCurrency ? 'SINGLE' : 'MULTI',
+      ...(singleCurrency ? { currency: finalCurrency, total_minor: finalTotal } : { currency: null, total_minor: null }),
+      totals_by_currency: totalsByCurrencyObject,
+    };
     if (idempotencyKey) {
       db.prepare(`
         INSERT INTO marketplace_checkout_idempotency
@@ -15322,7 +15339,7 @@ export async function listTelegramBuyerOrders(chatId, telegramUserId, limit = 20
   const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
   const rows = db.prepare(`
     SELECT mo.id AS marketplace_order_id, mo.currency AS marketplace_currency,
-           mo.total_minor, mo.status AS marketplace_status, mo.created_at, mo.updated_at,
+           mo.total_minor, mo.total_by_currency_json, mo.status AS marketplace_status, mo.created_at, mo.updated_at,
            mso.seller_id, mso.organization_id, mso.seller_order_id, mso.currency AS seller_currency,
            mso.subtotal_minor, mso.status AS seller_status
     FROM marketplace_orders mo
@@ -15337,8 +15354,12 @@ export async function listTelegramBuyerOrders(chatId, telegramUserId, limit = 20
       created_at: row.created_at,
       updated_at: row.updated_at,
       status: row.marketplace_status,
-      total_minor: Number(row.total_minor || 0),
-      currency: row.marketplace_currency,
+      currency_mode: row.marketplace_currency === 'MULTI' ? 'MULTI' : 'SINGLE',
+      total_minor: row.marketplace_currency === 'MULTI' ? null : Number(row.total_minor || 0),
+      currency: row.marketplace_currency === 'MULTI' ? null : row.marketplace_currency,
+      totals_by_currency: parseJSON(row.total_by_currency_json, {
+        [row.marketplace_currency]: Number(row.total_minor || 0),
+      }),
       sellers: [],
     });
     const order = grouped.get(row.marketplace_order_id);
