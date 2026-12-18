@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const backend = path.join(root, 'backend');
@@ -74,6 +75,16 @@ try {
   const sellerSession = await store.createSession({ userId: sellerUser.id, chatId: seller.chatId, deviceName: 'Phase 11.4 Seller Device' });
   const auth = { Authorization: `Bearer ${sellerSession.token}` };
 
+  const secondSellerUser = await store.getOrCreateUserByTelegram('phase11-4-kes-seller', 'Phase 11.4 KES Seller');
+  const secondSeller = await store.createTenantForUser({
+    userId: secondSellerUser.id,
+    sellerName: 'KES Integrity Seller',
+    businessType: 'retail',
+    country: 'KE',
+    currency: 'KES',
+    timezone: 'Africa/Nairobi',
+  });
+
   await store.saveCatalog(seller.chatId, [{
       id: 'integrity-item',
       name: 'Integrity Item',
@@ -86,9 +97,27 @@ try {
       price: 750,
       stock: 5,
       marketplace_listed: true,
+    }, {
+      id: 'multi-currency-etb-item',
+      name: 'Multi Currency ETB Item',
+      price: 1200,
+      stock: 10,
+      marketplace_listed: true,
     }]);
+  await store.saveCatalog(secondSeller.chatId, [{
+    id: 'multi-currency-kes-item',
+    name: 'Multi Currency KES Item',
+    price: 500,
+    stock: 10,
+    marketplace_listed: true,
+  }]);
 
   const db = new DatabaseSync(path.join(dataDir, 'sellify.sqlite'));
+  const checkoutUi = readFileSync(path.join(root, 'app/src/marketplace/checkout.js'), 'utf8');
+  assert.match(checkoutUi, /totalsByCurrency/, 'Marketplace checkout UI must aggregate by currency');
+  assert.match(checkoutUi, /currencyCodes\.length === 1/, 'legacy Telegram handoff must remain single-currency only');
+  assert.match(checkoutUi, /buyer_identity: buyerIdentity/, 'direct API checkout must preserve buyer identity');
+
 
   const payload = {
     buyer_id: 'phase11-4-buyer',
@@ -123,6 +152,59 @@ try {
 
   const master = db.prepare('SELECT * FROM marketplace_orders WHERE id = ?').get(first.json.marketplace_order_id);
   assert.equal(master.total_minor, 2000);
+  assert.equal(master.currency, 'ETB', 'single-currency parent order keeps its legacy currency');
+  assert.deepEqual(JSON.parse(master.total_by_currency_json), { ETB: 2000 });
+  // Mixed-currency baskets preserve separate currency totals and seller obligations;
+  // no FX rate or synthetic grand total is introduced.
+  const mixedBuyer = 'phase11-4-multi-currency-buyer';
+  const mixedPayload = {
+    buyer_id: mixedBuyer,
+    buyer_identity: mixedBuyer,
+    items: [
+      { seller_id: seller.chatId, item_id: 'multi-currency-etb-item', qty: 2 },
+      { seller_id: secondSeller.chatId, item_id: 'multi-currency-kes-item', qty: 3 },
+    ],
+  };
+  const mixed = await request('POST', '/api/marketplace/checkout', mixedPayload, {
+    'Idempotency-Key': 'phase11-4-multi-currency-checkout',
+  });
+  assert.equal(mixed.response.status, 200, mixed.text);
+  assert.equal(mixed.json.currency_mode, 'MULTI');
+  assert.equal(mixed.json.currency, null);
+  assert.equal(mixed.json.total_minor, null);
+  assert.deepEqual(mixed.json.totals_by_currency, { ETB: 2400, KES: 1500 });
+  assert.deepEqual(
+    mixed.json.sub_orders.map(row => [row.currency, row.sub_total]).sort((a, b) => a[0].localeCompare(b[0])),
+    [['ETB', 2400], ['KES', 1500]],
+  );
+  const mixedMaster = db.prepare('SELECT * FROM marketplace_orders WHERE id = ?').get(mixed.json.marketplace_order_id);
+  assert.equal(mixedMaster.currency, 'MULTI');
+  assert.equal(Number(mixedMaster.total_minor), 0, 'mixed parent has no fabricated scalar total');
+  assert.deepEqual(JSON.parse(mixedMaster.total_by_currency_json), { ETB: 2400, KES: 1500 });
+  const mixedAllocations = db.prepare(`
+    SELECT currency, amount_minor, status FROM marketplace_payment_allocations
+    WHERE marketplace_order_id = ? ORDER BY currency
+  `).all(mixedMaster.id);
+  assert.deepEqual(mixedAllocations.map(row => [row.currency, Number(row.amount_minor), row.status]), [
+    ['ETB', 2400, 'UNPAID'], ['KES', 1500, 'UNPAID'],
+  ]);
+  const buyerOrdersEtb = await store.listTelegramBuyerOrders(seller.chatId, mixedBuyer);
+  const mixedBuyerOrderEtb = buyerOrdersEtb.find(row => row.marketplace_order_id === mixedMaster.id);
+  assert.ok(mixedBuyerOrderEtb);
+  assert.equal(mixedBuyerOrderEtb.currency_mode, 'MULTI');
+  assert.equal(mixedBuyerOrderEtb.currency, null);
+  assert.equal(mixedBuyerOrderEtb.total_minor, null);
+  assert.deepEqual(mixedBuyerOrderEtb.totals_by_currency, { ETB: 2400, KES: 1500 });
+  const buyerOrdersKes = await store.listTelegramBuyerOrders(secondSeller.chatId, mixedBuyer);
+  const mixedBuyerOrderKes = buyerOrdersKes.find(row => row.marketplace_order_id === mixedMaster.id);
+  assert.ok(mixedBuyerOrderKes);
+  assert.deepEqual(mixedBuyerOrderKes.totals_by_currency, { ETB: 2400, KES: 1500 });
+  const mixedReplay = await request('POST', '/api/marketplace/checkout', mixedPayload, {
+    'Idempotency-Key': 'phase11-4-multi-currency-checkout',
+  });
+  assert.equal(mixedReplay.response.status, 200);
+  assert.equal(mixedReplay.json.marketplace_order_id, mixed.json.marketplace_order_id);
+
   const sellerOrder = db.prepare('SELECT * FROM marketplace_seller_orders WHERE marketplace_order_id = ?').get(master.id);
   assert.ok(sellerOrder);
   assert.equal(sellerOrder.subtotal_minor, 2000);
