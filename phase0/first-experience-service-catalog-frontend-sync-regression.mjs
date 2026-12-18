@@ -715,7 +715,7 @@ assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?s
 
 assert.match(catalogSource, /if \(isCatalogDirty\(\)\) return;/,
   'background catalog pull must not replace locally dirty catalog state');
-assert.match(catalogSource, /if \(Array\.isArray\(data\.products\)\) \{[\s\S]*?setProducts\(sanitizeRemoteProducts\(data\.products\)\)/,
+assert.match(catalogSource, /if \(Array\.isArray\(data\.products\)\) \{[\s\S]*?const remoteProducts = sanitizeRemoteProducts\(data\.products\);[\s\S]*?setProducts\(remoteProducts\)/,
   'remote catalog pull must apply an empty canonical catalog instead of retaining stale local products');
 assert.match(catalogSource, /const previousProducts = products;[\s\S]*?const remoteProducts = sanitizeRemoteProducts\(data\.products\);[\s\S]*?setProducts\(remoteProducts\);[\s\S]*?const saved = await saveJSONAsync\(STORAGE_KEYS\.products, remoteProducts\);[\s\S]*?if \(!saved\) \{[\s\S]*?setProducts\(previousProducts\);\s*return;[\s\S]*?\}[\s\S]*?if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?setProducts\(previousProducts\);\s*return;/,
   'background catalog pull must durably persist the canonical response and clear its pending marker before replacing prior in-memory products');
