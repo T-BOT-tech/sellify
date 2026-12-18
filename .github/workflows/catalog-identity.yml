@@ -22,6 +22,9 @@ on:
       - 'app/src/products/catalog.js'
       - 'app/src/sync/catalog.js'
       - 'phase0/catalog-identity-regression.mjs'
+      - 'phase0/catalog-identity-migration-regression.mjs'
+      - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
+      - 'phase0/first-experience-service-catalog-frontend-sync-regression.mjs'
       - '.github/workflows/catalog-identity.yml'
 
 permissions:
