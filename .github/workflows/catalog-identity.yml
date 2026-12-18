@@ -9,6 +9,7 @@ on:
       - 'app/src/products/catalog.js'
       - 'app/src/sync/catalog.js'
       - 'phase0/catalog-identity-regression.mjs'
+      - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
       - '.github/workflows/catalog-identity.yml'
   push:
     branches:
@@ -36,6 +37,8 @@ jobs:
         run: node phase0/catalog-identity-regression.mjs
       - name: Verify authenticated Catalog HTTP and service consumer regression
         run: node phase0/first-experience-service-catalog-http-regression.mjs
+      - name: Verify cross-tenant Catalog write isolation under versioned sync
+        run: node phase0/first-experience-tenant-isolation-http-regression.mjs
       - name: Verify Offering freshness when a Catalog identity is retired
         run: node phase0/offering-composition-regression.mjs
       - name: Verify existing Catalog and commercial regression
