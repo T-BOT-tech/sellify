@@ -34,5 +34,7 @@ jobs:
           node-version: '24'
       - name: Verify Catalog identity, retirement, tenant isolation and sync concurrency
         run: node phase0/catalog-identity-regression.mjs
+      - name: Verify authenticated Catalog HTTP and service consumer regression
+        run: node phase0/first-experience-service-catalog-http-regression.mjs
       - name: Verify existing Catalog and commercial regression
         run: node phase0/golden-regression.mjs
