@@ -78,7 +78,7 @@ try {
   await assert.rejects(
     store.saveCatalog(seller.chatId, [{
       id: 'legacy-coffee-001', name: 'Legacy Client Update', price: 280, stock: 10,
-    }]),
+    }], null),
     error => error?.code === 'CATALOG_VERSION_REQUIRED',
     'legacy clients cannot replace a non-empty catalog without a version',
   );
