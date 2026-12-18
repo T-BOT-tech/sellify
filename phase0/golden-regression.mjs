@@ -114,6 +114,8 @@ try {
     const products=[{id:'p1',name:'Coffee',price:250,stock:10,marketplace_listed:true},{id:'p2',name:'Tea',price:100,stock:5}];
     let r=await request('POST',`/catalog/${created.chatId}`,{products,catalogVersion:0},auth); assert.equal(r.response.status,200); assert.equal(r.json.products.length,2); assert.equal(r.json.catalogVersion,1);
     r=await request('GET',`/catalog/${created.chatId}`); assert.equal(r.response.status,200); assert.equal(r.json.products[0].id,'p1'); assert.equal(r.json.catalogVersion,1);
+    const legacyWrite=await request('POST',`/catalog/${created.chatId}`,{products},auth);
+    assert.equal(legacyWrite.response.status,409); assert.equal(legacyWrite.json.error.code,'CATALOG_VERSION_REQUIRED');
   });
   await test('catalog stock revision conflict', async () => {
     const current=(await store.getCatalog(created.chatId)).products.find(p=>p.id==='p1');
