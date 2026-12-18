@@ -9,6 +9,7 @@ on:
       - 'app/src/products/catalog.js'
       - 'app/src/sync/catalog.js'
       - 'phase0/catalog-identity-regression.mjs'
+      - 'phase0/catalog-identity-migration-regression.mjs'
       - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
       - '.github/workflows/catalog-identity.yml'
   push:
@@ -33,6 +34,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify Catalog identity migration backfill and partial retry
+        run: node phase0/catalog-identity-migration-regression.mjs
       - name: Verify Catalog identity, retirement, tenant isolation and sync concurrency
         run: node phase0/catalog-identity-regression.mjs
       - name: Verify authenticated Catalog HTTP and service consumer regression
