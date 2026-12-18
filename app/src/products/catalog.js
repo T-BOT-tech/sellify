@@ -40,8 +40,24 @@ let catalogVersion = null;
 export function getCatalogVersion() { return Number.isInteger(catalogVersion) ? catalogVersion : null; }
 export function setCatalogVersion(value) { catalogVersion = Number.isInteger(value) && value >= 0 ? value : null; }
 const pendingCatalogKey = chatId => `ledger_catalog_pending_v1:${encodeURIComponent(String(chatId))}`;
+const catalogVersionKey = chatId => `ledger_catalog_version_v1:${encodeURIComponent(String(chatId))}`;
 
 export function isCatalogDirty() { return catalogDirty; }
+
+export async function persistCatalogVersionForTenant(chatId, value) {
+  const tenantId = String(chatId || '');
+  if (!tenantId || String(config.chatId || '') !== tenantId || !Number.isInteger(value) || value < 0) return false;
+  return saveJSONAsync(catalogVersionKey(tenantId), value);
+}
+
+export async function restoreCatalogVersionForTenant(chatId) {
+  const tenantId = String(chatId || '');
+  if (!tenantId || String(config.chatId || '') !== tenantId) return false;
+  const value = await loadJSONAsync(catalogVersionKey(tenantId), null);
+  if (String(config.chatId || '') !== tenantId || !Number.isInteger(value) || value < 0) return false;
+  setCatalogVersion(value);
+  return true;
+}
 
 // Persist a tenant-keyed snapshot as well as the normal catalog cache. The
 // marker is intentionally not a source of canonical truth: it only protects
@@ -68,6 +84,9 @@ export async function restorePendingCatalogForTenant(chatId) {
   if (!pending || String(pending.tenantId) !== tenantId || !Array.isArray(pending.products)) return false;
   setProducts(pending.products);
   setCatalogVersion(pending.catalogVersion);
+  if (Number.isInteger(pending.catalogVersion) && pending.catalogVersion >= 0) {
+    await persistCatalogVersionForTenant(tenantId, pending.catalogVersion);
+  }
   catalogDirty = true;
   renderCatalogSyncStatus();
   return true;
