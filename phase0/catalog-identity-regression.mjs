@@ -41,6 +41,15 @@ try {
   assert.equal(first.length, 1);
   assert.equal((await store.getCatalog(seller.chatId)).catalogVersion, 1);
 
+  await assert.rejects(
+    store.saveCatalog(seller.chatId, [
+      { id: 'duplicate-id', name: 'First', price: 100 },
+      { id: 'duplicate-id', name: 'Second', price: 200 },
+    ], 1),
+    error => error?.code === 'CATALOG_DUPLICATE_PRODUCT_ID',
+    'a snapshot cannot ambiguously bind one legacy identity twice',
+  );
+
   const identity = db.prepare(`
     SELECT id, organization_id, chat_id, legacy_product_id, status
     FROM catalog_product_identities
