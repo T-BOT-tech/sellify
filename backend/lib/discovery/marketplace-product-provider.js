@@ -42,14 +42,23 @@ export const marketplaceProductDiscoveryProvider = Object.freeze({
       title: row.title,
       seller: { sellerId: row.seller_id, name: row.seller_name, vendorCode: row.vendor_code },
       commercialSignals: { priceMinor: row.price, currency: row.currency },
-      availability: { available: Boolean(row.is_available) },
+      availability: {
+        state: row.availability_state || 'UNKNOWN',
+        available: typeof row.is_available === 'boolean' ? row.is_available : null,
+        assessed: row.availability_assessed === true,
+      },
       evidence: [],
       matchFactors: {},
       actions: [],
     };
   },
   evidence(row) {
-    return [{ type: 'MARKETPLACE_LISTING', sourceAuthority: 'commerce', sourceEntityId: row.listing_id, observedAt: null, available: Boolean(row.is_available) }];
+    return [{
+      type: 'MARKETPLACE_LISTING', sourceAuthority: 'commerce', sourceEntityId: row.listing_id,
+      observedAt: null,
+      availabilityState: row.availability_state || 'UNKNOWN',
+      available: typeof row.is_available === 'boolean' ? row.is_available : null,
+    }];
   },
   actions(row) {
     return [{ action: 'view', method: 'GET', path: '/api/marketplace/search', sourceAuthority: 'commerce', sourceEntityId: row.listing_id }, { action: 'checkout', method: 'POST', path: '/api/marketplace/checkout', sourceAuthority: 'commerce', sourceEntityId: row.listing_id, requires: { sellerId: row.seller_id, productId: row.item_id } }];

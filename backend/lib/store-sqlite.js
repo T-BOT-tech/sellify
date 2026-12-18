@@ -14609,7 +14609,7 @@ export async function searchMarketplaceListings() {
     SELECT p.*, t.seller_name, t.branding_json, t.vendor_code
     FROM catalog_products p
     JOIN tenants t ON t.chat_id = p.chat_id
-    WHERE p.marketplace_listed = 1 AND (p.stock IS NULL OR p.stock > 0)
+    WHERE p.marketplace_listed = 1
     ORDER BY p.updated_at DESC
   `).all().map(row => {
     const product = productFromRow(row);
@@ -14626,7 +14626,9 @@ export async function searchMarketplaceListings() {
       category: product.category || 'General',
       seller_name: row.seller_name || 'Community Stall',
       vendor_code: row.vendor_code || defaultVendorCode(row.chat_id),
-      is_available: true,
+      is_available: null,
+      availability_state: 'UNASSESSED',
+      availability_assessed: false,
     };
   });
 }

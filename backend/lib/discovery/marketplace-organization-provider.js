@@ -21,12 +21,12 @@ export const marketplaceOrganizationDiscoveryProvider = Object.freeze({
     const currency = text(context.currency);
     const rows = database().prepare(`
       SELECT o.id, o.name, o.country, o.currency, o.timezone,
-             COUNT(DISTINCT CASE WHEN p.marketplace_listed = 1 AND (p.stock IS NULL OR p.stock > 0) THEN p.product_id END) AS listing_count,
+             COUNT(DISTINCT CASE WHEN p.marketplace_listed = 1 THEN p.product_id END) AS listing_count,
              MIN(t.chat_id) AS representative_tenant
       FROM organizations o
       JOIN tenants t ON t.organization_id = o.id
       JOIN catalog_products p ON p.chat_id = t.chat_id
-      WHERE p.marketplace_listed = 1 AND (p.stock IS NULL OR p.stock > 0)
+      WHERE p.marketplace_listed = 1
       GROUP BY o.id, o.name, o.country, o.currency, o.timezone
       ORDER BY o.name COLLATE NOCASE ASC, o.id ASC
     `).all();
