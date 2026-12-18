@@ -5728,7 +5728,10 @@ function assertCatalogProductForOrganization(chatId, productId, organizationId) 
   const row = db.prepare(`
     SELECT cp.* FROM catalog_products cp
     JOIN tenants t ON t.chat_id = cp.chat_id
+    LEFT JOIN catalog_product_identities cpi
+      ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
     WHERE cp.chat_id = ? AND cp.product_id = ? AND t.organization_id = ?
+      AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
   `).get(String(chatId), String(productId), String(organizationId));
   if (!row) throw Object.assign(new Error('Product not found'), { statusCode: 404, code: 'PRODUCT_NOT_FOUND' });
   return row;
@@ -8471,8 +8474,12 @@ function validateServiceResourceReferences(chatId, organizationId, input) {
   const locationId = input.locationId == null && input.location_id == null
     ? null : String(input.locationId ?? input.location_id).trim();
   if (serviceItemId) {
-    const catalogRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?')
-      .get(String(chatId), serviceItemId);
+    const catalogRow = db.prepare(`
+      SELECT cp.product_json FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(String(chatId), serviceItemId);
     const product = catalogRow ? parseJSON(catalogRow.product_json, {}) : null;
     if (!product || String(product.item_type ?? product.type ?? '').trim().toLowerCase() !== 'service') {
       throw Object.assign(new Error('Service resource must reference an existing Catalog item of type service'), {
