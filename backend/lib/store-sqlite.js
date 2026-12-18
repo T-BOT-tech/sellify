@@ -9549,7 +9549,7 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
     const nextVersion = currentCatalogVersion + 1;
     db.prepare('UPDATE catalog_sync_state SET version = ?, updated_at = ? WHERE chat_id = ?')
       .run(nextVersion, nowIso(), key);
-    audit(key, 'catalog.updated', 'catalog', key, { productCount: products.length, catalogVersion: nextVersion });
+    audit(key, 'catalog.replaced', 'catalog', key, { productCount: products.length, catalogVersion: nextVersion, persistence: 'versioned_upsert_and_retirement' });
     const savedCatalog = await getCatalog(key);
     db.exec('COMMIT');
     return savedCatalog.products;
