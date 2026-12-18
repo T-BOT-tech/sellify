@@ -9439,7 +9439,7 @@ export async function getCatalog(chatId) {
   };
 }
 
-export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersion = null) {
+export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersion = undefined) {
   ensureDatabase();
   const key = String(chatId);
   const products = (Array.isArray(incomingProducts) ? incomingProducts : []).filter(p => p && p.id != null).map(normaliseProduct);
@@ -9453,7 +9453,12 @@ export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersi
     `).run(key, nowIso());
     const syncState = db.prepare('SELECT version FROM catalog_sync_state WHERE chat_id = ?').get(key);
     const currentCatalogVersion = Number(syncState?.version || 0);
-    if (!Number.isInteger(expectedCatalogVersion) || expectedCatalogVersion < 0) {
+    if (expectedCatalogVersion === undefined) {
+      // Trusted in-process callers operate on the current canonical state.
+      // The HTTP boundary always passes an explicit version or null, so
+      // external full-snapshot writes cannot bypass optimistic concurrency.
+      expectedCatalogVersion = currentCatalogVersion;
+    } else if (!Number.isInteger(expectedCatalogVersion) || expectedCatalogVersion < 0) {
       if (currentCatalogVersion !== 0) {
         throw Object.assign(new Error('Catalog version is required for updates to an existing Catalog'), { statusCode: 409, code: 'CATALOG_VERSION_REQUIRED', catalogVersion: currentCatalogVersion });
       }
