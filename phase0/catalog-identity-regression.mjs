@@ -103,6 +103,13 @@ try {
   const retainedRow = db.prepare('SELECT marketplace_listed FROM catalog_products WHERE chat_id = ? AND product_id = ?')
     .get(seller.chatId, 'legacy-coffee-001');
   assert.equal(retainedRow.marketplace_listed, 0, 'retirement must unpublish but retain the historical Catalog row');
+  const retirementAudit = db.prepare(`
+    SELECT metadata_json FROM audit_events
+    WHERE chat_id = ? AND action = 'catalog.replaced' AND entity_type = 'catalog'
+    ORDER BY id DESC LIMIT 1
+  `).get(seller.chatId);
+  assert.ok(JSON.parse(retirementAudit.metadata_json).retiredProductIds.includes('legacy-coffee-001'),
+    'the immutable Catalog audit record must identify every product retired by the snapshot');
 
   await assert.rejects(
     store.saveCatalog(seller.chatId, [{
