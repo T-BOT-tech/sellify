@@ -21,7 +21,7 @@ import { saveJSON, saveJSONAsync } from '../storage/json.js';
 import { applyStoreBranding } from '../ui/branding.js';
 import { t } from '../ui/i18n.js';
 import { renderAll } from '../ui/render.js';
-import { isCatalogDirty, markCatalogSynced, getCatalogVersion, setCatalogVersion } from '../products/catalog.js';
+import { isCatalogDirty, markCatalogSynced, getCatalogVersion, setCatalogVersion, persistCatalogVersionForTenant } from '../products/catalog.js';
 import { authHeaders as tenantAuthHeaders } from '../auth/tenant.js';
 
 // IDs are meant to be opaque identifiers (not markup), so restricting them to a
@@ -87,12 +87,12 @@ export async function fetchRemoteCatalogAndBranding() {
     const res = await fetch(`${config.syncUrl.replace(/\/$/, '')}/catalog/${config.chatId}`);
     if (!res.ok) return;
     const data = await res.json();
-    setCatalogVersion(data.catalogVersion);
     // An empty array is a valid canonical catalog too (for example, after
     // the last item was removed). Do not leave a stale local tenant catalog
     // visible merely because the server currently has zero items.
     if (Array.isArray(data.products)) {
       const previousProducts = products;
+      const previousVersion = getCatalogVersion();
       const remoteProducts = sanitizeRemoteProducts(data.products);
       setProducts(remoteProducts);
       const saved = await saveJSONAsync(STORAGE_KEYS.products, remoteProducts);
@@ -102,6 +102,13 @@ export async function fetchRemoteCatalogAndBranding() {
         setProducts(previousProducts);
         return;
       }
+      if (!await persistCatalogVersionForTenant(config.chatId, data.catalogVersion)) {
+        setProducts(previousProducts);
+        await saveJSONAsync(STORAGE_KEYS.products, previousProducts);
+        setCatalogVersion(previousVersion);
+        return;
+      }
+      setCatalogVersion(data.catalogVersion);
       if (!(await markCatalogSynced())) {
         setProducts(previousProducts);
         return;
@@ -157,10 +164,19 @@ export async function syncCatalog() {
       applyStoreBranding(data.branding);
     }
 
-    setCatalogVersion(data.catalogVersion);
+    const previousProducts = products;
     setProducts(data.products ? sanitizeRemoteProducts(data.products) : products);
     const saved = await saveJSONAsync(STORAGE_KEYS.products, products);
-    if (!saved) throw new Error('Could not persist the server-confirmed catalog locally; pending sync state was retained.');
+    if (!saved) {
+      setProducts(previousProducts);
+      throw new Error('Could not persist the server-confirmed catalog locally; pending sync state was retained.');
+    }
+    if (!await persistCatalogVersionForTenant(config.chatId, data.catalogVersion)) {
+      setProducts(previousProducts);
+      await saveJSONAsync(STORAGE_KEYS.products, previousProducts);
+      throw new Error('Could not persist the server-confirmed Catalog version; pending sync state was retained.');
+    }
+    setCatalogVersion(data.catalogVersion);
     if (!(await markCatalogSynced())) {
       throw new Error('Could not clear the pending catalog snapshot; pending sync state was retained.');
     }
