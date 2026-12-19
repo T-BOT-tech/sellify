@@ -96,6 +96,45 @@ try {
   assert.equal(applied.dirty, true, 'resolved changes must remain pending for separately initiated sync');
   assert.equal(applied.memory[0].category, 'Specialty beans', 'memory and durable Catalog must agree');
 
+  // Exercise the actual syncCatalog() 409 branch, including its follow-up
+  // remote GET and durable conflict capture, through browser HTTP responses.
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/storage/json.js');
+    const constants = await import('/src/constants.js');
+    const reconciliationStorage = await import('/src/products/catalog-reconciliation-storage.js');
+    const sync = await import('/src/sync/catalog.js');
+    const tenantId = 'browser-reconcile-tenant-a';
+    const base = [{ id: 'p-1', name: 'Coffee', category: 'Specialty beans', price: 100, stock: 10 }];
+    const local = [{ ...base[0], category: 'Single-origin coffee' }];
+    state.setConfig({ ...state.config, chatId: tenantId, syncUrl: 'http://catalog.test' });
+    state.setProducts(local);
+    await storage.saveJSONAsync(constants.STORAGE_KEYS.products, local);
+    await reconciliationStorage.persistAcceptedCatalogBase(tenantId, base, 5);
+    window.fetch = async (url, options = {}) => {
+      if (options.method === 'POST') {
+        return new Response(JSON.stringify({ code: 'CATALOG_VERSION_CONFLICT' }), {
+          status: 409, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({
+        products: [{ id: 'p-1', name: 'Coffee', category: 'Roasted specialty beans', price: 100, stock: 10 }],
+        catalogVersion: 6,
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    await sync.syncCatalog();
+  });
+  await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).waitFor({ state: 'visible' });
+  await page.getByText('Single-origin coffee', { exact: true }).waitFor();
+  await page.getByText('Roasted specialty beans', { exact: true }).waitFor();
+  const capturedConflict = await page.evaluate(async () => {
+    const storage = await import('/src/products/catalog-reconciliation-storage.js');
+    return storage.loadCatalogConflictSessionForTenant('browser-reconcile-tenant-a');
+  });
+  assert.equal(capturedConflict.remoteVersion, 6,
+    'a real sync 409 must fetch and durably capture the current server Catalog version');
+  await page.getByRole('button', { name: 'Close — keep pending edits' }).click();
+
   // A separate Inventory conflict must remain blocked by the Catalog dialog.
   await page.evaluate(async () => {
     const state = await import('/src/state.js');
