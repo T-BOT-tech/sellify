@@ -13937,15 +13937,19 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
   }
 
   return db.prepare(`
-    SELECT da.id, da.fulfillment_id, da.organization_id, da.location_id,
+    SELECT da.id, da.fulfillment_id, da.fulfillment_batch_id, da.organization_id, da.location_id,
            da.courier_user_id, u.display_name AS courier_name, da.status,
            da.assignment_key, da.assigned_by_user_id, da.assigned_at,
            da.updated_at, da.version, f.server_order_id,
            f.fulfillment_type, f.status AS fulfillment_status,
            f.scheduled_at, f.tracking_reference, f.destination_json,
+           b.scheduled_at AS batch_scheduled_at, b.tracking_reference AS batch_tracking_reference,
+           b.destination_json AS batch_destination_json, b.proof_json AS batch_proof_json,
+           b.version AS batch_version,
            l.code AS location_code, l.name AS location_name, l.type AS location_type
     FROM delivery_assignments da
     JOIN fulfillments f ON f.id = da.fulfillment_id
+    LEFT JOIN fulfillment_batches b ON b.id = da.fulfillment_batch_id
     LEFT JOIN users u ON u.id = da.courier_user_id
     LEFT JOIN locations l ON l.id = da.location_id AND l.organization_id = da.organization_id
     WHERE ${clauses.join(' AND ')}
@@ -13955,14 +13959,17 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
     LIMIT 200
   `).all(...params).map(row => ({
     ...row,
+    fulfillmentBatchId: row.fulfillment_batch_id || null,
+    batchVersion: row.batch_version == null ? null : Number(row.batch_version),
+    proof: row.batch_proof_json ? parseJSON(row.batch_proof_json, row.batch_proof_json) : null,
     dispatch: {
       locationId: row.location_id || null,
       locationCode: row.location_code || null,
       locationName: row.location_name || null,
       locationType: row.location_type || null,
-      scheduledAt: row.scheduled_at || null,
-      trackingReference: row.tracking_reference || null,
-      destination: parseJSON(row.destination_json, null),
+      scheduledAt: row.batch_scheduled_at || row.scheduled_at || null,
+      trackingReference: row.batch_tracking_reference || row.tracking_reference || null,
+      destination: parseJSON(row.batch_destination_json || row.destination_json, null),
     },
   }));
 }
