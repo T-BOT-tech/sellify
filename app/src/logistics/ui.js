@@ -190,6 +190,15 @@ function renderWorkspaceModeHeader(role, assignments, batches = []) {
     </section>`;
 }
 
+function formatProgressUnits(units, precision) {
+  if (units == null || !Number.isSafeInteger(Number(units))) return 'unknown';
+  const places = Number.isInteger(Number(precision)) ? Number(precision) : 0;
+  const scale = 10 ** places;
+  const whole = Math.floor(Number(units) / scale);
+  const fraction = String(Number(units) % scale).padStart(places, '0');
+  return places ? `${whole}.${fraction}` : String(whole);
+}
+
 function proofReferenceLabel(proof) {
   if (!proof) return '';
   if (typeof proof === 'string') return proof;
@@ -227,6 +236,18 @@ function renderOperationalWorkspaceSummary(workspace, views) {
       `<div class="logistics-meta"><strong>${escapeHtml(record.batch_id || record.server_order_id || record.order_id || 'Order')}</strong> ·
        ${escapeHtml(record.exception)}</div>`).join('')
     : '';
+  const physicalProgressRows = views.includes('tracking')
+    ? (workspace.batch_progress?.order_lines || []).slice(0, 10).map(line => {
+      const unit = escapeHtml(line.unitCode || '');
+      return `<div class="logistics-meta">
+        <strong>Order ${escapeHtml(line.orderId)} · line ${escapeHtml(line.orderLineId)}</strong> ·
+        ${escapeHtml(line.status)} · Accepted ${formatProgressUnits(line.acceptedQuantityUnits, line.quantityPrecision)} ${unit} ·
+        Allocated ${formatProgressUnits(line.allocatedQuantityUnits, line.quantityPrecision)} ${unit} ·
+        Verified delivered ${formatProgressUnits(line.deliveredQuantityUnits, line.quantityPrecision)} ${unit} ·
+        Unallocated ${formatProgressUnits(line.unallocatedQuantityUnits, line.quantityPrecision)} ${unit}
+      </div>`;
+    }).join('')
+    : '';
 
   if (!sections.length) return '';
   return `
@@ -257,9 +278,12 @@ function renderFulfillmentBatchCard(batch, workspaceRole, courierId) {
   const customerName = batch?.order?.customerName || '';
   const customerPhone = batch?.order?.customerPhone || '';
   const scheduled = batch?.scheduledAt || batch?.order?.scheduledTime || '';
-  const lineSummary = (Array.isArray(batch?.lines) ? batch.lines : []).map(line =>
-    `${escapeHtml(line.allocatedQuantity || '')} ${escapeHtml(line.unitCode || '')} · ${escapeHtml(line.itemName || 'Item details unavailable')}`
-  ).join('<br>');
+  const physicalLineProgress = new Map((batch?.physicalProgress?.lines || []).map(line => [String(line.batchLineId), line]));
+  const lineSummary = (Array.isArray(batch?.lines) ? batch.lines : []).map(line => {
+    const progress = physicalLineProgress.get(String(line.id));
+    const progressState = progress?.state || 'UNKNOWN_OR_INCONSISTENT';
+    return `${escapeHtml(line.allocatedQuantity || '')} ${escapeHtml(line.unitCode || '')} · ${escapeHtml(line.itemName || 'Item details unavailable')} · ${escapeHtml(progressState)}`;
+  }).join('<br>');
   const courierLabel = assignment?.courierName || assignment?.courierUserId || '';
   const syncLabel = syncStatus === 'queued'
     ? `Queued locally — ${escapeHtml(batch.syncTarget || 'delivery action')} not yet accepted by server`
@@ -456,6 +480,7 @@ export function renderLogistics() {
     orders: workspaceOrders,
     assignments: visibleAssignments,
     batches: visibleBatches,
+    progressOrders: courierMode ? [] : orders,
   });
   let physicalBatchProgress = null;
   try {
