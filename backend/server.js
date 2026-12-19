@@ -3961,17 +3961,33 @@ async function handleTenantFulfillmentBatchesList(req, res, chatId) {
   if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
   const session = await requireSession(req, chatId);
   const url = new URL(req.url, `http://${req.headers.host}`);
-  const locationId = String(url.searchParams.get('locationId') || '').trim() || session.locationId || null;
-  const scopedLocation = locationId ? await getOrganizationLocation(chatId, locationId) : null;
-  if (locationId && !scopedLocation) throw Object.assign(new Error('Fulfillment batch location does not belong to this organization'), {
-    statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
-  });
-  await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
-    location: scopedLocation,
-    deniedMessage: 'Logistics delivery view permission required',
-  });
+  const requestedLocationId = String(url.searchParams.get('locationId') || '').trim() || null;
+  const locationId = requestedLocationId || session.locationId || null;
+  const logisticsLocationIds = [...new Set((Array.isArray(session.contextualRoles) ? session.contextualRoles : [])
+    .filter(grant => ['logistics_manager', 'logistics_dispatcher', 'logistics_courier', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
+      && String(grant.scopeType || '').toUpperCase() === 'LOCATION')
+    .map(grant => String(grant.scopeId || '').trim()).filter(Boolean))];
+  const authorizationLocationIds = locationId ? [locationId] : logisticsLocationIds;
+  if (authorizationLocationIds.length) {
+    for (const scopedId of authorizationLocationIds) {
+      const scopedLocation = await getOrganizationLocation(chatId, scopedId);
+      if (!scopedLocation) throw Object.assign(new Error('Fulfillment batch location does not belong to this organization'), {
+        statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+      });
+      await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
+        location: scopedLocation,
+        deniedMessage: 'Logistics delivery view permission required',
+      });
+    }
+  } else {
+    await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
+      location: null,
+      deniedMessage: 'Logistics delivery view permission required',
+    });
+  }
   const batches = await listFulfillmentBatches(chatId, session, {
     locationId,
+    locationIds: locationId ? [] : logisticsLocationIds,
     fulfillmentType: 'delivery',
     executionStatus: url.searchParams.get('executionStatus') || null,
     courierUserId: url.searchParams.get('courierUserId') || null,
