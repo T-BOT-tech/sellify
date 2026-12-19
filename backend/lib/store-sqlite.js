@@ -12902,6 +12902,121 @@ export async function getOrderFulfillmentBatches(chatId, serverOrderId) {
   `).all(String(serverOrderId), String(order.tenant_organization_id)).map(fulfillmentBatchFromRow);
 }
 
+export async function listFulfillmentBatches(chatId, actor = null, filters = {}) {
+  ensureDatabase();
+  const tenant = await getTenant(chatId);
+  if (!tenant?.organization_id) return [];
+  const organizationId = String(tenant.organizationId);
+  const locationId = String(filters.locationId || filters.location_id || '').trim();
+  const courierUserId = String(filters.courierUserId || filters.courier_user_id || '').trim();
+  const executionStatus = String(filters.executionStatus || filters.execution_status || filters.status || '').trim().toUpperCase();
+  const fulfillmentType = String(filters.fulfillmentType || filters.fulfillment_type || '').trim().toLowerCase();
+  const includeCancelled = filters.includeCancelled === true || filters.include_cancelled === true;
+  const requestedLimit = Number(filters.limit || 200);
+  const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(500, requestedLimit)) : 200;
+  const courierScope = getLogisticsCourierScope(chatId, actor);
+
+  const clauses = ['b.organization_id = ?'];
+  const params = [organizationId];
+  if (!includeCancelled) clauses.push("b.status <> 'CANCELLED'");
+  if (fulfillmentType) {
+    clauses.push('f.fulfillment_type = ?');
+    params.push(fulfillmentType);
+  }
+  if (locationId) {
+    const location = db.prepare('SELECT id FROM locations WHERE id = ? AND organization_id = ?')
+      .get(locationId, organizationId);
+    if (!location) throw Object.assign(new Error('Location does not belong to this organization'), {
+      statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+    });
+    if (courierScope.isCourier && !courierScope.hasBroadCourierScope
+      && !courierScope.scopedLocations.includes(locationId)) {
+      throw Object.assign(new Error('Courier workload is outside the delivery location scope'), {
+        statusCode: 403, code: 'COURIER_SCOPE_DENIED',
+      });
+    }
+    clauses.push('b.location_id = ?');
+    params.push(locationId);
+  } else if (courierScope.isCourier && !courierScope.hasBroadCourierScope) {
+    if (!courierScope.scopedLocations.length) throw Object.assign(new Error('Courier workload is outside the delivery location scope'), {
+      statusCode: 403, code: 'COURIER_SCOPE_DENIED',
+    });
+    clauses.push(`b.location_id IN (${courierScope.scopedLocations.map(() => '?').join(', ')})`);
+    params.push(...courierScope.scopedLocations);
+  }
+
+  const rows = db.prepare(`
+    SELECT b.*, o.id AS order_id, o.order_json, o.chat_id,
+           f.fulfillment_type, f.status AS fulfillment_status,
+           f.destination_json, f.scheduled_at, f.tracking_reference
+    FROM fulfillment_batches b
+    JOIN fulfillments f
+      ON f.id = b.fulfillment_id
+      AND f.organization_id = b.organization_id
+      AND f.server_order_id = b.server_order_id
+    JOIN orders o
+      ON o.chat_id = ?
+      AND o.server_order_id = b.server_order_id
+    WHERE ${clauses.join(' AND ')}
+    ORDER BY
+      CASE WHEN b.status = 'OPEN' THEN 0 ELSE 1 END,
+      COALESCE(f.scheduled_at, b.created_at) ASC,
+      b.created_at ASC,
+      b.id ASC
+    LIMIT ?
+  `).all(String(chatId), ...params, limit);
+
+  const projected = rows.map(row => {
+    const batch = fulfillmentBatchFromRow(row);
+    const order = orderFromRow(row);
+    const orderLines = Array.isArray(order?.items) ? order.items : [];
+    const lineById = new Map(orderLines.map(line => [String(line?.order_line_id || ''), line]));
+    const lines = batch.lines.map(line => {
+      const snapshot = lineById.get(String(line.orderLineId)) || null;
+      return {
+        ...line,
+        itemName: snapshot?.name == null ? null : String(snapshot.name),
+        orderedQuantity: snapshot?.qty == null ? null : String(snapshot.qty),
+        orderedUnit: snapshot?.unit == null ? line.unitCode : String(snapshot.unit),
+      };
+    });
+    const assignmentStatus = String(batch.logisticsAssignment?.status || '').toUpperCase();
+    const executionStatus = batch.status === 'CANCELLED'
+      ? 'CANCELLED'
+      : (!assignmentStatus || ['CANCELLED', 'REASSIGNED'].includes(assignmentStatus) ? 'UNASSIGNED' : assignmentStatus);
+    return {
+      ...batch,
+      fulfillmentType: String(row.fulfillment_type || ''),
+      fulfillmentStatus: String(row.fulfillment_status || ''),
+      destination: parseJSON(row.destination_json, null),
+      scheduledAt: row.scheduled_at || null,
+      trackingReference: row.tracking_reference || null,
+      order: {
+        id: row.order_id == null ? null : String(row.order_id),
+        serverOrderId: String(row.server_order_id),
+        status: order?.status == null ? null : String(order.status),
+        customerName: order?.customer_name == null ? null : String(order.customer_name),
+        customerPhone: order?.customer_phone == null ? null : String(order.customer_phone),
+        deliveryAddress: order?.delivery_address == null ? null : String(order.delivery_address),
+        scheduledTime: order?.scheduled_time == null ? null : String(order.scheduled_time),
+      },
+      lines,
+      executionStatus,
+      previousAssignmentStatus: ['CANCELLED', 'REASSIGNED'].includes(assignmentStatus) ? assignmentStatus : null,
+    };
+  }).filter(batch => {
+    if (courierScope.isCourier) {
+      if (String(batch.logisticsAssignment?.courierUserId || '') !== courierScope.actorUserId) return false;
+    } else if (courierUserId && String(batch.logisticsAssignment?.courierUserId || '') !== courierUserId) {
+      return false;
+    }
+    if (executionStatus && batch.executionStatus !== executionStatus) return false;
+    return true;
+  });
+
+  return projected;
+}
+
 export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, actor = null) {
   ensureDatabase();
   const key = String(chatId);
@@ -13787,6 +13902,33 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
   }
 }
 
+function getLogisticsCourierScope(chatId, actor) {
+  const isCourier = (Array.isArray(actor?.roles) && actor.roles.includes('logistics_courier'))
+    || actor?.role === 'logistics_courier';
+  if (!isCourier) return {
+    isCourier: false, actorUserId: '', hasBroadCourierScope: false, scopedLocations: [],
+  };
+  const actorUserId = String(actor?.userId || '').trim();
+  const courierMemberships = db.prepare(`
+    SELECT mr.scope_type, mr.scope_id
+    FROM memberships m
+    JOIN membership_roles mr ON mr.membership_id = m.id AND mr.status = 'active'
+    WHERE m.user_id = ? AND m.chat_id = ? AND m.status = 'active'
+      AND mr.role_id = 'logistics_courier'
+  `).all(actorUserId, String(chatId));
+  if (!actorUserId || !courierMemberships.length) throw Object.assign(new Error('Active logistics courier role is required'), {
+    statusCode: 403, code: 'COURIER_ROLE_REQUIRED',
+  });
+  const hasBroadCourierScope = courierMemberships.some(membership => membership.scope_type === 'ORGANIZATION');
+  const scopedLocations = [...new Set(courierMemberships
+    .filter(membership => membership.scope_type === 'LOCATION' && String(membership.scope_id || '').trim() !== '')
+    .map(membership => String(membership.scope_id)))];
+  if (!hasBroadCourierScope && !scopedLocations.length) throw Object.assign(new Error('Courier workload is outside the delivery location scope'), {
+    statusCode: 403, code: 'COURIER_SCOPE_DENIED',
+  });
+  return { isCourier: true, actorUserId, hasBroadCourierScope, scopedLocations };
+}
+
 export async function listDeliveryAssignments(chatId, actor = null, filters = {}) {
   ensureDatabase();
   const tenant = await getTenant(chatId);
@@ -13795,7 +13937,8 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
   const status = String(filters.status || '').trim().toUpperCase();
   const locationId = String(filters.locationId || filters.location_id || '').trim();
   const courierUserId = String(filters.courierUserId || filters.courier_user_id || '').trim();
-  const isCourier = Array.isArray(actor?.roles) && actor.roles.includes('logistics_courier') || actor?.role === 'logistics_courier';
+  const courierScope = getLogisticsCourierScope(chatId, actor);
+  const isCourier = courierScope.isCourier;
   let courierLocationScoped = false;
 
   const clauses = [
@@ -13822,36 +13965,19 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
     if (!location) throw Object.assign(new Error('Location does not belong to this organization'), { statusCode: 403, code: 'LOCATION_SCOPE_DENIED' });
   }
 
-  if (isCourier) {
-    const actorUserId = String(actor?.userId || '').trim();
-    const courierMemberships = db.prepare(`
-      SELECT mr.scope_type, mr.scope_id
-      FROM memberships m
-      JOIN membership_roles mr ON mr.membership_id = m.id AND mr.status = 'active'
-      WHERE m.user_id = ? AND m.chat_id = ? AND m.status = 'active'
-        AND mr.role_id = 'logistics_courier'
-    `).all(actorUserId, String(chatId));
-    if (!courierMemberships.length) throw Object.assign(new Error('Active logistics courier role is required'), { statusCode: 403, code: 'COURIER_ROLE_REQUIRED' });
-
-    // Match the command authorization boundary: any broad grant covers the
-    // organization; otherwise, evaluate every active location-scoped grant.
-    const hasBroadCourierScope = courierMemberships.some(membership => membership.scope_type === 'ORGANIZATION');
-    if (!hasBroadCourierScope) {
-      const scopedLocations = [...new Set(courierMemberships
-        .filter(membership => membership.scope_type === 'LOCATION' && String(membership.scope_id || '').trim() !== '')
-        .map(membership => String(membership.scope_id)))];
-      if (!scopedLocations.length || (locationId && !scopedLocations.includes(String(locationId)))) {
-        throw Object.assign(new Error('Courier workload is outside the delivery location scope'), { statusCode: 403, code: 'COURIER_SCOPE_DENIED' });
-      }
-      courierLocationScoped = true;
-      if (locationId) {
-        // Preserve an explicit workload filter when the requested location is allowed.
-        clauses.push('da.location_id = ?');
-        params.push(String(locationId));
-      } else {
-        clauses.push(`da.location_id IN (${scopedLocations.map(() => '?').join(', ')})`);
-        params.push(...scopedLocations);
-      }
+  if (isCourier && !courierScope.hasBroadCourierScope) {
+    const scopedLocations = courierScope.scopedLocations;
+    if (!scopedLocations.length || (locationId && !scopedLocations.includes(String(locationId)))) {
+      throw Object.assign(new Error('Courier workload is outside the delivery location scope'), { statusCode: 403, code: 'COURIER_SCOPE_DENIED' });
+    }
+    courierLocationScoped = true;
+    if (locationId) {
+      // Preserve an explicit workload filter when the requested location is allowed.
+      clauses.push('da.location_id = ?');
+      params.push(String(locationId));
+    } else {
+      clauses.push(`da.location_id IN (${scopedLocations.map(() => '?').join(', ')})`);
+      params.push(...scopedLocations);
     }
   }
   if (status && ['ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY'].includes(status)) {
@@ -13864,7 +13990,7 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
   }
   if (isCourier) {
     clauses.push('da.courier_user_id = ?');
-    params.push(String(actor.userId));
+    params.push(courierScope.actorUserId);
   } else if (courierUserId) {
     clauses.push('da.courier_user_id = ?');
     params.push(courierUserId);
