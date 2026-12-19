@@ -573,6 +573,105 @@ try {
     'checkpoint IDs should be pruned after successful fallback-record cleanup');
   await fallbackContext.close();
 
+  // Delivery assignment commands share the production outbox. Verify transient
+  // timeout/rate-limit responses remain pending, permanent 4xx failures remain
+  // visible, and an explicitly dismissed failure can be deliberately reissued.
+  const commandContext = await browser.newContext();
+  const commandPage = await commandContext.newPage();
+  await commandPage.goto(base);
+  let commandResponseStatus = 408;
+  await commandPage.route('**/test-command', route => route.fulfill({
+    status: commandResponseStatus,
+    contentType: 'application/json',
+    body: JSON.stringify(commandResponseStatus >= 400
+      ? { error: { message: `HTTP ${commandResponseStatus}` } }
+      : { accepted: true }),
+  }));
+  const commandRetry408 = await commandPage.evaluate(async () => {
+    const state = await import('/app/src/state.js');
+    const outbox = await import('/app/src/sync/outbox.js');
+    state.config.chatId = 'c24-outbox-tenant';
+    state.config.sessionToken = 'c24-outbox-session';
+    state.config.syncUrl = window.location.origin;
+    state.setOutboxEvents([]);
+    const command = outbox.enqueueCommand({
+      commandType: 'test.delivery.assignment.408', endpoint: '/test-command', method: 'POST',
+      payload: { action: 'ACCEPTED' }, idempotencyKey: 'c24-408-key',
+      aggregateType: 'fulfillment_batch', aggregateId: 'batch-408',
+    });
+    const result = await outbox.flushCommandOutbox('test.delivery.assignment.408');
+    return { eventId: command.eventId, pending: outbox.getPendingCommands('test.delivery.assignment.408').length,
+      failed: outbox.getFailedCommands('test.delivery.assignment.408').length, result };
+  });
+  assert.equal(commandRetry408.pending, 1, 'HTTP 408 must remain queued for retry');
+  assert.equal(commandRetry408.failed, 0);
+
+  const commandRetry429 = await commandPage.evaluate(async () => {
+    const outbox = await import('/app/src/sync/outbox.js');
+    outbox.enqueueCommand({
+      commandType: 'test.delivery.assignment.429', endpoint: '/test-command', method: 'PATCH',
+      payload: { action: 'OUT_FOR_DELIVERY', expectedVersion: 2 }, idempotencyKey: 'c24-429-key',
+      aggregateType: 'fulfillment_batch', aggregateId: 'batch-429',
+    });
+    const result = await outbox.flushCommandOutbox('test.delivery.assignment.429');
+    return { pending: outbox.getPendingCommands('test.delivery.assignment.429').length,
+      failed: outbox.getFailedCommands('test.delivery.assignment.429').length, result };
+  });
+  assert.equal(commandRetry429.pending, 1, 'HTTP 429 must remain queued for retry');
+  assert.equal(commandRetry429.failed, 0);
+
+  commandResponseStatus = 400;
+  const commandPermanentFailure = await commandPage.evaluate(async () => {
+    const outbox = await import('/app/src/sync/outbox.js');
+    const command = outbox.enqueueCommand({
+      commandType: 'test.delivery.assignment.400', endpoint: '/test-command', method: 'PATCH',
+      payload: { action: 'DELIVERED', expectedVersion: 1 }, idempotencyKey: 'c24-400-key',
+      aggregateType: 'fulfillment_batch', aggregateId: 'batch-400',
+    });
+    await outbox.flushCommandOutbox('test.delivery.assignment.400');
+    const failed = outbox.getFailedCommands('test.delivery.assignment.400');
+    const dismissed = outbox.dismissFailedCommand(command.eventId);
+    const reissued = outbox.enqueueCommand({
+      commandType: 'test.delivery.assignment.400', endpoint: '/test-command', method: 'PATCH',
+      payload: { action: 'DELIVERED', expectedVersion: 1 }, idempotencyKey: 'c24-400-key',
+      aggregateType: 'fulfillment_batch', aggregateId: 'batch-400',
+    });
+    return {
+      failedCount: failed.length,
+      dismissedStatus: dismissed?.status,
+      failedAfterDismissal: outbox.getFailedCommands('test.delivery.assignment.400').length,
+      reissuedStatus: reissued?.status,
+      pendingAfterReissue: outbox.getPendingCommands('test.delivery.assignment.400').length,
+    };
+  });
+  assert.equal(commandPermanentFailure.failedCount, 1, 'permanent 4xx must remain visible as failed');
+  assert.equal(commandPermanentFailure.dismissedStatus, 'dismissed');
+  assert.equal(commandPermanentFailure.failedAfterDismissal, 0);
+  assert.equal(commandPermanentFailure.reissuedStatus, 'pending',
+    'a dismissed command must not block a deliberate new command with the same idempotency key');
+  assert.equal(commandPermanentFailure.pendingAfterReissue, 1);
+
+  commandResponseStatus = 200;
+  const commandCleanup = await commandPage.evaluate(async () => {
+    const outbox = await import('/app/src/sync/outbox.js');
+    for (const type of [
+      'test.delivery.assignment.408',
+      'test.delivery.assignment.429',
+      'test.delivery.assignment.400',
+    ]) await outbox.flushCommandOutbox(type);
+    return {
+      pending: [
+        ...outbox.getPendingCommands('test.delivery.assignment.408'),
+        ...outbox.getPendingCommands('test.delivery.assignment.429'),
+        ...outbox.getPendingCommands('test.delivery.assignment.400'),
+      ].length,
+      failed: outbox.getFailedCommands().length,
+    };
+  });
+  assert.equal(commandCleanup.pending, 0);
+  assert.equal(commandCleanup.failed, 0);
+  await commandContext.close();
+
   console.log('PASS: concurrent browser pages preserve outbox events; aborted recovery and migration writes remain recoverable.');
   await context.close();
 } catch (error) {
