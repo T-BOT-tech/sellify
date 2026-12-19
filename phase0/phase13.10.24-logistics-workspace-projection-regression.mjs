@@ -60,7 +60,7 @@ const batchProjection = buildLogisticsOperationalWorkspaceProjection({
       lines: [{ id: 'batch-line-3', orderLineId: 'line-3', catalogItemId: 'product-3', itemName: null, allocatedQuantity: '1', orderedQuantity: '1', orderedUnit: 'each', quantityPrecision: 0, unitCode: 'each', inventoryMovements: [] }],
       logisticsAssignment: { assignmentId: 'batch-failed-assignment', courierUserId: 'courier-old', status: 'FAILED', version: 2 },
       syncStatus: 'failed', syncError: 'stale assignment version',
-      order: { id: 'unresolved-order-id', customerName: null },
+      order: { id: null, customerName: null },
     },
   ],
 });
