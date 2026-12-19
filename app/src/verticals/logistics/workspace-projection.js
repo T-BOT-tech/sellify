@@ -75,7 +75,7 @@ function recordFromBatch(batch, orderList) {
     batch_id: id(batch?.id),
     order_id: id(batch?.order?.id ?? matchedOrder?.id),
     server_order_id: serverOrderId,
-    unresolved_order: !matchedOrder,
+    unresolved_order: !(batch?.order?.id || matchedOrder),
     fulfillment_type: batch?.fulfillmentType ?? 'delivery',
     fulfillment_status: String(batch?.fulfillmentStatus || '').toLowerCase() || null,
     batch_status: String(batch?.status || '').toUpperCase() || null,
@@ -89,6 +89,7 @@ function recordFromBatch(batch, orderList) {
     destination: batch?.destination ?? null,
     tracking_reference: batch?.trackingReference ?? null,
     lines: Object.freeze(list(batch?.lines).map(line => Object.freeze({ ...line }))),
+    physical_progress: batch?.physicalProgress || null,
     proof_reference: assignment?.proof ?? null,
     sync_status: syncStatus,
     sync_target: batch?.syncTarget ?? null,
@@ -98,7 +99,7 @@ function recordFromBatch(batch, orderList) {
   });
 }
 
-export function buildLogisticsOperationalWorkspaceProjection({ orders = [], assignments = [], batches = [] } = {}) {
+export function buildLogisticsOperationalWorkspaceProjection({ orders = [], assignments = [], batches = [], progressOrders = orders } = {}) {
   const orderList = list(orders).filter(order => order && typeof order === 'object');
   const assignmentList = list(assignments).filter(assignment => assignment && typeof assignment === 'object' && assignment.batch_id == null);
   const batchList = list(batches).filter(batch =>
@@ -106,7 +107,16 @@ export function buildLogisticsOperationalWorkspaceProjection({ orders = [], assi
     String(batch.fulfillmentType || '').toLowerCase() === 'delivery' &&
     String(batch.status || '').toUpperCase() !== 'CANCELLED'
   );
-  const batchRecords = batchList.map(batch => recordFromBatch(batch, orderList));
+  const batchProgress = buildFulfillmentBatchProgressProjection({
+    orders: list(progressOrders).filter(order => order && typeof order === 'object'),
+    batches: list(batches).filter(batch => batch && typeof batch === 'object'),
+  });
+  const physicalProgressByBatchId = new Map(batchProgress.batches.map(batch => [String(batch.id), batch]));
+  const enrichedBatchList = batchList.map(batch => ({
+    ...batch,
+    physicalProgress: physicalProgressByBatchId.get(String(batch.id)) || null,
+  }));
+  const batchRecords = enrichedBatchList.map(batch => recordFromBatch(batch, orderList));
   const batchManagedOrderIds = new Set(batchRecords.map(record => record.server_order_id).filter(Boolean));
   const parentOrders = orderList.filter(order => !batchManagedOrderIds.has(id(order.server_order_id)));
   const matchedIds = new Set();
@@ -165,6 +175,7 @@ export function buildLogisticsOperationalWorkspaceProjection({ orders = [], assi
     proof: Object.freeze(proof),
     exceptions: Object.freeze(exceptions),
     batch_records: Object.freeze(batchRecords),
+    batch_progress: batchProgress,
     batch_counts: batchCounts,
     workload: Object.freeze({
       active_count: active.length,
