@@ -12905,7 +12905,7 @@ export async function getOrderFulfillmentBatches(chatId, serverOrderId) {
 export async function listFulfillmentBatches(chatId, actor = null, filters = {}) {
   ensureDatabase();
   const tenant = await getTenant(chatId);
-  if (!tenant?.organization_id) return [];
+  if (!tenant?.organizationId) return [];
   const organizationId = String(tenant.organizationId);
   const locationId = String(filters.locationId || filters.location_id || '').trim();
   const courierUserId = String(filters.courierUserId || filters.courier_user_id || '').trim();
