@@ -244,10 +244,15 @@ async function submitDeliveryAssignmentCommand({ order = null, batch = null, met
     throw new Error('Refresh the batch assignment before submitting this action.');
   }
   const scope = batchId ? `:batch:${batchId}` : '';
+  const currentAssignmentId = String(
+    batch?.logisticsAssignment?.assignmentId ||
+    deliveryAssignments.find(item => String(item.server_order_id) === serverOrderId && item.batch_id == null)?.id ||
+    ''
+  );
   const idempotencyKey = String(input.idempotencyKey || (
     method === 'POST'
-      ? `delivery-assignment:${serverOrderId}${scope}:${courierUserId || 'auto'}`
-      : `delivery:${serverOrderId}${scope}:${normalizedAction}:${expectedVersion ?? 'v1'}`
+      ? `delivery-assignment:${serverOrderId}${scope}:${currentAssignmentId || 'none'}:${courierUserId || 'auto'}:${crypto.randomUUID()}`
+      : `delivery:${serverOrderId}${scope}:${currentAssignmentId || 'unknown'}:${normalizedAction}:${expectedVersion ?? 'v1'}`
   ));
   const endpoint = assignmentEndpoint(serverOrderId, batchId);
   const payload = method === 'POST'
