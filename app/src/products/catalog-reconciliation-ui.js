@@ -2,13 +2,12 @@
 import { reconcileCatalogSnapshots, applyCatalogConflictResolutions } from './catalog-reconciliation.js';
 import { config, setProducts } from '../state.js';
 import { STORAGE_KEYS } from '../constants.js';
-import { loadJSONAsync, saveJSONAsync } from '../storage/json.js';
+import { saveJSONAsync } from '../storage/json.js';
+import { loadCatalogBaseSnapshotForTenant, loadCatalogConflictSessionForTenant, clearCatalogConflictSessionForTenant } from './catalog-reconciliation-storage.js';
 import { setCatalogVersion, markCatalogDirty } from './catalog.js';
 import { renderAll } from '../ui/render.js';
 import { showToast } from '../ui/toast.js';
 
-const baseKey = id => `ledger_catalog_base_v1:${encodeURIComponent(String(id))}`;
-const sessionKey = id => `ledger_catalog_conflict_v1:${encodeURIComponent(String(id))}`;
 let activeSession = null; let activeResult = null; let choices = {};
 function node(tag, attrs = {}, value = '') { const n = document.createElement(tag); for (const [k,v] of Object.entries(attrs)) { if (k === 'className') n.className = v; else n.setAttribute(k,v); } if (value) n.textContent = value; return n; }
 
@@ -48,26 +47,15 @@ async function applyChoices() {
   const tenantId=String(config.chatId||''); if (!tenantId||tenantId!==activeSession.tenantId) { showToast('The active business changed. Reopen reconciliation under its original tenant.'); return; }
   setProducts(resolved.products); if (!await saveJSONAsync(STORAGE_KEYS.products,resolved.products)) { showToast('Could not save the resolved Catalog. Your reconciliation remains available.'); return; }
   setCatalogVersion(activeSession.remoteVersion); if (!await markCatalogDirty()) { showToast('Could not confirm durable pending state. Keep the app open and retry storage.'); return; }
-  if (!await saveJSONAsync(sessionKey(tenantId),null)) { showToast('Changes are saved locally, but the reconciliation record could not be cleared.'); return; }
+  if (!await clearCatalogConflictSessionForTenant(tenantId)) { showToast('Changes are saved locally, but the reconciliation record could not be cleared.'); return; }
   activeSession=null; activeResult=null; choices={}; ensureDialog().style.display='none'; renderAll(); showToast('Catalog conflicts resolved and saved locally. Sync the merged changes when ready.');
 }
 
 export async function openCatalogReconciliationForTenant(tenantId) {
-  if (String(config.chatId||'')!==String(tenantId)) return false; const session=await loadJSONAsync(sessionKey(tenantId),null);
+  if (String(config.chatId||'')!==String(tenantId)) return false; const session=await loadCatalogConflictSessionForTenant(tenantId);
   if (!session||!Array.isArray(session.localProducts)||!Array.isArray(session.remoteProducts)) return false;
-  const base=await loadJSONAsync(baseKey(tenantId),null);
+  const base=await loadCatalogBaseSnapshotForTenant(tenantId);
   if (!base||!Array.isArray(base.products)) { showToast('Accepted base snapshot unavailable. Local edits remain preserved; automatic merge is disabled.'); return false; }
   activeSession=session; activeResult=reconcileCatalogSnapshots({base:base.products,local:session.localProducts,remote:session.remoteProducts}); choices={}; renderSession(); return true;
 }
 
-export async function persistAcceptedCatalogBase(tenantId, products, version) {
-  if (!tenantId||String(config.chatId||'')!==String(tenantId)||!Array.isArray(products)||!Number.isInteger(version)||version<0) return false;
-  return saveJSONAsync(baseKey(tenantId),{tenantId:String(tenantId),products:structuredClone(products),version,acceptedAt:Date.now()});
-}
-
-export async function captureCatalogConflict(tenantId, localProducts, remoteProducts, remoteVersion) {
-  if (!tenantId||String(config.chatId||'')!==String(tenantId)||!Array.isArray(localProducts)||!Array.isArray(remoteProducts)||!Number.isInteger(remoteVersion)||remoteVersion<0) return false;
-  const base=await loadJSONAsync(baseKey(tenantId),null);
-  const session={tenantId:String(tenantId),baseVersion:Number.isInteger(base?.version)?base.version:null,localProducts:structuredClone(localProducts),remoteProducts:structuredClone(remoteProducts),remoteVersion,capturedAt:Date.now()};
-  return saveJSONAsync(sessionKey(tenantId),session);
-}
