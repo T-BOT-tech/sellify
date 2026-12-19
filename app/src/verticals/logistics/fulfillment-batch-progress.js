@@ -5,29 +5,30 @@
 
 const ACTIVE = new Set(['ASSIGNED', 'ACCEPTED', 'OUT_FOR_DELIVERY']);
 const EXCEPTION = new Set(['FAILED', 'CANCELLED', 'REASSIGNED']);
-
 function text(value) { return String(value ?? '').trim(); }
-function positivePrecision(value) {
+function precisionOf(value) {
   const n = Number(value ?? 0);
   return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null;
 }
 function decimalUnits(value, precision) {
   const raw = text(value);
-  if (!raw || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) || precision === null) return null;
+  if (!raw || !/^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(raw) || precision === null) return null;
   const [whole, fraction = ''] = raw.split('.');
   if (fraction.length > precision) return null;
-  const units = Number(whole) * (10 ** precision) + Number((fraction + '0'.repeat(precision)).slice(0, precision) || 0);
+  const units = Number(whole) * (10 ** precision)
+    + Number((fraction + '0'.repeat(precision)).slice(0, precision) || 0);
   return Number.isSafeInteger(units) ? units : null;
 }
-function orderLinesFor(order) {
+function physicalOrderLines(order) {
   return (Array.isArray(order?.items) ? order.items : []).filter(line =>
     text(line?.order_line_id) && text(line?.catalog_item_type).toLowerCase() === 'product'
-    && !['DISPLAY_ONLY'].includes(text(line?.price_treatment ?? line?.priceTreatment ?? 'CHARGEABLE').toUpperCase())
+    && text(line?.price_treatment ?? line?.priceTreatment ?? 'CHARGEABLE').toUpperCase() !== 'DISPLAY_ONLY'
   );
 }
+function groupKey(orderId, lineId) { return `${text(orderId)}::${text(lineId)}`; }
 function movementMatches(batch, line, movement) {
   if (!movement || !line) return false;
-  const precision = positivePrecision(line.quantityPrecision);
+  const precision = precisionOf(line.quantityPrecision);
   const units = decimalUnits(line.allocatedQuantity, precision);
   const metadata = movement.metadata && typeof movement.metadata === 'object' ? movement.metadata : {};
   const expectedEventId = `fulfillment-batch-sale:${batch.id}:${line.id}`;
@@ -44,15 +45,13 @@ function movementMatches(batch, line, movement) {
     && String(metadata.logisticsAssignmentId || '') === String(batch.logisticsAssignment?.assignmentId || '');
 }
 function batchLineState(batch, line) {
-  const assignment = batch.logisticsAssignment || null;
-  const status = text(assignment?.status).toUpperCase();
+  const status = text(batch.logisticsAssignment?.status).toUpperCase();
   const movements = Array.isArray(line.inventoryMovements) ? line.inventoryMovements : [];
   const expectedEventId = `fulfillment-batch-sale:${batch.id}:${line.id}`;
   const matching = movements.filter(movement => movementMatches(batch, line, movement));
   const expectedCount = movements.filter(movement => movement?.eventId === expectedEventId).length;
   if (status === 'DELIVERED') {
-    if (matching.length === 1 && expectedCount === 1) return 'DELIVERED_VERIFIED';
-    return 'UNKNOWN_OR_INCONSISTENT';
+    return matching.length === 1 && expectedCount === 1 ? 'DELIVERED_VERIFIED' : 'UNKNOWN_OR_INCONSISTENT';
   }
   if (movements.length > 0 || expectedCount > 0) return 'UNKNOWN_OR_INCONSISTENT';
   if (EXCEPTION.has(status)) return 'EXCEPTION';
@@ -61,13 +60,10 @@ function batchLineState(batch, line) {
 }
 function normalizeBatchLine(batch, line) {
   return {
-    batchId: text(batch.id),
-    batchStatus: text(batch.status).toUpperCase(),
-    orderLineId: text(line.orderLineId),
-    catalogItemId: text(line.catalogItemId),
-    unitCode: text(line.unitCode),
-    allocatedQuantity: text(line.allocatedQuantity),
-    quantityPrecision: positivePrecision(line.quantityPrecision),
+    batchId: text(batch.id), batchStatus: text(batch.status).toUpperCase(),
+    orderLineId: text(line.orderLineId), catalogItemId: text(line.catalogItemId),
+    unitCode: text(line.unitCode), allocatedQuantity: text(line.allocatedQuantity),
+    quantityPrecision: precisionOf(line.quantityPrecision),
     state: batchLineState(batch, line),
   };
 }
@@ -75,50 +71,54 @@ function normalizeBatchLine(batch, line) {
 export function buildFulfillmentBatchProgressProjection({ orders = [], batches = [] } = {}) {
   const orderList = Array.isArray(orders) ? orders : [];
   const batchList = Array.isArray(batches) ? batches : [];
-  const orderById = new Map(orderList.map(order => [text(order.server_order_id), order]).filter(([id]) => id));
-  const lineGroups = new Map();
-  const batchRows = [];
+  const groups = new Map();
   let inconsistentCount = 0;
 
+  // Seed every accepted physical Product line, including lines with no batch.
+  for (const order of orderList) {
+    const orderId = text(order?.server_order_id);
+    if (!orderId) continue;
+    for (const line of physicalOrderLines(order)) {
+      const lineId = text(line.order_line_id);
+      const precision = precisionOf(line.quantity_precision ?? line.quantityPrecision);
+      const acceptedUnits = decimalUnits(line.qty ?? line.quantity, precision);
+      const key = groupKey(orderId, lineId);
+      groups.set(key, {
+        orderId, orderLineId: lineId,
+        catalogItemId: text(line.product_id ?? line.item_id ?? line.itemId),
+        unitCode: text(line.unit),
+        precision, acceptedUnits, allocatedUnits: 0, deliveredUnits: 0,
+        states: [], inconsistent: precision === null || acceptedUnits === null,
+      });
+    }
+  }
+
+  const batchRows = [];
   for (const batch of batchList) {
-    const order = orderById.get(text(batch.serverOrderId));
     const lines = Array.isArray(batch.lines) ? batch.lines : [];
     const projectedLines = lines.map(line => normalizeBatchLine(batch, line));
     const cancelled = text(batch.status).toUpperCase() === 'CANCELLED';
-    const row = Object.freeze({
-      id: text(batch.id),
-      serverOrderId: text(batch.serverOrderId),
-      locationId: text(batch.locationId),
-      status: text(batch.status).toUpperCase(),
-      version: Number(batch.version || 1),
-      assignment: batch.logisticsAssignment || null,
-      lines: Object.freeze(projectedLines),
-      cancelled,
-    });
-    batchRows.push(row);
+    batchRows.push(Object.freeze({
+      id: text(batch.id), serverOrderId: text(batch.serverOrderId),
+      locationId: text(batch.locationId), status: text(batch.status).toUpperCase(),
+      version: Number(batch.version || 1), assignment: batch.logisticsAssignment || null,
+      lines: Object.freeze(projectedLines), cancelled,
+    }));
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const projected = projectedLines[i];
       if (projected.state === 'UNKNOWN_OR_INCONSISTENT') inconsistentCount++;
-      if (cancelled) continue;
-      const key = text(line.orderLineId);
-      if (!key) { inconsistentCount++; continue; }
-      const accepted = orderLinesFor(order || {}).find(item => text(item.order_line_id) === key);
-      const precision = positivePrecision(accepted?.quantity_precision ?? accepted?.quantityPrecision ?? line.quantityPrecision);
-      const acceptedUnits = accepted && precision !== null
-        ? decimalUnits(accepted.qty ?? accepted.quantity, precision) : null;
-      const allocatedUnits = decimalUnits(line.allocatedQuantity, precision);
-      if (!lineGroups.has(key)) lineGroups.set(key, {
-        orderId: text(batch.serverOrderId), orderLineId: key,
-        catalogItemId: text(line.catalogItemId), unitCode: text(line.unitCode),
-        precision, acceptedUnits, allocatedUnits: 0, deliveredUnits: 0,
-        states: [], inconsistent: false,
-      });
-      const group = lineGroups.get(key);
-      if (precision === null || acceptedUnits === null || allocatedUnits === null
-        || group.catalogItemId !== text(line.catalogItemId)
-        || group.unitCode.toLowerCase() !== text(line.unitCode).toLowerCase()
-        || group.precision !== precision) {
+      if (cancelled) {
+        if ((line.inventoryMovements || []).length) inconsistentCount++;
+        continue;
+      }
+      const key = groupKey(batch.serverOrderId, line.orderLineId);
+      const group = groups.get(key);
+      if (!group) { inconsistentCount++; continue; }
+      const allocatedUnits = decimalUnits(line.allocatedQuantity, group.precision);
+      if (allocatedUnits === null || group.catalogItemId !== text(line.catalogItemId)
+        || (group.unitCode && text(line.unitCode).toLowerCase() !== group.unitCode.toLowerCase())
+        || (precisionOf(line.quantityPrecision) !== group.precision)) {
         group.inconsistent = true;
         inconsistentCount++;
         continue;
@@ -130,7 +130,7 @@ export function buildFulfillmentBatchProgressProjection({ orders = [], batches =
     }
   }
 
-  const orderLineProgress = [...lineGroups.values()].map(group => {
+  const orderLineProgress = [...groups.values()].map(group => {
     const remaining = group.acceptedUnits - group.allocatedUnits;
     const invalid = group.inconsistent || remaining < 0 || group.deliveredUnits > group.allocatedUnits;
     const status = invalid ? 'UNKNOWN_OR_INCONSISTENT'
@@ -167,22 +167,16 @@ export function buildFulfillmentBatchProgressProjection({ orders = [], batches =
     order_lines: Object.freeze(orderLineProgress),
     summary,
     authority: 'existing_commerce_fulfillment_logistics_and_inventory_records',
-    persistence: 'none',
-    mutation_authority: 'none',
-    order_completion_authority: 'none',
+    persistence: 'none', mutation_authority: 'none', order_completion_authority: 'none',
   });
 }
-
 export function fulfillmentBatchProgressProjectionContract() {
   return Object.freeze({
     version: '1.0',
     inputs: Object.freeze(['accepted_order_line_snapshots', 'fulfillment_batch_allocations', 'logistics_assignments', 'inventory_ledger_evidence']),
     output: Object.freeze(['batch_progress', 'order_line_physical_progress', 'aggregate_summary']),
-    inventory_authority: 'inventory',
-    fulfillment_authority: 'existing_core_fulfillment',
-    logistics_authority: 'existing_delivery_assignments',
-    order_completion_authority: 'none',
-    persistence: 'none',
-    mutation_authority: 'none',
+    inventory_authority: 'inventory', fulfillment_authority: 'existing_core_fulfillment',
+    logistics_authority: 'existing_delivery_assignments', order_completion_authority: 'none',
+    persistence: 'none', mutation_authority: 'none',
   });
 }
