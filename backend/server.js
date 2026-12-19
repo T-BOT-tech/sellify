@@ -3934,11 +3934,17 @@ async function handleOrderFulfillmentBatches(req, res, chatId, serverOrderId, ba
   const session = await requireSession(req, chatId);
 
   if (req.method === 'GET' && !batchId) {
-    const parent = await getOrderFulfillment(chatId, serverOrderId);
     await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:view', {
-      location: parent?.locationId || session.locationId || null,
+      location: session.locationId || null,
       deniedMessage: 'Fulfillment view permission required',
     });
+    const parent = await getOrderFulfillment(chatId, serverOrderId);
+    if (parent?.locationId && String(parent.locationId) !== String(session.locationId || '')) {
+      await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:view', {
+        location: parent.locationId,
+        deniedMessage: 'Fulfillment view permission required for this location',
+      });
+    }
     const batches = await getOrderFulfillmentBatches(chatId, serverOrderId);
     return sendJSON(res, 200, { batches }, req);
   }
