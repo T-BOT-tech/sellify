@@ -51,7 +51,7 @@ async function verifyFreshMigrationMarkers() {
       'fresh isolated initialization must record every migration marker 97–102');
     assert.ok(markers.every(row => Number(row.count) === 1),
       'each migration marker 97–102 must exist exactly once');
-    assert.deepEqual(db.prepare('PRAGMA integrity_check').all(), [{ integrity_check: 'ok' }],
+    assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok',
       'fresh synthetic database must pass SQLite integrity_check');
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [],
       'fresh synthetic database must pass foreign_key_check');
