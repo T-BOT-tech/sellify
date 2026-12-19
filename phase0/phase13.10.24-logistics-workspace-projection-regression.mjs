@@ -28,6 +28,65 @@ const matched = buildLogisticsOperationalWorkspaceProjection({
 assert.equal(matched.dispatch.length, 1, 'matched assignment must not be duplicated');
 assert.equal(matched.dispatch[0].unresolved_order, false);
 
+const batchProjection = buildLogisticsOperationalWorkspaceProjection({
+  orders: [
+    { id: 'local-batched-order', server_order_id: 'server-batched-order', fulfillment_type: 'delivery', fulfillment_status: 'pending' },
+    { id: 'local-parent-order', server_order_id: 'server-parent-order', fulfillment_type: 'delivery', fulfillment_status: 'out_for_delivery' },
+  ],
+  assignments: [
+    { id: 'parent-assignment', server_order_id: 'server-parent-order', courier_user_id: 'courier-parent', status: 'OUT_FOR_DELIVERY' },
+    { id: 'batch-assignment', server_order_id: 'server-batched-order', batch_id: 'batch-delivered', courier_user_id: 'courier-batch', status: 'DELIVERED' },
+  ],
+  batches: [
+    {
+      id: 'batch-delivered', serverOrderId: 'server-batched-order', status: 'OPEN',
+      fulfillmentType: 'delivery', executionStatus: 'DELIVERED', locationId: 'loc-1',
+      lines: [{ id: 'batch-line-1', orderLineId: 'line-1', itemName: 'Accepted Product', allocatedQuantity: '2.25', unitCode: 'kg' }],
+      logisticsAssignment: { assignmentId: 'batch-assignment', courierUserId: 'courier-batch', status: 'DELIVERED', version: 3, proof: { type: 'photo', reference: 'proof://batch-delivered' } },
+      order: { id: 'local-batched-order', customerName: 'Buyer' },
+    },
+    {
+      id: 'batch-unassigned', serverOrderId: 'server-batched-order', status: 'OPEN',
+      fulfillmentType: 'delivery', executionStatus: 'UNASSIGNED', locationId: 'loc-1',
+      lines: [{ id: 'batch-line-2', orderLineId: 'line-2', itemName: 'Included Item', allocatedQuantity: '1', unitCode: 'each' }],
+      logisticsAssignment: null, order: { id: 'local-batched-order', customerName: 'Buyer' },
+    },
+    {
+      id: 'batch-unresolved', serverOrderId: 'server-unresolved-order', status: 'OPEN',
+      fulfillmentType: 'delivery', executionStatus: 'FAILED', locationId: 'loc-1',
+      lines: [{ id: 'batch-line-3', orderLineId: 'line-3', itemName: null, allocatedQuantity: '1', unitCode: 'each' }],
+      logisticsAssignment: { assignmentId: 'batch-failed-assignment', courierUserId: 'courier-old', status: 'FAILED', version: 2 },
+      syncStatus: 'failed', syncError: 'stale assignment version',
+      order: { id: 'unresolved-order-id', customerName: null },
+    },
+  ],
+});
+assert.equal(batchProjection.contract_version, '1.2');
+assert.equal(batchProjection.batch_records.length, 3, 'multiple batches for one Order remain distinct work items');
+assert.deepEqual(
+  batchProjection.batch_records.filter(record => record.server_order_id === 'server-batched-order').map(record => record.batch_id).sort(),
+  ['batch-delivered', 'batch-unassigned'],
+);
+assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-delivered').batch_status, 'OPEN',
+  'a delivered batch does not rewrite its canonical allocation status');
+assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-delivered').execution_status, 'DELIVERED');
+assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-delivered').proof_reference.reference, 'proof://batch-delivered');
+assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-unresolved').unresolved_order, true);
+assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-unresolved').exception, 'FAILED');
+assert.equal(batchProjection.batch_counts.unassigned, 1);
+assert.equal(batchProjection.batch_counts.delivered, 1);
+assert.equal(batchProjection.batch_counts.failed, 1);
+assert.equal(batchProjection.batch_counts.failed_commands, 1);
+assert.equal(batchProjection.exceptions.some(record => record.batch_id === 'batch-unresolved'), true);
+assert.equal(batchProjection.proof.some(record => record.batch_id === 'batch-delivered'), true);
+assert.equal(batchProjection.dispatch.some(record => record.record_type === 'order_fulfillment'
+  && record.server_order_id === 'server-batched-order'), false,
+  'batch-managed Orders must not also show a misleading parent delivery card');
+assert.equal(batchProjection.dispatch.some(record => record.batch_id === 'batch-unassigned'), true,
+  'unassigned batch work must remain visible to dispatchers');
+assert.equal(batchProjection.dispatch.some(record => record.server_order_id === 'server-parent-order'), true,
+  'parent-only delivery Orders must preserve existing workspace behavior');
+
 for (const status of ['CANCELLED', 'REASSIGNED']) {
   const result = buildLogisticsOperationalWorkspaceProjection({
     orders: [], assignments: [{ ...assignment, id: status, status }],
@@ -44,6 +103,9 @@ assert.equal(failed.exceptions[0].exception, 'FAILED');
 const contract = logisticsOperationalWorkspaceProjectionContract();
 assert.equal(contract.preserves_unmatched_assignments, true);
 assert.equal(contract.duplicate_assignment_authority, false);
+assert.equal(contract.supports_multiple_batches_per_order, true);
+assert.equal(contract.parent_completion_not_inferred, true);
+assert.equal(contract.version, '1.2');
 
 const ui = fs.readFileSync(new URL('../app/src/logistics/ui.js', import.meta.url), 'utf8');
 assert.ok(ui.indexOf('const visibleAssignments =') < ui.indexOf('const workspace = buildLogisticsOperationalWorkspaceProjection('),
