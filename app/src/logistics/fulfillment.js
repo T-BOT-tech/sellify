@@ -96,6 +96,8 @@ function batchExecutionStatus(batch, assignment = batch?.logisticsAssignment) {
 async function flushDeliveryAssignmentOutbox() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   if (deliveryAssignmentOutboxFlushInFlight) return deliveryAssignmentOutboxFlushInFlight;
+  const pending = deliveryAssignmentCommandTypes().some(commandType => (getPendingCommands(commandType) || []).length > 0);
+  if (!pending) return false;
   const promise = (async () => {
     const { flushCommandOutbox } = await import('../sync/outbox.js');
     for (const commandType of deliveryAssignmentCommandTypes()) {
@@ -128,7 +130,7 @@ export async function refreshDeliveryAssignments(filters = {}) {
   const sessionToken = String(config.sessionToken);
   const query = new URLSearchParams();
   if (filters.status) query.set('status', filters.status);
-  if (filters.locationId || config.locationId) query.set('locationId', filters.locationId || config.locationId);
+  if (filters.locationId) query.set('locationId', filters.locationId);
   if (filters.courierUserId) query.set('courierUserId', filters.courierUserId);
   const queryString = query.toString();
   const requestKey = tenantId + ':' + sessionToken + ':' + queryString;
@@ -479,7 +481,6 @@ export async function reconcileQueuedFulfillments() {
   }
   saveJSON(STORAGE_KEYS.orders, orders);
   renderLogistics();
-  refreshDeliveryAssignments({ skipOutboxFlush: true });
 }
 
 export async function advanceFulfillmentOrder(orderId) {
@@ -531,7 +532,6 @@ if (typeof window !== 'undefined') {
     try {
       const { flushCommandOutbox } = await import('../sync/outbox.js');
       await flushCommandOutbox('fulfillment.transition');
-      await flushDeliveryAssignmentOutbox();
     } finally {
       await reconcileQueuedFulfillments();
       await reconcileQueuedDeliveryAssignments();
