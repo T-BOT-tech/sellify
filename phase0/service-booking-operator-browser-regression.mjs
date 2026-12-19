@@ -57,6 +57,7 @@ try {
   const booking = {
     id: 'booking-1',
     service_item_id: 'consultation',
+    order_line_id: 'line-1',
     status: 'REQUESTED',
     version: 1,
     appointment_mode: 'REMOTE',
@@ -174,10 +175,19 @@ try {
     state.setProducts([{ id: 'service-1', item_type: 'service', name: 'Consultation' }]);
     state.setConfig({ ...state.config, currentStaffRole: 'owner', contextualRoles: [] });
     logisticsUI.applyLogisticsUI();
+    // The accepted Order-line snapshot remains authoritative even if the
+    // current Catalog projection is unavailable and a legacy field conflicts.
+    state.setProducts([]);
     state.setOrders([{
       id: 'local-order-1',
       server_order_id: 'order-1',
-      items: [{ item_id: 'service-1', item_type: 'service' }],
+      items: [{
+        item_id: 'service-1',
+        order_line_id: 'line-1',
+        catalog_item_type: 'service',
+        item_type: 'product',
+        offering_component_key: 'installation-service',
+      }],
     }]);
     window.__appointmentsVisibility = { ownerWithServices, scopedProvider, unscopedProvider, ownerWithoutServices };
     const workspace = await import('/src/logistics/service-bookings.js');
@@ -193,6 +203,8 @@ try {
   }, 'Appointments visibility follows service offerings and resource-scoped provider context');
 
   await page.locator('.service-booking-card').waitFor();
+  assert.match(await page.locator('.service-booking-card').innerText(), /Offering component: installation-service/,
+    'the operator workspace resolves component provenance from the immutable Order-line snapshot without relying on the current Catalog');
   assert.equal(await page.locator('#serviceBookingsStatus').getAttribute('data-state'), 'READY',
     'manager appointment workspace exposes an explicit ready state');
   await page.locator('#serviceResourceForm').waitFor();
