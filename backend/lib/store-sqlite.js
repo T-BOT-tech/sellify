@@ -14983,7 +14983,6 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
         statusCode: 409, code: 'ORDER_ORGANIZATION_MISMATCH',
       });
     }
-    const canonicalLocationId = freshOrderRow.location_id ? String(freshOrderRow.location_id) : null;
     const existingCommand = db.prepare(`
     SELECT * FROM delivery_assignment_commands
     WHERE organization_id = ? AND command_key = ?
@@ -14999,6 +14998,24 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
     db.exec('COMMIT');
     return replay;
     }
+    const batchRow = batchId ? db.prepare(`
+      SELECT * FROM fulfillment_batches
+      WHERE id = ? AND server_order_id = ? AND organization_id = ? AND status = 'OPEN'
+    `).get(batchId, String(serverOrderId), organizationId) : null;
+    if (batchId && !batchRow) throw Object.assign(new Error('Open Fulfillment batch not found'), {
+      statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
+    });
+    if (!batchId) {
+      const nonCancelledBatchCount = Number(db.prepare(`
+        SELECT COUNT(*) AS count FROM fulfillment_batches
+        WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
+      `).get(String(serverOrderId), organizationId)?.count || 0);
+      if (nonCancelledBatchCount > 0) throw Object.assign(new Error('Parent-level assignment transition cannot bypass shipment batches'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_HANDOFF_REQUIRED',
+      });
+    }
+    const canonicalLocationId = (batchRow?.location_id || freshOrderRow.location_id)
+      ? String(batchRow?.location_id || freshOrderRow.location_id) : null;
     // Validate action-specific payload only after durable replay resolution.
     // Reusing a key with changed/malformed intent must produce the idempotency
     // conflict, not bypass the canonical command-history check.
@@ -15009,8 +15026,29 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
     if (normalizedAction === 'DELIVERED' && proofInput !== undefined && typeof proofInput !== 'string' && (typeof proofInput !== 'object' || proofInput === null)) {
       throw Object.assign(new Error('Delivery proof must be a non-empty string or a proof object'), { statusCode: 400, code: 'DELIVERY_PROOF_INVALID' });
     }
-    const active = db.prepare(`SELECT da.* FROM delivery_assignments da JOIN fulfillments f ON f.id = da.fulfillment_id WHERE f.server_order_id = ? AND da.organization_id = ? AND da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') ORDER BY da.updated_at DESC LIMIT 1`).get(String(serverOrderId), organizationId);
+    const active = batchId
+      ? db.prepare(`
+          SELECT * FROM delivery_assignments
+          WHERE fulfillment_batch_id = ? AND organization_id = ?
+            AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+          ORDER BY updated_at DESC LIMIT 1
+        `).get(batchId, organizationId)
+      : db.prepare(`
+          SELECT * FROM delivery_assignments
+          WHERE fulfillment_id = ? AND fulfillment_batch_id IS NULL AND organization_id = ?
+            AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+          ORDER BY updated_at DESC LIMIT 1
+        `).get(
+          db.prepare('SELECT id FROM fulfillments WHERE server_order_id = ? AND organization_id = ?')
+            .get(String(serverOrderId), organizationId)?.id,
+          organizationId,
+        );
     if (!active) throw Object.assign(new Error('No active courier assignment exists'), { statusCode: 409, code: 'ASSIGNMENT_REQUIRED' });
+    if (batchId && String(active.fulfillment_id) !== String(batchRow.fulfillment_id)) {
+      throw Object.assign(new Error('Batch courier assignment does not match its parent Fulfillment'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_PARENT_MISMATCH',
+      });
+    }
     // Courier ownership is revalidated under the same write lock as the
     // lifecycle mutation. The HTTP handler performs an earlier authorization
     // check, but that check alone is vulnerable to assignment/role changes
@@ -15059,14 +15097,18 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
     if (canonicalLocationId && !db.prepare('SELECT id FROM locations WHERE id = ? AND organization_id = ?').get(canonicalLocationId, organizationId)) {
       throw Object.assign(new Error('Canonical order location is outside the organization scope'), { statusCode: 409, code: 'LOCATION_SCOPE_DENIED' });
     }
-    const fulfillmentTarget = normalizedAction === 'OUT_FOR_DELIVERY' ? 'out_for_delivery' : normalizedAction === 'DELIVERED' ? 'delivered' : null;
+    const fulfillmentTarget = !batchId
+      ? (normalizedAction === 'OUT_FOR_DELIVERY' ? 'out_for_delivery' : normalizedAction === 'DELIVERED' ? 'delivered' : null)
+      : null;
     const legacyOrderProof = orderFromRow(freshOrderRow).fulfillment_proof ?? null;
     const canonicalFulfillmentProof = fulfillment.proof_json
       ? parseJSON(fulfillment.proof_json, fulfillment.proof_json)
       : null;
-    // Proof may be supplied on any lifecycle transition. Once captured in
-    // either the fulfillment row or legacy order metadata, it cannot be replaced.
-    const existingProofForImmutability = canonicalFulfillmentProof ?? legacyOrderProof;
+    const batchProof = batchId && batchRow?.proof_json
+      ? parseJSON(batchRow.proof_json, batchRow.proof_json) : null;
+    // Batch proof is independent and immutable per shipment. Parent proof
+    // remains the legacy single-delivery proof only for parent assignments.
+    const existingProofForImmutability = batchId ? batchProof : (canonicalFulfillmentProof ?? legacyOrderProof);
     if (existingProofForImmutability != null && proofInput !== undefined
       && JSON.stringify(existingProofForImmutability) !== JSON.stringify(proofInput)) {
       throw Object.assign(new Error('Delivery proof cannot be changed after capture'), {
@@ -15075,9 +15117,9 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
     }
     // Legacy order metadata may inform the immutable comparison above, but it
     // does not silently satisfy a fresh courier completion command.
-    const existingProof = canonicalFulfillmentProof;
+    const existingProof = batchId ? batchProof : canonicalFulfillmentProof;
     const effectiveProof = normalizedAction === 'DELIVERED'
-      ? resolveDeliveryProof(existingProof || (proofInput !== undefined ? legacyOrderProof : null), proofInput)
+      ? resolveDeliveryProof(existingProof || (!batchId && proofInput !== undefined ? legacyOrderProof : null), proofInput)
       : proofInput;
     if (normalizedAction === 'DELIVERED') {
       if (effectiveProof == null || (typeof effectiveProof === 'string' && !effectiveProof.trim())) {
@@ -15101,20 +15143,51 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       db.prepare(`UPDATE fulfillments SET status = ?, last_command_key = ?, updated_by_user_id = ?, updated_at = ?, version = version + 1, proof_json = CASE WHEN ? IS NULL THEN proof_json ELSE ? END WHERE id = ?`).run(fulfillmentTarget, commandKey, actor?.userId || null, now, effectiveProof == null ? null : json(effectiveProof), effectiveProof == null ? null : json(effectiveProof), fulfillment.id);
     }
     db.prepare('UPDATE delivery_assignments SET status = ?, last_command_key = ?, updated_at = ?, version = version + 1 WHERE id = ?').run(normalizedAction, commandKey, now, active.id);
+    if (batchId) {
+      const trackingReference = String(input.trackingReference || input.tracking_reference || '').trim();
+      db.prepare(`
+        UPDATE fulfillment_batches
+        SET tracking_reference = CASE WHEN ? = '' THEN tracking_reference ELSE ? END,
+            proof_json = CASE WHEN ? IS NULL THEN proof_json ELSE ? END,
+            updated_by_user_id = ?, updated_at = ?, version = version + 1
+        WHERE id = ? AND organization_id = ?
+      `).run(trackingReference, trackingReference,
+        normalizedAction === 'DELIVERED' && effectiveProof != null ? json(effectiveProof) : null,
+        normalizedAction === 'DELIVERED' && effectiveProof != null ? json(effectiveProof) : null,
+        actor?.userId || null, now, batchId, organizationId);
+    }
 
     let result = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(active.id);
     if (normalizedAction === 'REASSIGNED') {
       const locationId = canonicalLocationId || active.location_id || order.location_id || null;
       const assignmentKey = String(input.assignmentKey || input.assignment_key || ('reassign:' + serverOrderId + ':' + targetCourierId + ':' + commandKey)).trim();
-      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(crypto.randomUUID(), active.fulfillment_id, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
-      result = db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ? AND status = \'ASSIGNED\' ORDER BY updated_at DESC LIMIT 1').get(active.fulfillment_id);
-      audit(String(chatId), 'delivery.assignment.reassigned', 'delivery_assignment', result.id, { orderId: String(serverOrderId), previousCourierUserId: String(active.courier_user_id), courierUserId: targetCourierId, commandKey }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,fulfillment_batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(crypto.randomUUID(), active.fulfillment_id, batchId, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
+      result = batchId
+        ? db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_batch_id = ? AND status = \'ASSIGNED\' ORDER BY updated_at DESC LIMIT 1').get(batchId)
+        : db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ? AND fulfillment_batch_id IS NULL AND status = \'ASSIGNED\' ORDER BY updated_at DESC LIMIT 1').get(active.fulfillment_id);
+      audit(String(chatId), 'delivery.assignment.reassigned', 'delivery_assignment', result.id, { orderId: String(serverOrderId), fulfillmentBatchId: batchId, previousCourierUserId: String(active.courier_user_id), courierUserId: targetCourierId, commandKey }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
     } else if (normalizedAction === 'DELIVERED') {
-      const updatedFulfillment = db.prepare('SELECT * FROM fulfillments WHERE id = ?').get(fulfillment.id);
-      const inventoryMovements = applyCoreFulfillmentInventoryConsequence(String(chatId), updatedFulfillment, orderFromRow(freshOrderRow), actor, isCanonicalMarketplaceOrderRow(freshOrderRow));
-      audit(String(chatId), 'delivery.assignment.delivered', 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, proofAttached: true, inventoryMovementIds: inventoryMovements.map(item => item.id) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      if (batchId) {
+        const updatedBatch = db.prepare('SELECT * FROM fulfillment_batches WHERE id = ? AND organization_id = ?')
+          .get(batchId, organizationId);
+        const inventoryMovements = applyFulfillmentBatchInventoryConsequence(
+          String(chatId), updatedBatch, fulfillment, orderFromRow(freshOrderRow), actor,
+        );
+        const parentCompleted = markParentFulfillmentDeliveredIfComplete(
+          fulfillment, orderFromRow(freshOrderRow), actor,
+        );
+        audit(String(chatId), 'delivery.assignment.batch_delivered', 'delivery_assignment', active.id, {
+          orderId: String(serverOrderId), fulfillmentBatchId: batchId,
+          from: current, to: normalizedAction, commandKey, proofAttached: true,
+          parentCompleted, inventoryMovementIds: inventoryMovements.map(item => item.id),
+        }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      } else {
+        const updatedFulfillment = db.prepare('SELECT * FROM fulfillments WHERE id = ?').get(fulfillment.id);
+        const inventoryMovements = applyCoreFulfillmentInventoryConsequence(String(chatId), updatedFulfillment, orderFromRow(freshOrderRow), actor, isCanonicalMarketplaceOrderRow(freshOrderRow));
+        audit(String(chatId), 'delivery.assignment.delivered', 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, proofAttached: true, inventoryMovementIds: inventoryMovements.map(item => item.id) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      }
     } else {
-      audit(String(chatId), 'delivery.assignment.' + normalizedAction.toLowerCase(), 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, ...(exceptionReason ? { exceptionReason } : {}) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      audit(String(chatId), 'delivery.assignment.' + normalizedAction.toLowerCase(), 'delivery_assignment', active.id, { orderId: String(serverOrderId), fulfillmentBatchId: batchId, from: current, to: normalizedAction, commandKey, ...(exceptionReason ? { exceptionReason } : {}) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
     }
     db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, result.id, now);
