@@ -4304,6 +4304,41 @@ if (!applied.includes(39)) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(101, nowIso());
   }
 
+  // C2.3 — attach the existing Logistics assignment lifecycle to an optional
+  // shipment batch and retain per-batch destination, tracking and proof.
+  if (!applied.includes(102)) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const assignmentColumns = new Set(db.prepare('PRAGMA table_info(delivery_assignments)').all().map(row => String(row.name)));
+      if (!assignmentColumns.has('fulfillment_batch_id')) {
+        db.exec('ALTER TABLE delivery_assignments ADD COLUMN fulfillment_batch_id TEXT REFERENCES fulfillment_batches(id) ON DELETE CASCADE');
+      }
+      const batchColumns = new Set(db.prepare('PRAGMA table_info(fulfillment_batches)').all().map(row => String(row.name)));
+      if (!batchColumns.has('destination_json')) db.exec('ALTER TABLE fulfillment_batches ADD COLUMN destination_json TEXT');
+      if (!batchColumns.has('scheduled_at')) db.exec('ALTER TABLE fulfillment_batches ADD COLUMN scheduled_at TEXT');
+      if (!batchColumns.has('tracking_reference')) db.exec('ALTER TABLE fulfillment_batches ADD COLUMN tracking_reference TEXT');
+      if (!batchColumns.has('proof_json')) db.exec('ALTER TABLE fulfillment_batches ADD COLUMN proof_json TEXT');
+
+      db.exec(`
+        DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_delivery_assignments_active_parent_fulfillment
+          ON delivery_assignments (fulfillment_id)
+          WHERE fulfillment_batch_id IS NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY');
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_delivery_assignments_active_batch
+          ON delivery_assignments (fulfillment_batch_id)
+          WHERE fulfillment_batch_id IS NOT NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY');
+        CREATE INDEX IF NOT EXISTS idx_delivery_assignments_batch_history
+          ON delivery_assignments (fulfillment_batch_id, updated_at DESC)
+          WHERE fulfillment_batch_id IS NOT NULL;
+      `);
+      db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(102, nowIso());
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
