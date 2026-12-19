@@ -145,6 +145,7 @@ function currentStaffRole() {
   if (contextual.some(r => r && r.role === 'logistics_courier')) return 'logistics_courier';
   if (contextual.some(r => r && r.role === 'logistics_dispatcher')) return 'logistics_dispatcher';
   if (contextual.some(r => r && r.role === 'logistics_manager')) return 'logistics_manager';
+  if (contextual.some(r => r && r.role === 'logistics_viewer')) return 'logistics_viewer';
   return config.currentStaffRole || config.authRole || config.tenantRole || 'staff';
 }
 
@@ -528,12 +529,12 @@ export function renderLogistics() {
           status: list.querySelector('#logistics-status-filter')?.value || '',
           courierUserId: list.querySelector('#logistics-courier-filter')?.value || '',
         };
-        await refreshDeliveryAssignments(logisticsDispatchFilters);
+        await refreshLogisticsWorkspaceData(logisticsDispatchFilters);
         return;
       }
       if (event.target.closest('#logistics-filter-clear')) {
         logisticsDispatchFilters = { status: '', courierUserId: '' };
-        await refreshDeliveryAssignments(logisticsDispatchFilters);
+        await refreshLogisticsWorkspaceData(logisticsDispatchFilters);
       }
     });
   }
