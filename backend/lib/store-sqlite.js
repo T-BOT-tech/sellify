@@ -8856,7 +8856,7 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
     let selectedServiceLine = null;
     if (requestedOrderLineId) {
       const exactMatches = actionableServiceLines.filter(item =>
-        String(item.order_line_id ?? item.id ?? '') === requestedOrderLineId);
+        String(item.order_line_id ?? item.id ?? item.item_id ?? item.product_id ?? '') === requestedOrderLineId);
       if (exactMatches.length !== 1) {
         throw Object.assign(new Error('Booking must reference one exact actionable service line on this canonical order'), {
           statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_INVALID',
@@ -8874,7 +8874,10 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
         statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_INVALID',
       });
     }
-    const resolvedOrderLineId = String(selectedServiceLine.order_line_id ?? selectedServiceLine.id ?? '').trim() || null;
+    const resolvedOrderLineId = String(
+      selectedServiceLine.order_line_id ?? selectedServiceLine.id
+        ?? selectedServiceLine.item_id ?? selectedServiceLine.product_id ?? serviceItemId,
+    ).trim();
     const prior = db.prepare('SELECT * FROM service_booking_commands WHERE organization_id = ? AND command_key = ?').get(organizationId, commandKey);
     if (prior) {
       if (prior.command_type !== 'CREATE' || prior.command_fingerprint !== fingerprint) throw Object.assign(new Error('Idempotency key was reused for a different booking command'), { statusCode: 409, code: 'SERVICE_BOOKING_IDEMPOTENCY_CONFLICT' });
