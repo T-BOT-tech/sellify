@@ -135,6 +135,58 @@ try {
     'a real sync 409 must fetch and durably capture the current server Catalog version');
   await page.getByRole('button', { name: 'Close — keep pending edits' }).click();
 
+  // Unknown outcome recovery: the first POST commits remotely but its
+  // response is lost. A retry with the old version receives 409, fetches the
+  // committed snapshot, and lets the user accept it without a duplicate POST.
+  const retryJourney = await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/storage/json.js');
+    const constants = await import('/src/constants.js');
+    const reconciliationStorage = await import('/src/products/catalog-reconciliation-storage.js');
+    const catalog = await import('/src/products/catalog.js');
+    const sync = await import('/src/sync/catalog.js');
+    const tenantId = 'browser-reconcile-tenant-a';
+    const base = [{ id: 'p-1', name: 'Coffee', category: 'Roasted specialty beans', price: 100, stock: 10 }];
+    const committed = [{ ...base[0], category: 'Single-origin roasted coffee' }];
+    state.setConfig({ ...state.config, chatId: tenantId, syncUrl: 'http://catalog.test' });
+    state.setProducts(committed);
+    await storage.saveJSONAsync(constants.STORAGE_KEYS.products, committed);
+    await reconciliationStorage.persistAcceptedCatalogBase(tenantId, base, 6);
+    await catalog.persistCatalogVersionForTenant(tenantId, 6);
+    catalog.setCatalogVersion(6);
+    await catalog.markCatalogDirty();
+    let postCount = 0;
+    window.fetch = async (url, options = {}) => {
+      if (options.method === 'POST') {
+        postCount += 1;
+        if (postCount === 1) throw new TypeError('response lost after server commit');
+        return new Response(JSON.stringify({ code: 'CATALOG_VERSION_CONFLICT' }), {
+          status: 409, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ products: committed, catalogVersion: 7 }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    await sync.syncCatalog();
+    const firstAttemptCount = postCount;
+    await sync.syncCatalog();
+    return { firstAttemptCount, postCount };
+  });
+  assert.equal(retryJourney.firstAttemptCount, 1, 'the first attempt must model one committed request with a lost response');
+  assert.equal(retryJourney.postCount, 2, 'reconciliation retry must not issue a third Catalog write');
+  await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).waitFor({ state: 'visible' });
+  await page.getByRole('button', { name: 'Accept merged Catalog' }).click();
+  const retryAccepted = await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const catalog = await import('/src/products/catalog.js');
+    return { category: state.products[0].category, version: catalog.getCatalogVersion(), dirty: catalog.isCatalogDirty() };
+  });
+  assert.equal(retryAccepted.category, 'Single-origin roasted coffee');
+  assert.equal(retryAccepted.version, 7, 'accepted replay must adopt the server-confirmed version');
+  assert.equal(retryAccepted.dirty, true, 'accepted replay remains pending until a separately initiated sync');
+  assert.equal(retryJourney.postCount, 2, 'accepting reconciliation must not silently resubmit the Catalog');
+
   // A separate Inventory conflict must remain blocked by the Catalog dialog.
   await page.evaluate(async () => {
     const state = await import('/src/state.js');
