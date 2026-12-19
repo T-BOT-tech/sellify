@@ -35,6 +35,13 @@ assert.equal(await reconciliation.captureCatalogConflict(
 
 const base = await storage.loadJSONAsync('ledger_catalog_base_v1:tenant-a', null);
 const session = await storage.loadJSONAsync('ledger_catalog_conflict_v1:tenant-a', null);
+assert.equal(await reconciliation.restoreCatalogBaseSnapshotForTenant('tenant-a', {
+  tenantId: 'tenant-a', products: [{ id: 'p1', name: 'Rollback base' }], version: 3, acceptedAt: 1,
+}), true);
+const restoredBase = await storage.loadJSONAsync('ledger_catalog_base_v1:tenant-a', null);
+assert.equal(restoredBase.version, 3);
+assert.equal(restoredBase.products[0].name, 'Rollback base');
+assert.equal(await reconciliation.restoreCatalogBaseSnapshotForTenant('tenant-a', base), true);
 assert.equal(base.version, 4);
 assert.equal(base.products[0].name, 'Original');
 assert.equal(session.baseVersion, 4);
