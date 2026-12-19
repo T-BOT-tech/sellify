@@ -26,7 +26,6 @@ import {
 import { t } from '../ui/i18n.js';
 import { switchTab } from '../ui/tabs.js';
 import { buildLogisticsOperationalWorkspaceProjection } from '../verticals/logistics/workspace-projection.js';
-import { buildFulfillmentBatchProgressProjection } from '../verticals/logistics/fulfillment-batch-progress.js';
 import { getLogisticsWorkspaceComposition } from '../verticals/logistics/workspace-contract.js';
 import { serviceBookingsWorkspaceShell, mountServiceBookingsWorkspace } from './service-bookings.js';
 import { logisticsSchedulingWorkspaceShell, mountLogisticsSchedulingWorkspace } from './scheduling.js';
@@ -501,15 +500,7 @@ export function renderLogistics() {
     batches: visibleBatches,
     progressOrders,
   });
-  let physicalBatchProgress = null;
-  try {
-    physicalBatchProgress = buildFulfillmentBatchProgressProjection({
-      orders: workspaceOrders,
-      batches: visibleBatches,
-    });
-  } catch (error) {
-    console.warn('Physical Fulfillment batch progress projection unavailable', error);
-  }
+  const physicalBatchProgress = workspace.batch_progress || null;
   const physicalProgressCounts = Object.fromEntries([
     'DELIVERED_VERIFIED', 'PARTIALLY_DELIVERED', 'IN_PROGRESS',
     'ALLOCATED', 'NOT_ALLOCATED', 'UNKNOWN_OR_INCONSISTENT',
