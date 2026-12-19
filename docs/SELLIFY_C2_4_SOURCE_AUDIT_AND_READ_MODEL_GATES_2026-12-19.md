@@ -11,7 +11,7 @@ Base: C2.3 certified head `1dd3574c2e88c1fbd57e32ed75ace1d44a4b644e` (draft PR #
 ### Backend
 - `fulfillment_batches` and `fulfillment_batch_lines` are created by C2.2 migration 101.
 - `fulfillmentBatchFromRow` in `backend/lib/store-sqlite.js` already returns batch identity, location, version, exact allocated units/precision, lines and the latest canonical `delivery_assignments` projection.
-- `getOrderFulfillmentBatches(chatId, serverOrderId)` already provides a tenant-scoped per-Order batch read.
+- `getOrderFulfillmentBatches(chatId, serverOrderId)` provides the per-Order batch read; C2.4 adds `listFulfillmentBatches(chatId, actor, filters)` and `GET /tenants/:tenant/fulfillment-batches` for the bounded tenant/location-scoped workspace collection.
 - `listDeliveryAssignments(chatId, actor, filters)` deliberately defaults to parent assignments (`batch_id IS NULL`) and only supports an explicit single-batch filter. Do not broaden its default or make parent callers accidentally consume batch assignments.
 - `getOrganizationLocation`, `requireAuthorization`, `getTenant`, `getOrderFulfillment` and the C2.3 batch assignment routes already provide reusable tenant/location/auth boundaries.
 - `orderFromRow` resolves immutable Order-line IDs from the accepted Order snapshot. Batch line labels should be enriched from this snapshot, not copied from mutable Catalog or Pricing records.
@@ -28,7 +28,7 @@ Base: C2.3 certified head `1dd3574c2e88c1fbd57e32ed75ace1d44a4b644e` (draft PR #
 
 ## 2. Confirmed gaps
 
-1. There is no tenant-wide batch list endpoint. The existing batch GET is per Order, which would force an N+1 request pattern if the workspace loaded each Order's batches separately.
+1. The tenant/location-scoped batch collection read is now implemented, avoiding N+1 per-Order fetches. Its remaining evidence gap is that batch-line responses do not yet include the matching Inventory ledger movements needed by the progress projection to verify delivery.
 2. The current Logistics workspace receives parent-only assignments and uses a single `assignmentFor(order)` match. It cannot render multiple batches for one Order.
 3. The current parent Order cards would continue to show parent Fulfillment state for batch-managed Orders, which would misrepresent component progress if batch cards were simply appended.
 4. The current assignment client functions call the parent route directly and do not expose batch-specific commands.
@@ -36,7 +36,8 @@ Base: C2.3 certified head `1dd3574c2e88c1fbd57e32ed75ace1d44a4b644e` (draft PR #
 
 ## 3. Implementation gates
 
-- Add one tenant-scoped read-only `listFulfillmentBatches` projection and collection route. It must return unassigned batches as well as assigned batches; do not implement an N+1 per-Order fetch.
+- Validate the implemented tenant-scoped `listFulfillmentBatches` projection and collection route, including unassigned batches, role/location/courier isolation, bounded results and accepted Order-line enrichment. Do not add a second endpoint.
+- Enrich its batch-line read projection with the exact canonical Inventory ledger movements keyed by the stable C2.3 batch-line SALE event IDs. Keep this a read-only join/projection over Inventory's existing ledger, not a new evidence store or stock authority.
 - Reuse `fulfillmentBatchFromRow`, `orderFromRow`, `getOrganizationLocation`, `requireAuthorization` and C2.3 batch assignment APIs.
 - Derive execution status from the latest canonical Logistics assignment. Do not add columns or mutate batch status.
 - For couriers, filter to the current assignment's courier user ID and authorized location scopes; a historical reassigned row must not make a former courier's batch visible.
