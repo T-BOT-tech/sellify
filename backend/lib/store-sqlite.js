@@ -8845,7 +8845,7 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
     const lines = Array.isArray(order?.items) ? order.items : [];
     const matchingServiceLines = lines.filter(item =>
       String(item.item_id ?? item.product_id ?? item.id ?? '') === serviceItemId
-      && String(item.item_type ?? item.catalog_item_type ?? item.type ?? '').toLowerCase() === 'service');
+      && String(item.catalog_item_type ?? item.item_type ?? item.type ?? '').toLowerCase() === 'service');
     const actionableServiceLines = matchingServiceLines.filter(item =>
       String(item.price_treatment ?? item.priceTreatment ?? 'CHARGEABLE').toUpperCase() !== 'DISPLAY_ONLY');
     if (matchingServiceLines.length && !actionableServiceLines.length) {
@@ -14739,10 +14739,26 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
       // Assign immutable line identities only after the existing local-order
       // idempotency lookup. A retry returns the persisted IDs instead of
       // generating a second set; client-supplied IDs are never authoritative.
-      const canonicalOrderItems = items.map(item => ({
-        ...item,
-        order_line_id: crypto.randomUUID(),
-      }));
+      const canonicalOrderItems = items.map(item => {
+        const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
+        const catalogRow = productId
+          ? db.prepare(`
+              SELECT cp.product_json FROM catalog_products cp
+              LEFT JOIN catalog_product_identities cpi
+                ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+              WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+            `).get(key, productId)
+          : null;
+        const catalogItem = catalogRow ? normaliseProduct(parseJSON(catalogRow.product_json, {})) : null;
+        // Catalog owns product/service classification. Keep any legacy
+        // item_type payload for idempotency compatibility, but persist a
+        // server-derived catalog_item_type snapshot for operational consumers.
+        return {
+          ...item,
+          catalog_item_type: String(catalogItem?.item_type || 'unknown').toLowerCase(),
+          order_line_id: crypto.randomUUID(),
+        };
+      });
       const stored = {
         ...order,
         ...(customerId ? { customer_id: customerId } : {}),
