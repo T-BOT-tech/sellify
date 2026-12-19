@@ -139,6 +139,8 @@ jobs:
         run: npm run test:outbox-tenant-scope
       - name: Order sync idempotency regression
         run: npm run test:order-sync-idempotency
+      - name: Legacy Order-line identity migration and retry regression
+        run: node phase0/order-line-identity-migration-regression.mjs
       - name: Order pricing review regression
         run: node phase0/order-pricing-review-regression.mjs
       - name: Order pricing review to Accounts Receivable gate regression
