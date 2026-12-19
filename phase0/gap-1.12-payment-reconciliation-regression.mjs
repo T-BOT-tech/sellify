@@ -12,6 +12,8 @@ const store = await import('../backend/lib/store-sqlite.js');
 const { registerPaymentProvider, getPaymentProvider } = await import('../backend/lib/payments/provider-registry.js');
 const { PaymentCore } = await import('../backend/lib/payments/payment-core.js');
 
+const reconciliationObservations = [];
+
 registerPaymentProvider({
   id: 'telebirr',
   name: 'GAP-1.12 reconciliation provider',
@@ -24,6 +26,7 @@ registerPaymentProvider({
     externalReference: payment.externalReference,
     providerTransactionId: payment.metadata?.providerTransactionId || `TX-${payment.id}`,
     observedAt: new Date().toISOString(),
+    ...(reconciliationObservations.shift() || {}),
   }),
 }, { replace: true });
 
@@ -143,6 +146,27 @@ test('GAP-1.12 unsupported provider reconciliation remains UNKNOWN/pending', asy
 
   const history = await store.listPaymentReconciliations(base.chatId, base.payment.id);
   assert.deepEqual(history, []);
+});
+
+
+test('GAP-1.12 later UNAVAILABLE receipt observation preserves earlier MATCHED evidence', async () => {
+  const base = await setup();
+  reconciliationObservations.push(
+    { status: 'MATCHED', matched: true, providerTransactionId: 'TX-MATCH-' + base.payment.id, observedAt: '2026-12-20T10:00:00.000Z' },
+    { status: 'UNAVAILABLE', matched: null, providerTransactionId: 'TX-UNKNOWN-' + base.payment.id, observedAt: '2026-12-20T10:05:00.000Z' },
+  );
+  const paymentCore = core();
+  const first = await paymentCore.reconcile({ chatId: base.chatId, paymentId: base.payment.id });
+  const unavailable = await paymentCore.reconcile({ chatId: base.chatId, paymentId: base.payment.id });
+
+  assert.equal(first.status, 'matched');
+  assert.equal(unavailable.status, 'pending');
+  assert.equal(unavailable.ledgerMutated, false);
+  assert.equal((await store.getPayment(base.chatId, base.payment.id)).state, 'UNPAID');
+  assert.equal((await store.listPaymentLedger(base.chatId, base.payment.id)).length, 1);
+  const history = await store.listPaymentReconciliations(base.chatId, base.payment.id);
+  assert.equal(history.length, 2);
+  assert.deepEqual(history.map(item => item.status).sort(), ['matched', 'pending']);
 });
 
 test.after(async () => {
