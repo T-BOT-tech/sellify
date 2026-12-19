@@ -135,7 +135,9 @@ export async function syncCatalog() {
       throw new Error('Could not persist the server-confirmed Catalog version and base snapshot; pending sync state was retained.');
     }
     setCatalogVersion(confirmedVersion);
-    if (!await markCatalogSynced()) throw new Error('Could not clear the pending catalog snapshot; pending sync state was retained.');
+    if (!(await markCatalogSynced())) {
+      throw new Error('Could not clear the pending catalog snapshot; pending sync state was retained.');
+    }
     renderAll();
     return t('catalogSyncedMsg');
   } catch (e) {
