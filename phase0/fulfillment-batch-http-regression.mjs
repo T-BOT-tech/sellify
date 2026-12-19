@@ -112,7 +112,7 @@ try {
   assert.equal(unauthenticatedRead.status, 401,
     'Fulfillment batch reads must require an authenticated tenant session');
 
-  const emptyRead = await fetch(endpoint, { headers: logisticsOwnerHeaders });
+  const emptyRead = await fetch(endpoint, { headers: authHeaders });
   assert.equal(emptyRead.status, 200);
   assert.deepEqual((await emptyRead.json()).batches, []);
 
@@ -259,7 +259,7 @@ try {
   });
   assert.equal(delivered.status, 200);
   assert.equal((await delivered.json()).assignment.status, 'DELIVERED');
-  const terminalRead = await fetch(assignmentEndpoint, { headers: authHeaders });
+  const terminalRead = await fetch(assignmentEndpoint, { headers: logisticsOwnerHeaders });
   assert.equal(terminalRead.status, 200);
   assert.equal((await terminalRead.json()).assignment.status, 'DELIVERED',
     'batch assignment GET must retain terminal Logistics state');
