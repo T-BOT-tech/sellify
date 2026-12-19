@@ -70,8 +70,13 @@ try {
   assert.equal(await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).isVisible(), false,
     'closing the dialog must not apply or discard pending edits');
 
+  // Reload the actual browser page, then reopen from the durable IndexedDB
+  // conflict record under the restored tenant context.
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.evaluate(async () => {
+    const state = await import('/src/state.js');
     const ui = await import('/src/products/catalog-reconciliation-ui.js');
+    state.setConfig({ ...state.config, chatId: 'browser-reconcile-tenant-a', syncUrl: 'http://127.0.0.1:9' });
     await ui.openCatalogReconciliationForTenant('browser-reconcile-tenant-a');
   });
   await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).waitFor({ state: 'visible' });
