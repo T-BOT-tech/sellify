@@ -202,6 +202,14 @@ try {
     Authorization: 'Bearer ' + logisticsOwnerSession.token,
     'Content-Type': 'application/json',
   };
+  const workspaceBatchCollectionEndpoint = baseUrl + '/tenants/' + encodeURIComponent(tenant.chatId)
+    + '/fulfillment-batches?locationId=' + encodeURIComponent(executionBatch.locationId);
+  const unassignedWorkspaceResponse = await fetch(workspaceBatchCollectionEndpoint, { headers: logisticsOwnerHeaders });
+  assert.equal(unassignedWorkspaceResponse.status, 200, 'tenant Logistics batch collection must be readable by authorized dispatchers');
+  const unassignedWorkspaceBatch = (await unassignedWorkspaceResponse.json()).batches
+    .find(batch => batch.id === executionBatch.id);
+  assert.equal(unassignedWorkspaceBatch.executionStatus, 'UNASSIGNED',
+    'collection projection must expose allocated but unassigned delivery batches');
   const courierSession = await store.createSession({
     userId: courier.id, chatId: tenant.chatId, deviceName: 'Fulfillment batch HTTP courier',
   });
@@ -219,6 +227,17 @@ try {
   const assignedBody = await assigned.json();
   assert.equal(assignedBody.assignment.batch_id, executionBatch.id);
   assert.equal(assignedBody.assignment.status, 'ASSIGNED');
+  const assignedWorkspaceResponse = await fetch(workspaceBatchCollectionEndpoint, { headers: logisticsOwnerHeaders });
+  assert.equal(assignedWorkspaceResponse.status, 200);
+  const assignedWorkspaceBatch = (await assignedWorkspaceResponse.json()).batches
+    .find(batch => batch.id === executionBatch.id);
+  assert.equal(assignedWorkspaceBatch.executionStatus, 'ASSIGNED');
+  assert.equal(assignedWorkspaceBatch.lines[0].itemName, 'HTTP Batch Product',
+    'workspace line labels must come from the accepted Order-line snapshot');
+  const courierWorkspaceResponse = await fetch(workspaceBatchCollectionEndpoint, { headers: courierHeaders });
+  assert.equal(courierWorkspaceResponse.status, 200);
+  assert.deepEqual((await courierWorkspaceResponse.json()).batches.map(batch => batch.id), [executionBatch.id],
+    'courier collection must be scoped to the current courier assignment');
   const assignedBatchList = await fetch(endpoint, { headers: authHeaders });
   assert.equal(assignedBatchList.status, 200);
   const assignedBatchProjection = (await assignedBatchList.json()).batches
