@@ -173,6 +173,8 @@ try {
   const executionBatch = (await executionCreated.json()).batch;
   assert.ok(executionBatch.locationId, 'authenticated batch creation must capture the session default location');
 
+  const canonicalTenant = await store.getTenant(tenant.chatId);
+  const organizationId = String(canonicalTenant.organizationId);
   const packNow = new Date().toISOString();
   storeDb.prepare(`
     INSERT INTO pack_lifecycle (
@@ -181,7 +183,7 @@ try {
     ) VALUES (?, ?, 'logistics', '1.0.0', 'ACTIVE', ?, ?, ?, ?, ?, ?, 1)
     ON CONFLICT(organization_id, pack_id) DO UPDATE SET
       state = 'ACTIVE', updated_at = excluded.updated_at, version = pack_lifecycle.version + 1
-  `).run('http-c23-logistics-pack-' + tenant.tenantId, tenant.tenantId,
+  `).run('http-c23-logistics-pack-' + organizationId, organizationId,
     packNow, packNow, user.id, user.id, packNow, packNow);
   const courier = await store.getOrCreateUserByTelegram('fulfillment-batch-http-courier-' + Date.now(), 'Fulfillment Batch HTTP Courier');
   const courierMembership = await store.ensureMembership(courier.id, tenant.chatId, 'staff');
