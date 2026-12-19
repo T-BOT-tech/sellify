@@ -4154,6 +4154,191 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(96, nowIso());
   }
 
+  // GAP-1.18M follow-up — canonical account-scoped transaction ownership.
+  // This is intentionally migration 103. It is additive and does not rewrite
+  // migrations 45 or 59. PRs #397–#402 own migrations 97–102; this PR is
+  // temporarily stacked on #413 and must be restacked after #402 before merge,
+  // moving this block after 102 without editing those protected migrations.
+  if (!applied.includes(103)) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const evidenceColumns = db.prepare('PRAGMA table_info(payment_evidence)').all();
+      if (!evidenceColumns.some(column => column.name === 'payment_account_id')) {
+        db.exec('ALTER TABLE payment_evidence ADD COLUMN payment_account_id TEXT REFERENCES payment_accounts(id) ON DELETE SET NULL');
+      }
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS payment_provider_transaction_ownership (
+          id TEXT PRIMARY KEY,
+          organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          provider_id TEXT NOT NULL,
+          payment_account_id TEXT REFERENCES payment_accounts(id) ON DELETE SET NULL,
+          account_scope_key TEXT NOT NULL,
+          provider_transaction_id TEXT NOT NULL,
+          payment_id TEXT REFERENCES payments(id) ON DELETE SET NULL,
+          payment_intent_id TEXT REFERENCES payment_intents(id) ON DELETE SET NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE (organization_id, provider_id, account_scope_key, provider_transaction_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_payment_provider_transaction_owner_payment
+          ON payment_provider_transaction_ownership(organization_id, payment_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS payment_status_observation_conflicts (
+          id TEXT PRIMARY KEY,
+          organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          payment_id TEXT NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+          payment_intent_id TEXT REFERENCES payment_intents(id) ON DELETE SET NULL,
+          evidence_id TEXT NOT NULL REFERENCES payment_evidence(id) ON DELETE CASCADE,
+          verification_id TEXT REFERENCES payment_verifications(id) ON DELETE SET NULL,
+          conflict_type TEXT NOT NULL,
+          prior_payment_state TEXT NOT NULL,
+          observed_status TEXT NOT NULL,
+          provider_transaction_id TEXT,
+          reason_codes_json TEXT NOT NULL DEFAULT '[]',
+          review_status TEXT NOT NULL DEFAULT 'OPEN' CHECK (review_status IN ('OPEN','UNDER_REVIEW','RESOLVED','DISMISSED')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE (organization_id, evidence_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_payment_status_observation_conflicts_review
+          ON payment_status_observation_conflicts(organization_id, review_status, created_at DESC);
+      `);
+
+      // A legacy evidence row may have lost account scope. Recover it only from
+      // its canonical Payment or Payment Intent; never infer it from payloads.
+      const linkedEvidence = db.prepare(`
+        SELECT e.id, e.payment_account_id AS evidence_account_id,
+               p.payment_account_id AS payment_account_id,
+               i.payment_account_id AS intent_account_id
+        FROM payment_evidence e
+        LEFT JOIN payments p ON p.id = e.payment_id AND p.organization_id = e.organization_id
+        LEFT JOIN payment_intents i ON i.id = e.payment_intent_id AND i.organization_id = e.organization_id
+      `).all();
+      for (const row of linkedEvidence) {
+        const accounts = [row.evidence_account_id, row.payment_account_id, row.intent_account_id]
+          .filter(value => value != null && String(value).trim() !== '')
+          .map(String);
+        if (new Set(accounts).size > 1) {
+          throw Object.assign(new Error('Migration 103 found conflicting canonical payment-account links on historical evidence'), {
+            code: 'PAYMENT_TRANSACTION_OWNERSHIP_BACKFILL_ACCOUNT_CONFLICT',
+            evidenceId: row.id,
+          });
+        }
+      }
+      db.exec(`
+        UPDATE payment_evidence
+        SET payment_account_id = COALESCE(
+          payment_account_id,
+          (SELECT p.payment_account_id FROM payments p
+           WHERE p.id = payment_evidence.payment_id AND p.organization_id = payment_evidence.organization_id),
+          (SELECT i.payment_account_id FROM payment_intents i
+           WHERE i.id = payment_evidence.payment_intent_id AND i.organization_id = payment_evidence.organization_id)
+        )
+        WHERE payment_account_id IS NULL;
+      `);
+
+      // Materialize a transaction-local source set from both evidence and
+      // verification history. Empty account_scope_key is the explicit
+      // UN-SCOPED bucket; it is not replaced with a guessed account.
+      db.exec(`
+        DROP TABLE IF EXISTS temp.payment_transaction_ownership_backfill;
+        CREATE TEMP TABLE payment_transaction_ownership_backfill AS
+        SELECT e.organization_id, lower(e.provider_id) AS provider_id,
+               COALESCE(e.payment_account_id, '') AS account_scope_key,
+               trim(e.provider_transaction_id) AS provider_transaction_id,
+               e.payment_id, e.payment_intent_id, e.id AS evidence_id,
+               NULL AS verification_id, e.created_at
+        FROM payment_evidence e
+        WHERE e.provider_transaction_id IS NOT NULL AND trim(e.provider_transaction_id) <> ''
+        UNION ALL
+        SELECT v.organization_id, lower(v.provider_id) AS provider_id,
+               COALESCE(e.payment_account_id, p.payment_account_id, i.payment_account_id, '') AS account_scope_key,
+               trim(v.observed_transaction_id) AS provider_transaction_id,
+               COALESCE(v.payment_id, e.payment_id) AS payment_id,
+               COALESCE(v.payment_intent_id, e.payment_intent_id) AS payment_intent_id,
+               e.id AS evidence_id, v.id AS verification_id, v.created_at
+        FROM payment_verifications v
+        LEFT JOIN payment_evidence e ON e.id = v.evidence_id AND e.organization_id = v.organization_id
+        LEFT JOIN payments p ON p.id = COALESCE(v.payment_id, e.payment_id) AND p.organization_id = v.organization_id
+        LEFT JOIN payment_intents i ON i.id = COALESCE(v.payment_intent_id, e.payment_intent_id) AND i.organization_id = v.organization_id
+        WHERE v.observed_transaction_id IS NOT NULL AND trim(v.observed_transaction_id) <> '';
+      `);
+
+      const scopedCollisions = db.prepare(`
+        SELECT organization_id, provider_id, account_scope_key, provider_transaction_id
+        FROM payment_transaction_ownership_backfill
+        GROUP BY organization_id, provider_id, account_scope_key, provider_transaction_id
+        HAVING COUNT(DISTINCT payment_id) > 1 OR COUNT(DISTINCT payment_intent_id) > 1
+        LIMIT 1
+      `).get();
+      if (scopedCollisions) {
+        throw Object.assign(new Error('Migration 103 refused historical provider transaction ownership collision within one payment account scope'), {
+          code: 'PAYMENT_TRANSACTION_OWNERSHIP_BACKFILL_COLLISION',
+          collision: scopedCollisions,
+        });
+      }
+      const ambiguousUnscopedCollision = db.prepare(`
+        SELECT organization_id, provider_id, provider_transaction_id
+        FROM payment_transaction_ownership_backfill
+        GROUP BY organization_id, provider_id, provider_transaction_id
+        HAVING SUM(CASE WHEN account_scope_key = '' THEN 1 ELSE 0 END) > 0
+          AND COUNT(DISTINCT account_scope_key) > 1
+          AND (COUNT(DISTINCT payment_id) > 1 OR COUNT(DISTINCT payment_intent_id) > 1)
+        LIMIT 1
+      `).get();
+      if (ambiguousUnscopedCollision) {
+        throw Object.assign(new Error('Migration 103 refused an unscoped historical transaction whose Payment/Intent owner conflicts with account-scoped history'), {
+          code: 'PAYMENT_TRANSACTION_OWNERSHIP_BACKFILL_UNSCOPED_COLLISION',
+          collision: ambiguousUnscopedCollision,
+        });
+      }
+
+      db.prepare(`
+        INSERT INTO payment_provider_transaction_ownership
+          (id, organization_id, provider_id, payment_account_id, account_scope_key,
+           provider_transaction_id, payment_id, payment_intent_id, created_at, updated_at)
+        SELECT lower(hex(randomblob(16))), organization_id, provider_id,
+               NULLIF(account_scope_key, ''), account_scope_key, provider_transaction_id,
+               MIN(payment_id), MIN(payment_intent_id), MIN(created_at), MAX(created_at)
+        FROM payment_transaction_ownership_backfill
+        GROUP BY organization_id, provider_id, account_scope_key, provider_transaction_id
+        ON CONFLICT (organization_id, provider_id, account_scope_key, provider_transaction_id)
+        DO UPDATE SET
+          payment_id = COALESCE(payment_provider_transaction_ownership.payment_id, excluded.payment_id),
+          payment_intent_id = COALESCE(payment_provider_transaction_ownership.payment_intent_id, excluded.payment_intent_id),
+          updated_at = excluded.updated_at
+      `).run();
+
+      const expectedOwners = Number(db.prepare(`
+        SELECT COUNT(*) AS count FROM (
+          SELECT organization_id, provider_id, account_scope_key, provider_transaction_id
+          FROM payment_transaction_ownership_backfill
+          GROUP BY organization_id, provider_id, account_scope_key, provider_transaction_id
+        )
+      `).get().count);
+      const populatedOwners = Number(db.prepare('SELECT COUNT(*) AS count FROM payment_provider_transaction_ownership').get().count);
+      if (populatedOwners < expectedOwners) {
+        throw Object.assign(new Error('Migration 103 ownership registry verification failed; legacy uniqueness indexes were retained'), {
+          code: 'PAYMENT_TRANSACTION_OWNERSHIP_BACKFILL_INCOMPLETE',
+          expectedOwners, populatedOwners,
+        });
+      }
+
+      // Drop the observation-level unique indexes only after ownership has
+      // been backfilled and verified. Fingerprint uniqueness remains intact.
+      db.exec(`
+        DROP INDEX IF EXISTS idx_payment_evidence_org_provider_transaction;
+        DROP INDEX IF EXISTS uq_payment_verifications_provider_transaction;
+      `);
+      db.exec('DROP TABLE IF EXISTS temp.payment_transaction_ownership_backfill');
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(103, nowIso());
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
 
 
 }
@@ -10624,6 +10809,60 @@ export async function getPaymentConfirmationAttemptByProviderTransaction(chatId,
     LIMIT 1
   `).get(...params);
   return paymentConfirmationAttemptFromRow(row);
+}
+
+function claimPaymentProviderTransactionOwnership(input = {}) {
+  const organizationId = String(input.organizationId || '').trim();
+  const providerId = String(input.providerId || '').trim().toLowerCase();
+  const transactionId = String(input.providerTransactionId || '').trim();
+  if (!transactionId) return null;
+  if (!organizationId || !providerId) {
+    throw Object.assign(new Error('Canonical transaction ownership context is incomplete'), {
+      statusCode: 400, code: 'PAYMENT_TRANSACTION_OWNERSHIP_CONTEXT_REQUIRED',
+    });
+  }
+  const paymentAccountId = String(input.paymentAccountId || '').trim() || null;
+  const accountScopeKey = paymentAccountId || '';
+  const paymentId = String(input.paymentId || '').trim() || null;
+  const paymentIntentId = String(input.paymentIntentId || '').trim() || null;
+  const scopes = paymentAccountId ? [accountScopeKey, ''] : null;
+  const candidates = paymentAccountId
+    ? db.prepare(`SELECT * FROM payment_provider_transaction_ownership
+        WHERE organization_id = ? AND provider_id = ? AND provider_transaction_id = ?
+          AND account_scope_key IN (?, '')`).all(organizationId, providerId, transactionId, accountScopeKey)
+    : db.prepare(`SELECT * FROM payment_provider_transaction_ownership
+        WHERE organization_id = ? AND provider_id = ? AND provider_transaction_id = ?`).all(organizationId, providerId, transactionId);
+
+  for (const owner of candidates) {
+    const paymentConflict = owner.payment_id && paymentId && String(owner.payment_id) !== paymentId;
+    const intentConflict = owner.payment_intent_id && paymentIntentId && String(owner.payment_intent_id) !== paymentIntentId;
+    if (paymentConflict || intentConflict) {
+      throw Object.assign(new Error('Provider transaction identity is already owned by another Payment or Payment Intent in this account scope'), {
+        statusCode: 409, code: 'PROVIDER_TRANSACTION_DUPLICATE',
+        paymentId: owner.payment_id || null, paymentIntentId: owner.payment_intent_id || null,
+        paymentAccountId: owner.payment_account_id || null,
+      });
+    }
+  }
+
+  const now = nowIso();
+  db.prepare(`
+    INSERT INTO payment_provider_transaction_ownership
+      (id, organization_id, provider_id, payment_account_id, account_scope_key,
+       provider_transaction_id, payment_id, payment_intent_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (organization_id, provider_id, account_scope_key, provider_transaction_id)
+    DO UPDATE SET
+      payment_id = COALESCE(payment_provider_transaction_ownership.payment_id, excluded.payment_id),
+      payment_intent_id = COALESCE(payment_provider_transaction_ownership.payment_intent_id, excluded.payment_intent_id),
+      updated_at = excluded.updated_at
+  `).run(crypto.randomUUID(), organizationId, providerId, paymentAccountId, accountScopeKey,
+    transactionId, paymentId, paymentIntentId, now, now);
+  return db.prepare(`
+    SELECT * FROM payment_provider_transaction_ownership
+    WHERE organization_id = ? AND provider_id = ? AND account_scope_key = ?
+      AND provider_transaction_id = ?
+  `).get(organizationId, providerId, accountScopeKey, transactionId);
 }
 
 export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
