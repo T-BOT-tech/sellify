@@ -455,7 +455,7 @@ assert.match(journal, /snapshot = mergeOutboxSnapshots\(baseline, events, shared
 const commandSuccessMatch = outbox.match(/await flushCommand\(command\);([\s\S]*?)processed \+= 1;/);
 assert.ok(commandSuccessMatch, 'command success path must be present');
 assert.match(commandSuccessMatch[1],
-  /setOutboxEvents\(outboxEvents\.filter\(event => event\.eventId !== command\.eventId\)\);\s*persist\(\);/,
+  /setOutboxEvents\(outboxEvents\.filter\(event => event\.eventId !== command\.eventId\)\);\s*await persist\(\);/,
   'successful commands must be removed from the recovery snapshot before persisting');
 
 console.log('PASS: outbox journal write/read, last-known-good preservation, stale-journal commit precedence, interrupted-commit recovery, invalid-data handling, and tenant-bound replay guards');
