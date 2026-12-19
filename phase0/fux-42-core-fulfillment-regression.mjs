@@ -60,7 +60,6 @@ assert.equal(productLine.catalog_item_type, 'product',
   'server must snapshot canonical Product type even when a client labels the line as Service');
 assert.equal(serviceLine.catalog_item_type, 'service',
   'server must snapshot canonical Service type even when a client labels the line as Product');
-const serviceBookingActor = { userId: 'fux42-service-user', deviceId: 'fux42-service-device', locationId: null };
 await assert.rejects(
   createServiceBooking(chatId, orderId, {
     idempotency_key: 'fux42-product-line-booking',
@@ -69,7 +68,7 @@ await assert.rejects(
     requested_start: '2027-02-01T09:00:00Z',
     requested_end: '2027-02-01T10:00:00Z',
     appointment_mode: 'ON_SITE',
-  }, serviceBookingActor),
+  }, null),
   error => error.code === 'SERVICE_BOOKING_ORDER_LINE_INVALID',
   'a client-supplied item_type must not turn a canonical Product into a bookable Service',
 );
@@ -80,7 +79,7 @@ const posServiceBooking = await createServiceBooking(chatId, orderId, {
   requested_start: '2027-02-02T09:00:00Z',
   requested_end: '2027-02-02T10:00:00Z',
   appointment_mode: 'ON_SITE',
-}, serviceBookingActor);
+}, null);
 assert.equal(posServiceBooking.booking.order_line_id, serviceLine.order_line_id,
   'a canonical Service line in a normal seller Order must retain exact booking traceability');
 const initialOrderLineIds = canonicalSellerOrder.items.map(item => item.order_line_id);
