@@ -32,8 +32,8 @@ assert.ok(deliveryLifecycleCiAliases.some(script => ci.includes('npm run ' + scr
   'CI must execute the shared delivery lifecycle/exception regression through one supported alias');
 
 const migrations = [...store.matchAll(/if \(!applied\.includes\((\d+)\)\)/g)].map(m => Number(m[1]));
-assert.equal(Math.max(...migrations), 101, 'latest schema/backfill migration must remain explicit');
-for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101]) {
+assert.equal(Math.max(...migrations), 102, 'latest schema/backfill migration must remain explicit');
+for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102]) {
   assert.ok(migrations.includes(version), 'missing explicit migration ' + version);
 }
 const migrationPosition = version => store.indexOf(`if (!applied.includes(${version}))`);
@@ -71,7 +71,8 @@ assert.ok(migrationPosition(97) > migrationPosition(96), 'Catalog identity and v
 assert.ok(migrationPosition(98) > migrationPosition(97), 'Service Booking Order-line reference migration must follow Catalog identity migration');
 assert.ok(migrationPosition(99) > migrationPosition(98), 'legacy Order-line identity sidecar must follow Service Booking line references');
 assert.ok(migrationPosition(100) > migrationPosition(99), 'legacy Order-line identity backfill must follow sidecar table creation');
-assert.ok(migrationPosition(101) > migrationPosition(99), 'Fulfillment batch allocation schema must follow canonical Order-line identity support');
+assert.ok(migrationPosition(101) > migrationPosition(100), 'Fulfillment batch allocation schema must follow legacy Order-line identity backfill');
+assert.ok(migrationPosition(102) > migrationPosition(101), 'batch-scoped Logistics and per-batch proof migration must follow Fulfillment batch allocation schema');
 assert.match(store, /if \(!applied\.includes\(98\)\)[\s\S]*?ALTER TABLE service_bookings ADD COLUMN order_line_id TEXT[\s\S]*?idx_service_bookings_order_line/,
   'migration 98 must preserve exact Order-line identity for Service Booking requests');
 assert.match(store, /if \(!applied\.includes\(99\)\)[\s\S]*?CREATE TABLE IF NOT EXISTS order_line_identity_map[\s\S]*?item_signature TEXT NOT NULL/,
@@ -80,6 +81,8 @@ assert.match(store, /if \(!applied\.includes\(100\)\)[\s\S]*?INSERT OR IGNORE IN
   'migration 100 must idempotently backfill stable legacy Order-line IDs');
 assert.match(store, /if \(!applied\.includes\(101\)\)[\s\S]*?CREATE TABLE IF NOT EXISTS fulfillment_batches[\s\S]*?CREATE TABLE IF NOT EXISTS fulfillment_batch_lines[\s\S]*?CREATE TABLE IF NOT EXISTS fulfillment_batch_commands/,
   'migration 101 must establish canonical parent-child Fulfillment batch and allocation persistence');
+assert.match(store, /if \(!applied\.includes\(102\)\)[\s\S]*?ALTER TABLE delivery_assignments ADD COLUMN fulfillment_batch_id TEXT REFERENCES fulfillment_batches\(id\)[\s\S]*?ALTER TABLE fulfillment_batches ADD COLUMN destination_json TEXT[\s\S]*?ADD COLUMN proof_json TEXT[\s\S]*?idx_delivery_assignments_active_parent_fulfillment[\s\S]*?idx_delivery_assignments_active_batch/,
+  'migration 102 must extend existing Logistics assignments with batch references and per-batch dispatch/proof fields');
 assert.match(store, /function orderFromRow\(row\)[\s\S]*?order_line_identity_map[\s\S]*?mapping\.item_signature === orderLineIdentitySignature\(item\)/,
   'legacy Order-line IDs must attach at read time only after item-signature validation');
 assert.match(store, /if \(!applied\.includes\(97\)\)[\s\S]*?CREATE TABLE IF NOT EXISTS catalog_product_identities[\s\S]*?CREATE TABLE IF NOT EXISTS catalog_sync_state/,
