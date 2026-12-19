@@ -163,7 +163,127 @@ try {
   const finalBatches = (await finalRead.json()).batches;
   assert.equal(finalBatches[0].status, 'CANCELLED');
 
-  console.log('C2.2 authenticated Fulfillment batch HTTP read/create/cancel and durable retry regression: PASS');
+  // C2.3 batch-scoped Logistics assignment and Inventory execution over HTTP.
+  const executionCreated = await fetch(endpoint, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Idempotency-Key': 'http-create-batch-execution' },
+    body: JSON.stringify({ allocations: [{ order_line_id: line.order_line_id, quantity: '2' }] }),
+  });
+  assert.equal(executionCreated.status, 200);
+  const executionBatch = (await executionCreated.json()).batch;
+  assert.ok(executionBatch.locationId, 'authenticated batch creation must capture the session default location');
+
+  const packNow = new Date().toISOString();
+  storeDb.prepare(`
+    INSERT INTO pack_lifecycle (
+      id, organization_id, pack_id, pack_version, state, installed_at, activated_at,
+      created_by_user_id, updated_by_user_id, created_at, updated_at, version
+    ) VALUES (?, ?, 'logistics', '1.0.0', 'ACTIVE', ?, ?, ?, ?, ?, ?, 1)
+    ON CONFLICT(organization_id, pack_id) DO UPDATE SET
+      state = 'ACTIVE', updated_at = excluded.updated_at, version = pack_lifecycle.version + 1
+  `).run('http-c23-logistics-pack-' + tenant.organizationId, tenant.organizationId,
+    packNow, packNow, user.id, user.id, packNow, packNow);
+  const courier = await store.getOrCreateUserByTelegram('fulfillment-batch-http-courier-' + Date.now(), 'Fulfillment Batch HTTP Courier');
+  const courierMembership = await store.ensureMembership(courier.id, tenant.chatId, 'staff');
+  await store.assignMembershipContextualRole({
+    actorUserId: user.id,
+    chatId: tenant.chatId,
+    membershipId: courierMembership.id,
+    role: 'logistics_courier',
+    scopeType: 'LOCATION',
+    scopeId: String(executionBatch.locationId),
+  });
+  const courierSession = await store.createSession({
+    userId: courier.id, chatId: tenant.chatId, deviceName: 'Fulfillment batch HTTP courier',
+  });
+  const courierHeaders = {
+    Authorization: 'Bearer ' + courierSession.token,
+    'Content-Type': 'application/json',
+  };
+  const assignmentEndpoint = endpoint + '/' + encodeURIComponent(executionBatch.id) + '/delivery-assignment';
+  const assigned = await fetch(assignmentEndpoint, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ courierUserId: courier.id }),
+  });
+  assert.equal(assigned.status, 200, 'batch-specific courier assignment route must create a scoped Logistics assignment');
+  const assignedBody = await assigned.json();
+  assert.equal(assignedBody.assignment.batch_id, executionBatch.id);
+  assert.equal(assignedBody.assignment.status, 'ASSIGNED');
+  const assignedBatchList = await fetch(endpoint, { headers: authHeaders });
+  assert.equal(assignedBatchList.status, 200);
+  const assignedBatchProjection = (await assignedBatchList.json()).batches
+    .find(batch => batch.id === executionBatch.id);
+  assert.equal(assignedBatchProjection.logisticsAssignment.status, 'ASSIGNED');
+
+  const scopedAssignmentRead = await fetch(assignmentEndpoint, { headers: authHeaders });
+  assert.equal(scopedAssignmentRead.status, 200);
+  assert.equal((await scopedAssignmentRead.json()).assignment.batch_id, executionBatch.id);
+  const parentAssignmentRead = await fetch(baseUrl + '/tenants/' + encodeURIComponent(tenant.chatId)
+    + '/orders/' + encodeURIComponent(orderId) + '/delivery-assignment', { headers: authHeaders });
+  assert.equal(parentAssignmentRead.status, 200);
+  assert.equal((await parentAssignmentRead.json()).assignment, null,
+    'legacy parent assignment read must not leak a batch-scoped courier');
+
+  const accepted = await fetch(assignmentEndpoint, {
+    method: 'PATCH',
+    headers: { ...courierHeaders, 'Idempotency-Key': 'http-c23-accept' },
+    body: JSON.stringify({ action: 'ACCEPTED', expectedVersion: 1 }),
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).assignment.status, 'ACCEPTED');
+  const outbound = await fetch(assignmentEndpoint, {
+    method: 'PATCH',
+    headers: { ...courierHeaders, 'Idempotency-Key': 'http-c23-outbound' },
+    body: JSON.stringify({ action: 'OUT_FOR_DELIVERY', expectedVersion: 2 }),
+  });
+  assert.equal(outbound.status, 200);
+  assert.equal((await outbound.json()).assignment.status, 'OUT_FOR_DELIVERY');
+  const delivered = await fetch(assignmentEndpoint, {
+    method: 'PATCH',
+    headers: { ...courierHeaders, 'Idempotency-Key': 'http-c23-delivered' },
+    body: JSON.stringify({
+      action: 'DELIVERED',
+      expectedVersion: 3,
+      proof: { type: 'photo', reference: 'test-proof://http-c23-batch-delivery' },
+    }),
+  });
+  assert.equal(delivered.status, 200);
+  assert.equal((await delivered.json()).assignment.status, 'DELIVERED');
+  const terminalRead = await fetch(assignmentEndpoint, { headers: authHeaders });
+  assert.equal(terminalRead.status, 200);
+  assert.equal((await terminalRead.json()).assignment.status, 'DELIVERED',
+    'batch assignment GET must retain terminal Logistics state');
+  const deliveredBatchList = await fetch(endpoint, { headers: authHeaders });
+  assert.equal(deliveredBatchList.status, 200);
+  const deliveredBatchProjection = (await deliveredBatchList.json()).batches
+    .find(batch => batch.id === executionBatch.id);
+  assert.equal(deliveredBatchProjection.status, 'OPEN');
+  assert.equal(deliveredBatchProjection.logisticsAssignment.status, 'DELIVERED',
+    'batch list projects terminal Logistics state without duplicating batch lifecycle');
+  const batchSale = storeDb.prepare(`
+    SELECT COUNT(*) AS count, SUM(quantity) AS quantity
+    FROM inventory_movements
+    WHERE reference_type = 'fulfillment_batch' AND reference_id = ?
+  `).get(executionBatch.id);
+  assert.equal(batchSale.count, 1);
+  assert.equal(Number(batchSale.quantity), -2,
+    'batch HTTP delivery must append only its exact allocated Inventory quantity');
+  const parentFulfillment = storeDb.prepare('SELECT status, proof_json FROM fulfillments WHERE server_order_id = ?')
+    .get(orderId);
+  assert.equal(parentFulfillment.status, 'pending');
+  assert.equal(parentFulfillment.proof_json, null,
+    'batch HTTP delivery must not mutate parent Fulfillment status or proof');
+
+  const blockedCancel = await fetch(endpoint + '/' + encodeURIComponent(executionBatch.id) + '/cancel', {
+    method: 'POST',
+    headers: { ...authHeaders, 'Idempotency-Key': 'http-c23-cancel-after-assignment' },
+    body: JSON.stringify({ expectedVersion: 1 }),
+  });
+  assert.equal(blockedCancel.status, 409);
+  assert.equal((await blockedCancel.json()).error.code, 'FULFILLMENT_BATCH_LOGISTICS_COMMITTED');
+
+  console.log('C2.2/C2.3 authenticated Fulfillment batch allocation, scoped Logistics execution, Inventory delivery and durable retry regression: PASS');
 } finally {
   if (child && child.exitCode === null) {
     child.kill('SIGTERM');

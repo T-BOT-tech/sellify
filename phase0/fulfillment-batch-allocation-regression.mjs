@@ -20,6 +20,14 @@ const {
   transitionOrderFulfillment,
   getInventoryBalances,
   getDatabaseForTests,
+  getOrCreateUserByTelegram,
+  ensureMembership,
+  createSession,
+  assignDeliveryCourier,
+  getDeliveryAssignment,
+  listDeliveryAssignments,
+  transitionDeliveryAssignment,
+  appendInventoryMovement,
 } = await import('../backend/lib/store-sqlite.js');
 
 try {
@@ -47,6 +55,18 @@ try {
   const orderId = synced[0].order_id;
   const db = getDatabaseForTests();
   testDb = db;
+  const c23Migration = db.prepare('SELECT version FROM schema_migrations WHERE version = 102').get();
+  assert.ok(c23Migration, 'C2.3 migration 102 must be applied');
+  const assignmentColumns = db.prepare('PRAGMA table_info(delivery_assignments)').all().map(column => column.name);
+  assert.ok(assignmentColumns.includes('batch_id'));
+  assert.ok(assignmentColumns.includes('proof_json'));
+  const assignmentIndexes = db.prepare("PRAGMA index_list('delivery_assignments')").all().map(index => index.name);
+  assert.ok(assignmentIndexes.includes('idx_delivery_assignments_active_parent'));
+  assert.ok(assignmentIndexes.includes('idx_delivery_assignments_active_batch'));
+  const batchForeignKey = db.prepare("PRAGMA foreign_key_list('delivery_assignments')").all()
+    .find(key => key.from === 'batch_id');
+  assert.equal(batchForeignKey?.table, 'fulfillment_batches',
+    'batch scope must reference the canonical Fulfillment batch table');
   const orderRow = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?')
     .get(chatId, orderId);
   const orderJson = JSON.parse(orderRow.order_json);
@@ -232,7 +252,218 @@ try {
   assert.equal(parentOnlyBalances.find(row => row.productId === 'batch-included-product')?.quantity, 9);
   assert.equal(parentOnlyBalances.find(row => row.productId === 'batch-display-product')?.quantity, 10);
 
-  console.log('C2.2 Fulfillment batch allocation, split quantity, retry, cancellation, parent DISPLAY_ONLY safety, domain boundaries and tenant isolation: PASS');
+
+  // C2.3 — the canonical Logistics assignment is scoped to one batch. Its
+  // terminal delivery writes exact batch-line Inventory movements atomically
+  // and leaves parent Fulfillment status/proof untouched.
+  const defaultLocation = db.prepare("SELECT id FROM locations WHERE organization_id = ? AND code = 'DEFAULT' AND status = 'active' LIMIT 1")
+    .get(String(tenant.organizationId));
+  assert.ok(defaultLocation?.id, 'C2.3 requires the tenant default active Inventory location');
+  const thirdParent = await getOrderFulfillment(chatId, orderId);
+  db.prepare('UPDATE fulfillments SET location_id = ? WHERE id = ? AND organization_id = ?')
+    .run(String(defaultLocation.id), String(thirdParent.id), String(tenant.organizationId));
+  db.prepare('UPDATE fulfillment_batches SET location_id = ? WHERE id = ? AND organization_id = ?')
+    .run(String(defaultLocation.id), String(third.batch.id), String(tenant.organizationId));
+  db.prepare('UPDATE fulfillment_batches SET location_id = ? WHERE id = ? AND organization_id = ?')
+    .run(String(defaultLocation.id), String(second.batch.id), String(tenant.organizationId));
+
+  const dispatcher = await getOrCreateUserByTelegram('c23-dispatcher-' + Date.now(), 'C2.3 Dispatcher');
+  await ensureMembership(dispatcher.id, chatId, 'owner');
+  const dispatcherSession = await createSession({ userId: dispatcher.id, chatId, deviceName: 'C2.3 dispatcher regression' });
+  const dispatcherActor = {
+    ...dispatcherSession, userId: String(dispatcher.id), role: 'owner', roles: ['owner'],
+    organizationId: String(tenant.organizationId), chatId, locationId: String(defaultLocation.id),
+  };
+  const courier = await getOrCreateUserByTelegram('c23-courier-' + Date.now(), 'C2.3 Courier');
+  const courierMembership = await ensureMembership(courier.id, chatId, 'staff');
+  const courierNow = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO membership_roles (id,membership_id,role_id,status,scope_type,scope_id,source,created_at)
+    VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
+  `).run('c23-courier-role-' + courier.id, courierMembership.id, 'logistics_courier',
+    String(defaultLocation.id), courierNow);
+  const courierSession = await createSession({ userId: courier.id, chatId, deviceName: 'C2.3 courier regression' });
+  const courierActor = { ...courierSession, userId: String(courier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
+  const secondCourier = await getOrCreateUserByTelegram('c23-second-courier-' + Date.now(), 'C2.3 Second Courier');
+  const secondCourierMembership = await ensureMembership(secondCourier.id, chatId, 'staff');
+  db.prepare(`
+    INSERT INTO membership_roles (id,membership_id,role_id,status,scope_type,scope_id,source,created_at)
+    VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
+  `).run('c23-second-courier-role-' + secondCourier.id, secondCourierMembership.id, 'logistics_courier',
+    String(defaultLocation.id), courierNow);
+  const secondCourierSession = await createSession({ userId: secondCourier.id, chatId, deviceName: 'C2.3 second courier regression' });
+  const secondCourierActor = { ...secondCourierSession, userId: String(secondCourier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
+
+  const batchAssignment = await assignDeliveryCourier(chatId, orderId, courier.id, dispatcherActor, {
+    batchId: third.batch.id,
+    locationId: String(defaultLocation.id),
+    assignmentKey: 'c23-assign-third-batch',
+  });
+  assert.equal(batchAssignment.batch_id, third.batch.id);
+  assert.equal(batchAssignment.status, 'ASSIGNED');
+  const assignedBatchProjection = (await getOrderFulfillmentBatches(chatId, orderId))
+    .find(batch => batch.id === third.batch.id);
+  assert.equal(assignedBatchProjection.logisticsAssignment.status, 'ASSIGNED',
+    'batch allocation reads must project the canonical Logistics state without duplicating it');
+  const secondBatchAssignment = await assignDeliveryCourier(chatId, orderId, secondCourier.id, dispatcherActor, {
+    batchId: second.batch.id,
+    locationId: String(defaultLocation.id),
+    assignmentKey: 'c23-assign-second-batch',
+  });
+  assert.equal(secondBatchAssignment.batch_id, second.batch.id);
+  assert.notEqual(secondBatchAssignment.id, batchAssignment.id,
+    'two batches under one parent Fulfillment must support independent courier assignments');
+  const secondBatchRead = await getDeliveryAssignment(chatId, orderId, secondCourierActor, { batchId: second.batch.id });
+  assert.equal(secondBatchRead.courier_user_id, String(secondCourier.id));
+  const failedSecondBatch = await transitionDeliveryAssignment(chatId, orderId, 'FAILED', dispatcherActor, {
+    batchId: second.batch.id, expectedVersion: 1, idempotencyKey: 'c23-fail-second-batch',
+    reason: 'Courier vehicle unavailable',
+  });
+  assert.equal(failedSecondBatch.status, 'FAILED');
+  const recoveryCourier = await getOrCreateUserByTelegram('c23-recovery-courier-' + Date.now(), 'C2.3 Recovery Courier');
+  const recoveryMembership = await ensureMembership(recoveryCourier.id, chatId, 'staff');
+  db.prepare(`
+    INSERT INTO membership_roles (id,membership_id,role_id,status,scope_type,scope_id,source,created_at)
+    VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
+  `).run('c23-recovery-courier-role-' + recoveryCourier.id, recoveryMembership.id, 'logistics_courier',
+    String(defaultLocation.id), courierNow);
+  const recoveryAssignment = await transitionDeliveryAssignment(chatId, orderId, 'REASSIGN_EXCEPTION', dispatcherActor, {
+    batchId: second.batch.id, expectedVersion: 2, courierUserId: recoveryCourier.id,
+    idempotencyKey: 'c23-recover-second-batch', reason: 'Reassign after failed dispatch',
+  });
+  assert.equal(recoveryAssignment.status, 'ASSIGNED');
+  assert.equal(recoveryAssignment.batch_id, second.batch.id);
+  assert.equal(recoveryAssignment.courier_user_id, String(recoveryCourier.id));
+  assert.equal(await getDeliveryAssignment(chatId, orderId), null,
+    'legacy parent read must not return a batch assignment');
+  const scopedRead = await getDeliveryAssignment(chatId, orderId, courierActor, { batchId: third.batch.id });
+  assert.equal(scopedRead.id, batchAssignment.id);
+  assert.equal(scopedRead.batch_id, third.batch.id);
+  assert.equal((await listDeliveryAssignments(chatId, courierActor)).length, 0,
+    'legacy parent workload must not mix batch assignments');
+  assert.equal((await listDeliveryAssignments(chatId, courierActor, { batchId: third.batch.id })).length, 1,
+    'batch workload must be explicitly scoped to the requested batch');
+
+  const acceptedBatch = await transitionDeliveryAssignment(chatId, orderId, 'ACCEPTED', courierActor, {
+    batchId: third.batch.id, expectedVersion: 1, idempotencyKey: 'c23-accept-third-batch',
+  });
+  assert.equal(acceptedBatch.status, 'ACCEPTED');
+  await assert.rejects(
+    transitionDeliveryAssignment(chatId, orderId, 'OUT_FOR_DELIVERY', courierActor, {
+      batchId: third.batch.id, expectedVersion: 1, idempotencyKey: 'c23-stale-third-batch',
+    }),
+    error => error.code === 'DELIVERY_ASSIGNMENT_VERSION_CONFLICT',
+    'batch assignment transitions must reject stale expected versions',
+  );
+  const outboundBatch = await transitionDeliveryAssignment(chatId, orderId, 'OUT_FOR_DELIVERY', courierActor, {
+    batchId: third.batch.id, expectedVersion: 2, idempotencyKey: 'c23-outbound-third-batch',
+  });
+  assert.equal(outboundBatch.status, 'OUT_FOR_DELIVERY');
+
+  // Simulate a concurrent stock-consuming command. A failed delivery must
+  // roll back its proof/status update and leave no partial batch movements.
+  const batchLocationBalance = Number(db.prepare(`
+    SELECT COALESCE(SUM(quantity), 0) AS quantity FROM inventory_movements
+    WHERE organization_id = ? AND location_id = ? AND product_id = ?
+  `).get(String(tenant.organizationId), String(defaultLocation.id), 'batch-product-kg')?.quantity || 0);
+  assert.ok(batchLocationBalance > 2.25, 'batch Inventory location must initially cover the allocated quantity');
+  const temporaryShortageQuantity = batchLocationBalance - 1;
+  await appendInventoryMovement(chatId, {
+    eventId: 'c23-temporary-stock-shortage',
+    productId: 'batch-product-kg',
+    quantity: -temporaryShortageQuantity,
+    movementType: 'SALE',
+    locationId: String(defaultLocation.id),
+    referenceType: 'test',
+    referenceId: 'c23-stock-shortage',
+    reason: 'C2.3 shortage regression fixture',
+  });
+  await assert.rejects(
+    transitionDeliveryAssignment(chatId, orderId, 'DELIVERED', courierActor, {
+      batchId: third.batch.id, expectedVersion: 3, idempotencyKey: 'c23-deliver-third-batch',
+      proof: { type: 'photo', reference: 'test-proof://c23-batch-delivery' },
+    }),
+    error => error.code === 'FULFILLMENT_BATCH_INVENTORY_INSUFFICIENT',
+    'batch delivery must fail closed when canonical Inventory is insufficient',
+  );
+  const afterShortage = await getDeliveryAssignment(chatId, orderId, courierActor, { batchId: third.batch.id });
+  assert.equal(afterShortage.status, 'OUT_FOR_DELIVERY',
+    'failed Inventory consequence must roll back the Logistics terminal transition');
+  assert.equal(afterShortage.proof_json, null,
+    'failed Inventory consequence must not persist batch delivery proof');
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM inventory_movements WHERE reference_type = 'fulfillment_batch' AND reference_id = ?")
+    .get(third.batch.id).count, 0,
+  'failed batch delivery must not leave partial Inventory movements');
+
+  await appendInventoryMovement(chatId, {
+    eventId: 'c23-restore-stock-after-shortage',
+    productId: 'batch-product-kg',
+    quantity: temporaryShortageQuantity,
+    movementType: 'RETURN',
+    locationId: String(defaultLocation.id),
+    referenceType: 'test',
+    referenceId: 'c23-stock-shortage',
+    reason: 'C2.3 shortage regression recovery',
+  });
+  const deliveredBatch = await transitionDeliveryAssignment(chatId, orderId, 'DELIVERED', courierActor, {
+    batchId: third.batch.id, expectedVersion: 3, idempotencyKey: 'c23-deliver-third-batch',
+    proof: { type: 'photo', reference: 'test-proof://c23-batch-delivery' },
+  });
+  assert.equal(deliveredBatch.status, 'DELIVERED');
+  assert.ok(deliveredBatch.proof_json);
+  const deliveredBatchProjection = (await getOrderFulfillmentBatches(chatId, orderId))
+    .find(batch => batch.id === third.batch.id);
+  assert.equal(deliveredBatchProjection.status, 'OPEN',
+    'allocation state remains owned by Fulfillment Batch and is not overwritten by Logistics');
+  assert.equal(deliveredBatchProjection.logisticsAssignment.status, 'DELIVERED',
+    'terminal delivery is projected from the canonical Logistics assignment');
+  const batchMovements = db.prepare(`
+    SELECT event_id, product_id, quantity, reference_type, reference_id, metadata_json
+    FROM inventory_movements
+    WHERE reference_type = 'fulfillment_batch' AND reference_id = ?
+  `).all(third.batch.id);
+  assert.equal(batchMovements.length, 1);
+  assert.equal(batchMovements[0].event_id, `fulfillment-batch-sale:${third.batch.id}:${third.batch.lines[0].id}`);
+  assert.equal(batchMovements[0].product_id, 'batch-product-kg');
+  assert.equal(Number(batchMovements[0].quantity), -2.25);
+  const movementMetadata = JSON.parse(batchMovements[0].metadata_json);
+  assert.equal(movementMetadata.batchId, third.batch.id);
+  assert.equal(movementMetadata.batchLineId, third.batch.lines[0].id);
+  assert.equal(movementMetadata.orderLineId, productLine.order_line_id);
+  assert.equal(movementMetadata.unitCode, 'kg',
+    'Inventory movement metadata must preserve the verified Catalog unit');
+
+  const deliveredReplay = await transitionDeliveryAssignment(chatId, orderId, 'DELIVERED', courierActor, {
+    batchId: third.batch.id, expectedVersion: 3, idempotencyKey: 'c23-deliver-third-batch',
+    proof: { type: 'photo', reference: 'test-proof://c23-batch-delivery' },
+  });
+  const terminalBatchRead = await getDeliveryAssignment(chatId, orderId, courierActor, {
+    batchId: third.batch.id, includeTerminal: true,
+  });
+  assert.equal(terminalBatchRead.status, 'DELIVERED',
+    'batch-scoped operator read must retain terminal Logistics state');
+  assert.equal(deliveredReplay.id, deliveredBatch.id,
+    'a lost delivery response must replay the original batch assignment');
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM inventory_movements WHERE reference_type = 'fulfillment_batch' AND reference_id = ?")
+    .get(third.batch.id).count, 1,
+  'delivery replay must not duplicate batch-line Inventory movements');
+  const parentAfterBatchDelivery = await getOrderFulfillment(chatId, orderId);
+  assert.equal(parentAfterBatchDelivery.status, 'pending',
+    'batch delivery must not advance parent Fulfillment status');
+  assert.equal(parentAfterBatchDelivery.proof, null,
+    'batch proof must not be written into parent Fulfillment proof');
+  await assert.rejects(
+    cancelFulfillmentBatch(chatId, orderId, third.batch.id, {
+      idempotencyKey: 'c23-cancel-after-logistics-commitment', expectedVersion: 1,
+    }),
+    error => error.code === 'FULFILLMENT_BATCH_LOGISTICS_COMMITTED',
+    'a batch allocation cannot be released after Logistics has taken responsibility',
+  );
+  const c23Balances = await getInventoryBalances(chatId);
+  assert.equal(c23Balances.find(row => row.productId === 'batch-product-kg')?.quantity, 45.75,
+    'batch delivery deducts only the exact immutable batch allocation');
+
+  console.log('C2.2/C2.3 Fulfillment batch allocation, scoped Logistics execution, Inventory atomicity, parent isolation and tenant boundaries: PASS');
 } finally {
   if (testDb) testDb.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
