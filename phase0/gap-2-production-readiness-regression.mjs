@@ -32,11 +32,14 @@ assert.ok(deliveryLifecycleCiAliases.some(script => ci.includes('npm run ' + scr
   'CI must execute the shared delivery lifecycle/exception regression through one supported alias');
 
 const migrations = [...store.matchAll(/if \(!applied\.includes\((\d+)\)\)/g)].map(m => Number(m[1]));
-assert.equal(Math.max(...migrations), 96, 'latest migration must remain explicit');
-for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96]) {
+assert.equal(Math.max(...migrations), 103, 'latest migration must remain explicit');
+for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 103]) {
   assert.ok(migrations.includes(version), 'missing explicit migration ' + version);
 }
 const migrationPosition = version => store.indexOf(`if (!applied.includes(${version}))`);
+assert.ok(migrationPosition(103) > migrationPosition(96), 'provider transaction ownership migration 103 must follow the currently present migration head');
+assert.match(store, /if \\(!applied\\.includes\\(103\\)\\)[\\s\\S]*?CREATE TABLE IF NOT EXISTS payment_provider_transaction_ownership[\\s\\S]*?CREATE TABLE IF NOT EXISTS payment_status_observation_conflicts[\\s\\S]*?payment_transaction_ownership_backfill[\\s\\S]*?DROP INDEX IF EXISTS idx_payment_evidence_org_provider_transaction[\\s\\S]*?DROP INDEX IF EXISTS uq_payment_verifications_provider_transaction/,
+  'migration 103 must backfill and verify canonical ownership before dropping observation-level unique indexes');
 assert.ok(migrationPosition(45) >= 0, 'payment_evidence creation migration must remain explicit');
 for (const version of [61, 62, 63, 64, 65, 66]) {
   assert.ok(migrationPosition(version) > migrationPosition(45),
