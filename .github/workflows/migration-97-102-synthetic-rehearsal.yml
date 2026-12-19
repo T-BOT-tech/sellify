@@ -2,7 +2,7 @@ name: Track B Synthetic Migration Rehearsal
 
 on:
   pull_request:
-    branches: [main]
+    branches: [batch3/fulfillment-batch-execution-c23-20261219]
     paths:
       - 'backend/lib/store-sqlite.js'
       - 'backend/server.js'
