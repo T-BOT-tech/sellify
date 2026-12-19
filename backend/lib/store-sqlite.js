@@ -12987,7 +12987,7 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
   }
 
   const rows = db.prepare(`
-    SELECT b.*, o.id AS order_id, o.order_json, o.chat_id,
+    SELECT b.*, o.server_order_id AS order_id, o.order_json, o.chat_id,
            f.fulfillment_type, f.status AS fulfillment_status,
            f.destination_json, f.scheduled_at, f.tracking_reference
     FROM fulfillment_batches b
@@ -13033,9 +13033,9 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
     FROM delivery_assignments da
     LEFT JOIN users u ON u.id = da.courier_user_id
     WHERE da.organization_id = ? AND da.batch_id IN (${batchPlaceholders})
-    ORDER BY batch_id,
-      CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
-      updated_at DESC, assigned_at DESC, id DESC
+    ORDER BY da.batch_id,
+      CASE WHEN da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+      da.updated_at DESC, da.assigned_at DESC, da.id DESC
   `).all(organizationId, ...batchIds);
   for (const assignment of assignmentRows) {
     const id = String(assignment.batch_id);
