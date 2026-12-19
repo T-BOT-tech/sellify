@@ -3934,14 +3934,27 @@ async function handleOrderFulfillmentBatches(req, res, chatId, serverOrderId, ba
   const session = await requireSession(req, chatId);
 
   if (req.method === 'GET' && !batchId) {
+    const sessionLocation = session.locationId
+      ? await getOrganizationLocation(chatId, session.locationId) : null;
+    if (session.locationId && !sessionLocation) {
+      throw Object.assign(new Error('Session location does not belong to this organization'), {
+        statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+      });
+    }
     await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:view', {
-      location: session.locationId || null,
+      location: sessionLocation,
       deniedMessage: 'Fulfillment view permission required',
     });
     const parent = await getOrderFulfillment(chatId, serverOrderId);
     if (parent?.locationId && String(parent.locationId) !== String(session.locationId || '')) {
+      const parentLocation = await getOrganizationLocation(chatId, parent.locationId);
+      if (!parentLocation) {
+        throw Object.assign(new Error('Fulfillment location does not belong to this organization'), {
+          statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+        });
+      }
       await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:view', {
-        location: parent.locationId,
+        location: parentLocation,
         deniedMessage: 'Fulfillment view permission required for this location',
       });
     }
@@ -3953,8 +3966,14 @@ async function handleOrderFulfillmentBatches(req, res, chatId, serverOrderId, ba
     const body = await readBody(req);
     const parent = await getOrderFulfillment(chatId, serverOrderId);
     const locationId = parent?.locationId || body.locationId || body.location_id || session.locationId || null;
+    const authLocation = locationId ? await getOrganizationLocation(chatId, locationId) : null;
+    if (locationId && !authLocation) {
+      throw Object.assign(new Error('Fulfillment location does not belong to this organization'), {
+        statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+      });
+    }
     await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:update', {
-      location: locationId,
+      location: authLocation,
       deniedMessage: 'Fulfillment update permission required',
     });
     const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
