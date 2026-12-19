@@ -42,9 +42,9 @@ const batchProjection = buildLogisticsOperationalWorkspaceProjection({
   ],
   batches: [
     {
-      id: 'batch-delivered', serverOrderId: 'server-batched-order', organizationId: 'org-1', status: 'OPEN',
+      id: 'batch-delivered', serverOrderId: 'server-batched-order', fulfillmentId: 'fulfillment-batched', organizationId: 'org-1', status: 'OPEN',
       fulfillmentType: 'delivery', executionStatus: 'DELIVERED', locationId: 'loc-1',
-      lines: [{ id: 'batch-line-1', orderLineId: 'line-1', catalogItemId: 'product-1', itemName: 'Accepted Product', allocatedQuantity: '2.25', orderedQuantity: '5.25', orderedUnit: 'kg', quantityPrecision: 2, unitCode: 'kg', inventoryMovements: [{ eventId: 'fulfillment-batch-sale:batch-delivered:batch-line-1', organizationId: 'org-1', productId: 'product-1', locationId: 'loc-1', quantity: -2.25, movementType: 'SALE', referenceType: 'fulfillment_batch', referenceId: 'batch-delivered', metadata: { batchId: 'batch-delivered', batchLineId: 'batch-line-1', orderLineId: 'line-1', logisticsAssignmentId: 'batch-assignment', allocatedQuantity: '2.25', quantityPrecision: 2 } }] }],
+      lines: [{ id: 'batch-line-1', orderLineId: 'line-1', catalogItemId: 'product-1', itemName: 'Accepted Product', allocatedQuantity: '2.25', orderedQuantity: '5.25', orderedUnit: 'kg', quantityPrecision: 2, unitCode: 'kg', inventoryMovements: [{ eventId: 'fulfillment-batch-sale:batch-delivered:batch-line-1', organizationId: 'org-1', productId: 'product-1', locationId: 'loc-1', quantity: -2.25, movementType: 'SALE', referenceType: 'fulfillment_batch', referenceId: 'batch-delivered', metadata: { orderId: 'server-batched-order', fulfillmentId: 'fulfillment-batched', batchId: 'batch-delivered', batchLineId: 'batch-line-1', orderLineId: 'line-1', logisticsAssignmentId: 'batch-assignment', logisticsCommandKey: 'cmd-batch-delivered', allocatedQuantity: '2.25', quantityPrecision: 2, unitCode: 'kg' } }] }],
       logisticsAssignment: { assignmentId: 'batch-assignment', courierUserId: 'courier-batch', status: 'DELIVERED', version: 3, proof: { type: 'photo', reference: 'proof://batch-delivered' } },
       order: { id: 'local-batched-order', customerName: 'Buyer' },
     },
