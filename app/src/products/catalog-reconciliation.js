@@ -80,7 +80,7 @@ export function applyCatalogConflictResolutions(result, resolutions = {}) {
   const products = new Map(result.products.map(product => [product.id, clone(product)])); const unresolved = [];
   for (const item of result.conflicts) {
     const choice = resolutions[item.conflictId];
-    if (!choice || !item.allowedResolutions.includes(choice) || choice === 'refresh-inventory') { unresolved.push(item); continue; }
+    if (!choice || !item.allowedResolutions.includes(choice)) { unresolved.push(item); continue; }
     if (item.field === '$product') {
       if (choice === 'delete') products.delete(item.productId);
       else { const selected = choice === 'local' ? item.local : item.remote; if (selected) products.set(item.productId, clone(selected)); else products.delete(item.productId); }
