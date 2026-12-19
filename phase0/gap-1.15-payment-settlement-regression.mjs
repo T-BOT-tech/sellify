@@ -215,6 +215,115 @@ test('GAP-1.15 prevents invalid fees and settlement gross above payment', async 
   }), /Settlement gross cannot exceed payment amount/);
 });
 
+
+test('GAP-1.15 settlement money remains integer minor units with exact fee reconciliation', async () => {
+  const base = await setup();
+  const pc = core();
+  const created = await pc.createSettlement({
+    ...base,
+    idempotencyKey: 'settlement-minor-unit-exact',
+    grossAmountMinor: 10001,
+    providerFeeMinor: 251,
+    sellifyFeeMinor: 351,
+    currency: 'ETB',
+  });
+  const settlement = created.settlement;
+  assert.equal(settlement.grossAmountMinor, 10001);
+  assert.equal(settlement.providerFeeMinor, 251);
+  assert.equal(settlement.sellifyFeeMinor, 351);
+  assert.equal(settlement.netAmountMinor, 9399);
+  assert.ok([
+    settlement.grossAmountMinor,
+    settlement.providerFeeMinor,
+    settlement.sellifyFeeMinor,
+    settlement.netAmountMinor,
+  ].every(Number.isInteger));
+  assert.equal(
+    settlement.grossAmountMinor,
+    settlement.providerFeeMinor + settlement.sellifyFeeMinor + settlement.netAmountMinor,
+  );
+
+  await assert.rejects(() => pc.createSettlement({
+    ...base,
+    idempotencyKey: 'settlement-fractional-minor-unit',
+    grossAmountMinor: 10000.5,
+    providerFeeMinor: 250,
+    sellifyFeeMinor: 350,
+    currency: 'ETB',
+  }), error => error?.code === 'INVALID_SETTLEMENT_AMOUNTS');
+});
+
+test('GAP-1.15 dispute hold and reversal retain append-only audit lineage without financial effects', async () => {
+  const base = await setup();
+  const pc = core();
+  const db = store.getDatabaseForTests();
+  const beforePayment = await store.getPayment(base.chatId, base.paymentId);
+  const beforeLedger = await store.listPaymentLedger(base.chatId, base.paymentId);
+  const created = await pc.createSettlement({
+    ...base,
+    idempotencyKey: 'settlement-dispute-reversal-lineage',
+    grossAmountMinor: 10000,
+    providerFeeMinor: 250,
+    sellifyFeeMinor: 350,
+    currency: 'ETB',
+    reason: 'Settlement awaiting operational review',
+  });
+
+  const held = await pc.finalizeSettlement({
+    ...base,
+    settlementId: created.settlement.id,
+    status: 'HELD',
+    reason: 'Dispute hold: beneficiary amount requires review',
+    actor: { userId: 'gap1-15-dispute-reviewer' },
+  });
+  assert.equal(held.settlement.status, 'HELD');
+  assert.equal(held.financialEffect, false);
+  assert.equal(held.paymentStateMutated, false);
+
+  await assert.rejects(() => pc.finalizeSettlement({
+    ...base,
+    settlementId: created.settlement.id,
+    status: 'DISPUTED',
+    reason: 'Dispute is an evidence/review condition, not a persisted settlement status',
+  }), error => error?.code === 'INVALID_SETTLEMENT_STATUS');
+
+  const reversed = await pc.finalizeSettlement({
+    ...base,
+    settlementId: created.settlement.id,
+    status: 'REVERSED',
+    reason: 'Internal settlement allocation reversed after review',
+    actor: { userId: 'gap1-15-reversal-reviewer' },
+  });
+  assert.equal(reversed.settlement.status, 'REVERSED');
+  assert.equal(reversed.financialEffect, false);
+  assert.equal(reversed.paymentStateMutated, false);
+
+  const events = db.prepare(`
+    SELECT id, action, entity_type, entity_id, metadata_json
+    FROM audit_events
+    WHERE entity_type = 'payment_settlement' AND entity_id = ?
+    ORDER BY id ASC
+  `).all(created.settlement.id);
+  assert.deepEqual(events.map(event => event.action), [
+    'payment.settlement.requested',
+    'payment.settlement.held',
+    'payment.settlement.reversed',
+  ]);
+  assert.ok(events.every(event => event.entity_id === created.settlement.id));
+  assert.ok(events.every(event => event.entity_type === 'payment_settlement'));
+
+  assert.throws(() => db.prepare('UPDATE audit_events SET action = ? WHERE id = ?')
+    .run('payment.settlement.dispute.rewritten', events[1].id), /append-only/);
+  assert.throws(() => db.prepare('DELETE FROM audit_events WHERE id = ?')
+    .run(events[1].id), /append-only/);
+
+  const afterPayment = await store.getPayment(base.chatId, base.paymentId);
+  const afterLedger = await store.listPaymentLedger(base.chatId, base.paymentId);
+  assert.equal(afterPayment.state, beforePayment.state);
+  assert.deepEqual(afterLedger, beforeLedger);
+  assert.equal((await store.listPaymentSettlements(base.chatId, base.paymentId)).length, 1);
+});
+
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
