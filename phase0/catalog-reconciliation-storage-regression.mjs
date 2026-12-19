@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 
 const memory = new Map();
-globalThis.window = { __APP_CONFIG__: {} };
+globalThis.window = { __APP_CONFIG__: {}, matchMedia: () => ({ addEventListener() {} }) };
+globalThis.document = {
+  documentElement: { style: { removeProperty() {}, setProperty() {} }, setAttribute() {} },
+  querySelector() { return null; },
+  createElement() { return { setAttribute() {}, style: {}, name: '' }; },
+  head: { appendChild() {} },
+};
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => '#fff' });
 globalThis.localStorage = {
   getItem(key) { return memory.has(key) ? memory.get(key) : null; },
   setItem(key, value) { memory.set(String(key), String(value)); },
