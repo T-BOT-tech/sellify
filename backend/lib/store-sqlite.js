@@ -14913,10 +14913,10 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
           statusCode: 409, code: 'ORDER_ORGANIZATION_MISMATCH',
         });
       }
-      // Replay an already-committed command before checking mutable batch or courier state.
-      // membership. A role revoked after the original success must not turn a
-      // safe retry into a different outcome. Tenant/order scope and fingerprint
-      // are still revalidated before replay.
+      // Replay an already-committed command before checking mutable batch
+      // or courier state. A role revoked after the original success must not
+      // turn a safe retry into a different outcome. Tenant/order scope and the
+      // command fingerprint are still revalidated before replay.
       const existingCommand = db.prepare(`
         SELECT * FROM delivery_assignment_commands
         WHERE organization_id = ? AND command_key = ?
@@ -15000,6 +15000,10 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       const newId = crypto.randomUUID();
       db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,fulfillment_batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(newId, exception.fulfillment_id, batchId, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
       const result = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(newId);
+      if (batchId) {
+        db.prepare('UPDATE fulfillment_batches SET version = version + 1, updated_by_user_id = ?, updated_at = ? WHERE id = ? AND organization_id = ?')
+          .run(actor?.userId || null, now, batchId, organizationId);
+      }
       audit(String(chatId), 'delivery.assignment.exception_resolved', 'delivery_assignment', newId, { orderId: String(serverOrderId), fulfillmentBatchId: batchId, previousAssignmentId: exception.id, previousStatus: exception.status, previousCourierUserId: String(exception.courier_user_id), courierUserId: targetCourierId, commandKey, resolutionReason: exceptionReason }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
       db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, newId, now);
