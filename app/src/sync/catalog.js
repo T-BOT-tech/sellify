@@ -137,7 +137,9 @@ export async function syncCatalog() {
     }
     setCatalogVersion(confirmedVersion);
     if (!(await markCatalogSynced())) {
-      throw new Error('Could not clear the pending catalog snapshot; pending sync state was retained.');
+      setProducts(previousProducts);
+      await saveJSONAsync(STORAGE_KEYS.products, previousProducts);
+      return;
     }
     renderAll();
     return t('catalogSyncedMsg');
