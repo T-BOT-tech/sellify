@@ -10,6 +10,8 @@ process.env.SELLIFY_DB_PATH = path.join(dataDir, 'sellify.sqlite');
 const {
   getOrCreateTenant,
   saveQueuedOrders,
+  getOrders,
+  createServiceBooking,
   saveCatalog,
   getOrderFulfillment,
   appendInventoryMovement,
@@ -36,15 +38,60 @@ const normalizedCatalog = await (await import('../backend/lib/store-sqlite.js'))
 assert.equal(normalizedCatalog.products.find(item => item.id === 'service-type-alias')?.item_type, 'service',
   'legacy type alias must normalize into canonical item_type');
 await appendInventoryMovement(chatId, { productId: 'product-1', quantity: 5, movementType: 'PURCHASE', eventId: 'fux42-opening-purchase' });
-const syncResult = await saveQueuedOrders(chatId, [{
+const queuedOrderInput = {
   id: 'local-fux42-1',
-  items: [{ item_id: 'product-1', name: 'Test item', qty: 1, price: 500 }],
+  items: [
+    { item_id: 'product-1', name: 'Test item', qty: 1, price: 500, item_type: 'service', type: 'service' },
+    { item_id: 'service-type-alias', name: 'Legacy type service', qty: 1, price: 700, item_type: 'product', type: 'product' },
+  ],
   fulfillment_type: 'delivery',
   delivery_address: 'Jimma',
   scheduled_time: '2026-09-24T12:00:00Z',
-}]);
+};
+const syncResult = await saveQueuedOrders(chatId, [queuedOrderInput]);
 assert.equal(syncResult[0].status, 'synced');
 const orderId = syncResult[0].order_id;
+const canonicalSellerOrder = (await getOrders(chatId)).find(order => order.server_order_id === orderId);
+assert.ok(canonicalSellerOrder?.items?.[0]?.order_line_id,
+  'server-synced seller Order lines must receive immutable server-owned identities');
+const productLine = canonicalSellerOrder.items.find(item => item.item_id === 'product-1');
+const serviceLine = canonicalSellerOrder.items.find(item => item.item_id === 'service-type-alias');
+assert.equal(productLine.catalog_item_type, 'product',
+  'server must snapshot canonical Product type even when a client labels the line as Service');
+assert.equal(serviceLine.catalog_item_type, 'service',
+  'server must snapshot canonical Service type even when a client labels the line as Product');
+await assert.rejects(
+  createServiceBooking(chatId, orderId, {
+    idempotency_key: 'fux42-product-line-booking',
+    service_item_id: 'product-1',
+    order_line_id: productLine.order_line_id,
+    requested_start: '2027-02-01T09:00:00Z',
+    requested_end: '2027-02-01T10:00:00Z',
+    appointment_mode: 'ON_SITE',
+  }, null),
+  error => error.code === 'SERVICE_BOOKING_ORDER_LINE_INVALID',
+  'a client-supplied item_type must not turn a canonical Product into a bookable Service',
+);
+const posServiceBooking = await createServiceBooking(chatId, orderId, {
+  idempotency_key: 'fux42-service-line-booking',
+  service_item_id: 'service-type-alias',
+  order_line_id: serviceLine.order_line_id,
+  requested_start: '2027-02-02T09:00:00Z',
+  requested_end: '2027-02-02T10:00:00Z',
+  appointment_mode: 'ON_SITE',
+}, null);
+assert.equal(posServiceBooking.booking.order_line_id, serviceLine.order_line_id,
+  'a canonical Service line in a normal seller Order must retain exact booking traceability');
+const initialOrderLineIds = canonicalSellerOrder.items.map(item => item.order_line_id);
+assert.equal(new Set(initialOrderLineIds).size, initialOrderLineIds.length,
+  'every canonical seller Order line must have a distinct identity');
+const syncRetry = await saveQueuedOrders(chatId, [queuedOrderInput]);
+assert.equal(syncRetry[0].status, 'synced');
+assert.equal(syncRetry[0].order_id, orderId,
+  'retrying the same local Order must recover the same canonical Order');
+const retriedSellerOrder = (await getOrders(chatId)).find(order => order.server_order_id === orderId);
+assert.deepEqual(retriedSellerOrder.items.map(item => item.order_line_id), initialOrderLineIds,
+  'idempotent Order sync must preserve server-assigned Order-line identities');
 
 let fulfillment = await getOrderFulfillment(chatId, orderId);
 assert.equal(fulfillment, null);

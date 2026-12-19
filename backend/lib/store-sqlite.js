@@ -4206,6 +4206,24 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(97, nowIso());
   }
 
+  // Batch C — preserve the exact immutable Commerce Order line that a
+  // Service Booking request fulfills. Existing bookings remain readable with
+  // a NULL line reference; new commands resolve a unique legacy line or
+  // require an explicit line ID when the same service appears more than once.
+  if (!applied.includes(98)) {
+    const bookingColumns = new Set(
+      db.prepare('PRAGMA table_info(service_bookings)').all().map(column => String(column.name)),
+    );
+    if (!bookingColumns.has('order_line_id')) {
+      db.exec('ALTER TABLE service_bookings ADD COLUMN order_line_id TEXT');
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_service_bookings_order_line
+        ON service_bookings (organization_id, chat_id, server_order_id, order_line_id);
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(98, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -7069,6 +7087,7 @@ export async function createOrderFromAcceptedQuote(chatId, quoteId, input = {}, 
       offering_version_id: item.offeringVersionId || null,
       offering_version_number: item.offeringVersionNumber ?? null,
       offering_component_key: item.offeringComponentKey || null,
+      order_line_id: String(item.id),
       offering_name_snapshot: String(item.offeringName || ''),
       offering_description_snapshot: String(item.offeringDescription || ''),
     }));
@@ -8373,6 +8392,7 @@ function serviceBookingFromRow(row) {
   return {
     id: String(row.id), organization_id: String(row.organization_id),
     order_id: String(row.server_order_id), service_item_id: String(row.service_item_id),
+    order_line_id: row.order_line_id == null ? null : String(row.order_line_id),
     requested_start: String(row.requested_start), requested_end: String(row.requested_end),
     appointment_mode: String(row.appointment_mode), customer_note: row.customer_note ?? null,
     service_resource_id: row.service_resource_id || null,
@@ -8795,6 +8815,8 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
   assertServiceBookingAuthorityBoundary(input);
   const orderId = String(serverOrderId || '').trim();
   const serviceItemId = bookingRequiredText(input.service_item_id ?? input.serviceItemId, 'service_item_id');
+  const requestedOrderLineId = input.order_line_id == null && input.orderLineId == null
+    ? null : bookingRequiredText(input.order_line_id ?? input.orderLineId, 'order_line_id', 160);
   const requestedStart = bookingTimestamp(input.requested_start ?? input.requestedStart, 'requested_start');
   const requestedEnd = bookingTimestamp(input.requested_end ?? input.requestedEnd, 'requested_end');
   if (Date.parse(requestedEnd) <= Date.parse(requestedStart)) throw Object.assign(new Error('requested_end must be later than requested_start'), { statusCode: 400, code: 'SERVICE_BOOKING_TIME_WINDOW_INVALID' });
@@ -8803,7 +8825,19 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
   const customerNote = input.customer_note == null && input.customerNote == null ? null : bookingRequiredText(input.customer_note ?? input.customerNote, 'customer_note', 500);
   const commandKey = String(input.idempotencyKey || input.idempotency_key || '').trim();
   if (!commandKey) throw Object.assign(new Error('Idempotency-Key is required'), { statusCode: 400, code: 'IDEMPOTENCY_KEY_REQUIRED' });
-  const fingerprint = crypto.createHash('sha256').update(JSON.stringify({order_id:orderId,service_item_id:serviceItemId,requested_start:requestedStart,requested_end:requestedEnd,appointment_mode:appointmentMode,customer_note:customerNote})).digest('hex');
+  // Preserve the original fingerprint shape when the caller omits an
+  // Order-line ID. Existing command rows created before migration 98 must
+  // remain replayable; an explicit line reference is fingerprinted.
+  const fingerprintPayload = {
+    order_id: orderId,
+    service_item_id: serviceItemId,
+    requested_start: requestedStart,
+    requested_end: requestedEnd,
+    appointment_mode: appointmentMode,
+    customer_note: customerNote,
+  };
+  if (requestedOrderLineId) fingerprintPayload.order_line_id = requestedOrderLineId;
+  const fingerprint = crypto.createHash('sha256').update(JSON.stringify(fingerprintPayload)).digest('hex');
   db.exec('BEGIN IMMEDIATE');
   try {
     const freshTenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(String(chatId));
@@ -8815,11 +8849,6 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
         chatId, organizationId, actor.buyerTelegramUserId, actor.marketplaceOrderId, orderId,
       );
     }
-    const order = orderFromRow(orderRow);
-    const lines = Array.isArray(order?.items) ? order.items : [];
-    if (!lines.some(item => String(item.item_id ?? item.product_id ?? item.id ?? '') === serviceItemId && String(item.item_type || '').toLowerCase() === 'service')) {
-      throw Object.assign(new Error('Booking must reference a service line on this canonical order'), { statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_INVALID' });
-    }
     const prior = db.prepare('SELECT * FROM service_booking_commands WHERE organization_id = ? AND command_key = ?').get(organizationId, commandKey);
     if (prior) {
       if (prior.command_type !== 'CREATE' || prior.command_fingerprint !== fingerprint) throw Object.assign(new Error('Idempotency key was reused for a different booking command'), { statusCode: 409, code: 'SERVICE_BOOKING_IDEMPOTENCY_CONFLICT' });
@@ -8827,12 +8856,57 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
       if (!replay) throw Object.assign(new Error('Booking replay state is missing'), { statusCode: 409, code: 'SERVICE_BOOKING_REPLAY_STATE_MISSING' });
       db.exec('COMMIT'); return { booking: serviceBookingFromRow(replay), replayed: true };
     }
+    const order = orderFromRow(orderRow);
+    const lines = Array.isArray(order?.items) ? order.items : [];
+    const matchingServiceLines = lines.filter(item =>
+      String(item.item_id ?? item.product_id ?? item.id ?? '') === serviceItemId
+      && String(item.catalog_item_type ?? item.item_type ?? item.type ?? '').toLowerCase() === 'service');
+    const actionableServiceLines = matchingServiceLines.filter(item =>
+      String(item.price_treatment ?? item.priceTreatment ?? 'CHARGEABLE').toUpperCase() !== 'DISPLAY_ONLY');
+    if (matchingServiceLines.length && !actionableServiceLines.length) {
+      throw Object.assign(new Error('Display-only service components cannot create operational bookings'), {
+        statusCode: 409, code: 'SERVICE_BOOKING_COMPONENT_NOT_ACTIONABLE',
+      });
+    }
+    let selectedServiceLine = null;
+    if (requestedOrderLineId) {
+      const exactMatches = actionableServiceLines.filter(item =>
+        String(item.order_line_id ?? item.id ?? item.item_id ?? item.product_id ?? '') === requestedOrderLineId);
+      if (exactMatches.length !== 1) {
+        throw Object.assign(new Error('Booking must reference one exact actionable service line on this canonical order'), {
+          statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_INVALID',
+        });
+      }
+      selectedServiceLine = exactMatches[0];
+    } else if (actionableServiceLines.length === 1) {
+      selectedServiceLine = actionableServiceLines[0];
+    } else if (actionableServiceLines.length > 1) {
+      throw Object.assign(new Error('An exact order_line_id is required when an Order contains multiple matching service lines'), {
+        statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_REQUIRED',
+      });
+    } else {
+      throw Object.assign(new Error('Booking must reference an actionable service line on this canonical order'), {
+        statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_INVALID',
+      });
+    }
+    const resolvedOrderLineId = String(
+      selectedServiceLine.order_line_id ?? selectedServiceLine.id
+        ?? selectedServiceLine.item_id ?? selectedServiceLine.product_id ?? serviceItemId,
+    ).trim();
     const id = crypto.randomUUID(), now = nowIso();
     db.prepare(`INSERT INTO service_bookings
-      (id,organization_id,chat_id,server_order_id,service_item_id,requested_start,requested_end,appointment_mode,customer_note,status,version,created_by,updated_by,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,'REQUESTED',1,?,?,?,?)`).run(id,organizationId,String(chatId),orderId,serviceItemId,requestedStart,requestedEnd,appointmentMode,customerNote,actor?.userId||null,actor?.userId||null,now,now);
+      (id,organization_id,chat_id,server_order_id,service_item_id,order_line_id,requested_start,requested_end,appointment_mode,customer_note,status,version,created_by,updated_by,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,'REQUESTED',1,?,?,?,?)`).run(
+      id, organizationId, String(chatId), orderId, serviceItemId, resolvedOrderLineId,
+      requestedStart, requestedEnd, appointmentMode, customerNote,
+      actor?.userId || null, actor?.userId || null, now, now,
+    );
     db.prepare(`INSERT INTO service_booking_commands (organization_id,command_key,booking_id,command_type,command_fingerprint,created_at) VALUES (?,?,?,'CREATE',?,?)`).run(organizationId,commandKey,id,fingerprint,now);
-    audit(String(chatId),'services.booking.requested','service_booking',id,{order_id:orderId,service_item_id:serviceItemId,requested_start:requestedStart,requested_end:requestedEnd,appointment_mode:appointmentMode,version:1},{organizationId,actorId:actor?.userId||null,deviceId:actor?.deviceId||null});
+    audit(String(chatId), 'services.booking.requested', 'service_booking', id, {
+      order_id: orderId, order_line_id: resolvedOrderLineId, service_item_id: serviceItemId,
+      requested_start: requestedStart, requested_end: requestedEnd,
+      appointment_mode: appointmentMode, version: 1,
+    }, { organizationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
     const created=db.prepare('SELECT * FROM service_bookings WHERE id = ?').get(id);
     db.exec('COMMIT'); return {booking:serviceBookingFromRow(created),replayed:false};
   } catch(error) { try { db.exec('ROLLBACK'); } catch {} throw error; }
@@ -14670,6 +14744,29 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
       }
       const serverOrderId = crypto.randomUUID();
       const pricingReview = assessQueuedOrderPricing(key, order, items, expectedCurrency, customerId);
+      // Assign immutable line identities only after the existing local-order
+      // idempotency lookup. A retry returns the persisted IDs instead of
+      // generating a second set; client-supplied IDs are never authoritative.
+      const canonicalOrderItems = items.map(item => {
+        const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
+        const catalogRow = productId
+          ? db.prepare(`
+              SELECT cp.product_json FROM catalog_products cp
+              LEFT JOIN catalog_product_identities cpi
+                ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+              WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+            `).get(key, productId)
+          : null;
+        const catalogItem = catalogRow ? normaliseProduct(parseJSON(catalogRow.product_json, {})) : null;
+        // Catalog owns product/service classification. Keep any legacy
+        // item_type payload for idempotency compatibility, but persist a
+        // server-derived catalog_item_type snapshot for operational consumers.
+        return {
+          ...item,
+          catalog_item_type: String(catalogItem?.item_type || 'unknown').toLowerCase(),
+          order_line_id: crypto.randomUUID(),
+        };
+      });
       const stored = {
         ...order,
         ...(customerId ? { customer_id: customerId } : {}),
@@ -14680,7 +14777,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
         pricing_review: pricingReview,
         is_marketplace: false,
         marketplace_order_id: null,
-        items,
+        items: canonicalOrderItems,
         total,
         currency: expectedCurrency,
         server_order_id: serverOrderId,

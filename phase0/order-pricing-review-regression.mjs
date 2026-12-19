@@ -20,6 +20,8 @@ try {
     { id: 'catalog-match', name: 'Catalog Match', price: 100, stock: 10 },
     { id: 'catalog-other', name: 'Catalog Other', price: 200, stock: 10 },
     { id: 'catalog-volume', name: 'Catalog Volume', price: 100, stock: 100, unit: 'kg', quantity_precision: 2 },
+    { id: 'service-unlisted', name: 'Unlisted Service', item_type: 'service', price: 350, marketplace_listed: false },
+    { id: 'legacy-service-line', name: 'Legacy Service Line', item_type: 'service', price: 50, marketplace_listed: false },
   ]);
 
   const businessCustomer = await store.upsertCustomer(tenant.chatId, {
