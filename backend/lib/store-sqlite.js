@@ -13410,6 +13410,176 @@ function applyCoreFulfillmentInventoryConsequence(chatId, fulfillmentRow, orderJ
   return movements;
 }
 
+function applyFulfillmentBatchInventoryConsequence(chatId, batchRow, fulfillmentRow, orderJson, actor = null) {
+  if (isCanonicalMarketplaceOrderRow({ is_marketplace: 0, marketplace_order_id: null })) {
+    // Kept as a no-op marker so this helper never infers Marketplace authority
+    // from a mutable client Order line.
+  }
+  const orderLines = Array.isArray(orderJson?.items) ? orderJson.items : [];
+  const linesById = new Map(orderLines.map(line => [String(line?.order_line_id || ''), line]));
+  const defaultLocation = db.prepare("SELECT id FROM locations WHERE organization_id = ? AND code = 'DEFAULT' LIMIT 1")
+    .get(String(batchRow.organization_id));
+  const locationId = String(batchRow.location_id || fulfillmentRow.location_id || defaultLocation?.id || '');
+  if (!locationId) throw Object.assign(new Error('Fulfillment batch Inventory location is required'), {
+    statusCode: 409, code: 'FULFILLMENT_INVENTORY_LOCATION_REQUIRED',
+  });
+  const movements = [];
+  const batchLines = db.prepare(`
+    SELECT * FROM fulfillment_batch_lines
+    WHERE batch_id = ? AND organization_id = ?
+    ORDER BY created_at, id
+  `).all(String(batchRow.id), String(batchRow.organization_id));
+  for (const line of batchLines) {
+    const orderLine = linesById.get(String(line.order_line_id));
+    if (!orderLine) throw Object.assign(new Error('Fulfillment batch line no longer resolves to its accepted Order line'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_ORDER_LINE_NOT_FOUND',
+      orderLineId: String(line.order_line_id),
+    });
+    if (String(orderLine.catalog_item_type || '').trim().toLowerCase() !== 'product') {
+      throw Object.assign(new Error('Only accepted physical Product lines can create batch Inventory movements'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_ORDER_LINE_TYPE_INVALID',
+        orderLineId: String(line.order_line_id),
+      });
+    }
+    const priceTreatment = String(orderLine.price_treatment ?? orderLine.priceTreatment ?? 'CHARGEABLE').trim().toUpperCase();
+    if (!['CHARGEABLE', 'INCLUDED'].includes(priceTreatment)) {
+      throw Object.assign(new Error('Batch Inventory consequence requires a chargeable or included physical Product line'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_PRICE_TREATMENT_INVALID',
+        orderLineId: String(line.order_line_id),
+      });
+    }
+    const productId = String(line.catalog_item_id || '').trim();
+    const acceptedProductId = String(orderLine.item_id ?? orderLine.product_id ?? orderLine.productId ?? orderLine.id ?? '').trim();
+    if (!productId || productId !== acceptedProductId) {
+      throw Object.assign(new Error('Fulfillment batch Catalog reference does not match its accepted Order line'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_CATALOG_REFERENCE_MISMATCH',
+        orderLineId: String(line.order_line_id),
+      });
+    }
+    const quantityUnits = Number(line.allocated_quantity_units);
+    const precision = Number(line.quantity_precision);
+    if (!Number.isSafeInteger(quantityUnits) || quantityUnits <= 0
+      || !Number.isInteger(precision) || precision < 0 || precision > 6) {
+      throw Object.assign(new Error('Fulfillment batch quantity snapshot is invalid'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_SNAPSHOT_INVALID',
+      });
+    }
+    const quantity = quantityUnitsToNumber(quantityUnits, precision);
+    const eventId = `fulfillment-batch-sale:${batchRow.id}:${line.id}`;
+    const existing = db.prepare('SELECT * FROM inventory_movements WHERE event_id = ?').get(eventId);
+    if (existing) {
+      const replayMatchesIntent = String(existing.organization_id) === String(batchRow.organization_id)
+        && String(existing.location_id) === locationId
+        && String(existing.product_id) === productId
+        && Number(existing.quantity) === -quantity
+        && String(existing.movement_type).toUpperCase() === 'SALE'
+        && String(existing.reference_type) === 'fulfillment_batch'
+        && String(existing.reference_id) === String(batchRow.id);
+      if (!replayMatchesIntent) {
+        throw Object.assign(new Error('Existing batch Inventory event conflicts with the accepted allocation'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_INVENTORY_REPLAY_CONFLICT',
+          batchId: String(batchRow.id), batchLineId: String(line.id),
+        });
+      }
+      movements.push(inventoryMovementFromRow(existing));
+      continue;
+    }
+    const product = db.prepare('SELECT product_id FROM catalog_products WHERE chat_id = ? AND product_id = ?')
+      .get(String(chatId), productId);
+    if (!product) throw Object.assign(new Error('Fulfillment batch Product not found'), {
+      statusCode: 409, code: 'FULFILLMENT_PRODUCT_NOT_FOUND', productId,
+    });
+    const balance = Number(db.prepare(`
+      SELECT COALESCE(SUM(quantity), 0) AS quantity
+      FROM inventory_movements
+      WHERE organization_id = ? AND location_id = ? AND product_id = ?
+    `).get(String(batchRow.organization_id), locationId, productId)?.quantity || 0);
+    if (balance < quantity) {
+      throw Object.assign(new Error('Insufficient Inventory for this Fulfillment batch allocation'), {
+        statusCode: 409, code: 'FULFILLMENT_INSUFFICIENT_INVENTORY',
+        productId, available: balance, requested: quantity,
+      });
+    }
+    const id = crypto.randomUUID();
+    const now = nowIso();
+    db.prepare(`
+      INSERT INTO inventory_movements
+        (id,event_id,organization_id,location_id,product_id,quantity,movement_type,
+         reference_type,reference_id,actor_id,device_id,occurred_at,reason,metadata_json,created_at)
+      VALUES (?,?,?,?,?,?,'SALE','fulfillment_batch',?,?,?,?,?,?,?)
+    `).run(
+      id, eventId, String(batchRow.organization_id), locationId, productId, -quantity,
+      String(batchRow.id), actor?.userId || null, actor?.deviceId || null, now,
+      'Fulfillment batch delivered allocation',
+      json({
+        orderId: String(batchRow.server_order_id),
+        fulfillmentId: String(batchRow.fulfillment_id),
+        batchId: String(batchRow.id),
+        batchLineId: String(line.id),
+        orderLineId: String(line.order_line_id),
+        quantityUnits: String(quantityUnits),
+        quantityPrecision: precision,
+        unitCode: String(line.unit_code || ''),
+      }),
+      now,
+    );
+    movements.push(inventoryMovementFromRow(db.prepare('SELECT * FROM inventory_movements WHERE id = ?').get(id)));
+  }
+  return movements;
+}
+
+function markParentFulfillmentDeliveredIfComplete(fulfillmentRow, orderJson, actor = null) {
+  if (!fulfillmentRow || String(fulfillmentRow.fulfillment_type) !== 'delivery') return false;
+  const expectedByLine = new Map();
+  for (const line of (Array.isArray(orderJson?.items) ? orderJson.items : [])) {
+    if (String(line?.catalog_item_type || '').trim().toLowerCase() !== 'product') continue;
+    const treatment = String(line?.price_treatment ?? line?.priceTreatment ?? 'CHARGEABLE').trim().toUpperCase();
+    if (treatment === 'DISPLAY_ONLY') continue;
+    if (!['CHARGEABLE', 'INCLUDED'].includes(treatment)) {
+      throw Object.assign(new Error('Order-line price treatment is not valid for batch completion'), {
+        statusCode: 409, code: 'FULFILLMENT_ORDER_LINE_PRICE_TREATMENT_INVALID',
+      });
+    }
+    const orderLineId = String(line?.order_line_id || '').trim();
+    if (!orderLineId) throw Object.assign(new Error('Accepted physical Order line is missing its identity'), {
+      statusCode: 409, code: 'ORDER_LINE_ID_REQUIRED',
+    });
+    const precision = Number(line.quantity_precision ?? line.quantityPrecision ?? 0);
+    const parsedUnits = parseQuantityUnits(String(line.qty ?? line.quantity ?? ''), precision, {
+      label: 'Accepted Order-line quantity',
+    });
+    const storedUnits = line.quantity_units ?? line.quantityUnits;
+    if (storedUnits != null && (!/^\d+$/.test(String(storedUnits)) || !Number.isSafeInteger(Number(storedUnits))
+      || Number(storedUnits) !== parsedUnits)) {
+      throw Object.assign(new Error('Accepted Order-line quantity units are inconsistent'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_ORDER_LINE_QUANTITY_SNAPSHOT_INVALID',
+      });
+    }
+    expectedByLine.set(orderLineId, parsedUnits);
+  }
+  if (expectedByLine.size === 0) return false;
+  for (const [orderLineId, expectedUnits] of expectedByLine) {
+    const deliveredUnits = Number(db.prepare(`
+      SELECT COALESCE(SUM(l.allocated_quantity_units), 0) AS quantity_units
+      FROM fulfillment_batch_lines l
+      JOIN fulfillment_batches b ON b.id = l.batch_id
+      JOIN delivery_assignments da ON da.fulfillment_batch_id = b.id AND da.status = 'DELIVERED'
+      WHERE l.organization_id = ? AND l.server_order_id = ? AND l.order_line_id = ?
+        AND b.status <> 'CANCELLED'
+    `).get(String(fulfillmentRow.organization_id), String(fulfillmentRow.server_order_id), orderLineId)?.quantity_units || 0);
+    if (deliveredUnits !== expectedUnits) return false;
+  }
+  const current = db.prepare('SELECT status FROM fulfillments WHERE id = ? AND organization_id = ?')
+    .get(String(fulfillmentRow.id), String(fulfillmentRow.organization_id));
+  if (String(current?.status || '').toLowerCase() === 'delivered') return true;
+  db.prepare(`
+    UPDATE fulfillments
+    SET status = 'delivered', updated_by_user_id = ?, updated_at = ?, version = version + 1
+    WHERE id = ? AND organization_id = ?
+  `).run(actor?.userId || null, nowIso(), String(fulfillmentRow.id), String(fulfillmentRow.organization_id));
+  return true;
+}
+
 function hasCourierLocationGrant(memberships, locationId) {
   const targetLocationId = String(locationId || '').trim();
   return memberships.some(membership => {
