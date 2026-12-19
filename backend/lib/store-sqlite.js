@@ -4154,6 +4154,174 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(96, nowIso());
   }
 
+  if (!applied.includes(97)) {
+    // GAP-1.25 — separate canonical provider transaction ownership from the
+    // append-only stream of status observations. Historical migrations 45/59
+    // are deliberately preserved; this additive migration replaces their
+    // observation-table uniqueness indexes with one canonical ownership table.
+    const ownershipConflict = db.prepare(`
+      WITH claims AS (
+        SELECT organization_id, provider_id, provider_transaction_id AS transaction_id, payment_id
+        FROM payment_evidence
+        WHERE provider_transaction_id IS NOT NULL AND trim(provider_transaction_id) <> ''
+        UNION ALL
+        SELECT organization_id, provider_id, observed_transaction_id AS transaction_id, payment_id
+        FROM payment_verifications
+        WHERE observed_transaction_id IS NOT NULL AND trim(observed_transaction_id) <> ''
+        UNION ALL
+        SELECT organization_id, provider_id, provider_transaction_id AS transaction_id, payment_id
+        FROM payment_confirmation_attempts
+        WHERE provider_transaction_id IS NOT NULL AND trim(provider_transaction_id) <> ''
+      )
+      SELECT organization_id, provider_id, transaction_id
+      FROM claims
+      WHERE payment_id IS NOT NULL
+      GROUP BY organization_id, provider_id, transaction_id
+      HAVING COUNT(DISTINCT payment_id) > 1
+      LIMIT 1
+    `).get();
+    if (ownershipConflict) {
+      throw Object.assign(new Error(
+        'GAP-1.25 migration blocked: historical provider transaction identity is already bound to multiple Payments'
+      ), { code: 'PAYMENT_PROVIDER_TRANSACTION_BACKFILL_CONFLICT', details: ownershipConflict });
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS payment_provider_transaction_ownership (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        provider_id TEXT NOT NULL,
+        provider_transaction_id TEXT NOT NULL,
+        payment_id TEXT REFERENCES payments(id) ON DELETE SET NULL,
+        payment_intent_id TEXT REFERENCES payment_intents(id) ON DELETE SET NULL,
+        payment_account_id TEXT REFERENCES payment_accounts(id) ON DELETE SET NULL,
+        first_evidence_id TEXT REFERENCES payment_evidence(id) ON DELETE SET NULL,
+        first_verification_id TEXT REFERENCES payment_verifications(id) ON DELETE SET NULL,
+        first_confirmation_attempt_id TEXT REFERENCES payment_confirmation_attempts(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (organization_id, provider_id, provider_transaction_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_payment_provider_transaction_owner_payment
+        ON payment_provider_transaction_ownership(organization_id, payment_id);
+      CREATE TABLE IF NOT EXISTS payment_status_observation_conflicts (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        payment_id TEXT NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+        evidence_id TEXT NOT NULL REFERENCES payment_evidence(id) ON DELETE CASCADE,
+        verification_id TEXT NOT NULL REFERENCES payment_verifications(id) ON DELETE CASCADE,
+        conflict_type TEXT NOT NULL,
+        reason_codes_json TEXT NOT NULL DEFAULT '[]',
+        observed_at TEXT,
+        status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','UNDER_REVIEW','RESOLVED')),
+        created_at TEXT NOT NULL,
+        UNIQUE (evidence_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_payment_status_observation_conflicts_review
+        ON payment_status_observation_conflicts(organization_id, status, created_at DESC);
+      DROP INDEX IF EXISTS idx_payment_evidence_org_provider_transaction;
+      DROP INDEX IF EXISTS uq_payment_verifications_provider_transaction;
+    `);
+    // Prefer an existing verified Payment binding when the same identity is
+    // represented in multiple historical append-only records.
+    db.exec(`
+      INSERT OR IGNORE INTO payment_provider_transaction_ownership
+        (id, organization_id, provider_id, provider_transaction_id, payment_id, payment_intent_id,
+         payment_account_id, first_evidence_id, first_verification_id, first_confirmation_attempt_id, created_at)
+      SELECT lower(hex(randomblob(16))), v.organization_id, v.provider_id, v.observed_transaction_id,
+             v.payment_id, v.payment_intent_id, p.payment_account_id, v.evidence_id, v.id, NULL, v.created_at
+      FROM payment_verifications v
+      LEFT JOIN payments p ON p.id = v.payment_id
+      WHERE v.observed_transaction_id IS NOT NULL AND trim(v.observed_transaction_id) <> ''
+      ORDER BY v.created_at, v.id;
+      INSERT OR IGNORE INTO payment_provider_transaction_ownership
+        (id, organization_id, provider_id, provider_transaction_id, payment_id, payment_intent_id,
+         payment_account_id, first_evidence_id, first_verification_id, first_confirmation_attempt_id, created_at)
+      SELECT lower(hex(randomblob(16))), e.organization_id, e.provider_id, e.provider_transaction_id,
+             e.payment_id, e.payment_intent_id, e.payment_account_id, e.id, NULL, NULL, e.created_at
+      FROM payment_evidence e
+      WHERE e.provider_transaction_id IS NOT NULL AND trim(e.provider_transaction_id) <> ''
+      ORDER BY e.created_at, e.id;
+      INSERT OR IGNORE INTO payment_provider_transaction_ownership
+        (id, organization_id, provider_id, provider_transaction_id, payment_id, payment_intent_id,
+         payment_account_id, first_evidence_id, first_verification_id, first_confirmation_attempt_id, created_at)
+      SELECT lower(hex(randomblob(16))), a.organization_id, a.provider_id, a.provider_transaction_id,
+             a.payment_id, a.payment_intent_id, a.payment_account_id, a.evidence_id, NULL, a.id, a.created_at
+      FROM payment_confirmation_attempts a
+      WHERE a.provider_transaction_id IS NOT NULL AND trim(a.provider_transaction_id) <> ''
+      ORDER BY a.created_at, a.id;
+
+      -- Fill legacy NULL owner metadata from any matching historical source.
+      -- The preflight above guarantees that all populated Payment IDs agree.
+      UPDATE payment_provider_transaction_ownership
+      SET payment_id = COALESCE(payment_id, (
+            SELECT e.payment_id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND e.payment_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT v.payment_id FROM payment_verifications v
+            WHERE v.organization_id = payment_provider_transaction_ownership.organization_id
+              AND v.provider_id = payment_provider_transaction_ownership.provider_id
+              AND v.observed_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND v.payment_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT a.payment_id FROM payment_confirmation_attempts a
+            WHERE a.organization_id = payment_provider_transaction_ownership.organization_id
+              AND a.provider_id = payment_provider_transaction_ownership.provider_id
+              AND a.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND a.payment_id IS NOT NULL LIMIT 1
+          )),
+          payment_intent_id = COALESCE(payment_intent_id, (
+            SELECT e.payment_intent_id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND e.payment_intent_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT v.payment_intent_id FROM payment_verifications v
+            WHERE v.organization_id = payment_provider_transaction_ownership.organization_id
+              AND v.provider_id = payment_provider_transaction_ownership.provider_id
+              AND v.observed_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND v.payment_intent_id IS NOT NULL LIMIT 1
+          )),
+          payment_account_id = COALESCE(payment_account_id, (
+            SELECT e.payment_account_id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND e.payment_account_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT a.payment_account_id FROM payment_confirmation_attempts a
+            WHERE a.organization_id = payment_provider_transaction_ownership.organization_id
+              AND a.provider_id = payment_provider_transaction_ownership.provider_id
+              AND a.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND a.payment_account_id IS NOT NULL LIMIT 1
+          )),
+          first_evidence_id = COALESCE(first_evidence_id, (
+            SELECT e.id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+            ORDER BY e.created_at, e.id LIMIT 1
+          )),
+          first_verification_id = COALESCE(first_verification_id, (
+            SELECT v.id FROM payment_verifications v
+            WHERE v.organization_id = payment_provider_transaction_ownership.organization_id
+              AND v.provider_id = payment_provider_transaction_ownership.provider_id
+              AND v.observed_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+            ORDER BY v.created_at, v.id LIMIT 1
+          )),
+          first_confirmation_attempt_id = COALESCE(first_confirmation_attempt_id, (
+            SELECT a.id FROM payment_confirmation_attempts a
+            WHERE a.organization_id = payment_provider_transaction_ownership.organization_id
+              AND a.provider_id = payment_provider_transaction_ownership.provider_id
+              AND a.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+            ORDER BY a.created_at, a.id LIMIT 1
+          ));
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(97, nowIso());
+  }
+
 
 
 }
@@ -10584,6 +10752,14 @@ export async function updatePaymentConfirmationAttempt(chatId, attemptId, input 
   if (status === 'CONFIRMED' && row.expires_at && new Date(row.expires_at).getTime() <= new Date(now).getTime()) {
     throw Object.assign(new Error('Confirmation attempt has expired'), { statusCode: 409, code: 'CONFIRMATION_ATTEMPT_EXPIRED' });
   }
+  if (incomingTransactionId) {
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId: row.provider_id, providerTransactionId: incomingTransactionId,
+      paymentId: row.payment_id, paymentIntentId: row.payment_intent_id,
+      paymentAccountId: row.payment_account_id, evidenceId: row.evidence_id,
+      confirmationAttemptId: row.id,
+    });
+  }
   db.prepare('UPDATE payment_confirmation_attempts SET status=?,provider_transaction_id=COALESCE(?,provider_transaction_id),reason_codes_json=?,observation_json=?,observed_at=COALESCE(?,observed_at),updated_at=? WHERE id=? AND organization_id=?').run(
     status, incomingTransactionId, json(Array.isArray(input.reasonCodes) ? input.reasonCodes : parseJSON(row.reason_codes_json, [])),
     json(input.observation == null ? parseJSON(row.observation_json, {}) : input.observation),
@@ -10626,6 +10802,65 @@ export async function getPaymentConfirmationAttemptByProviderTransaction(chatId,
   return paymentConfirmationAttemptFromRow(row);
 }
 
+function claimPaymentProviderTransactionOwnership({
+  organizationId, providerId, providerTransactionId, paymentId = null,
+  paymentIntentId = null, paymentAccountId = null, evidenceId = null,
+  verificationId = null, confirmationAttemptId = null,
+}) {
+  const transactionId = String(providerTransactionId || '').trim();
+  if (!transactionId) return null;
+  const normalizedProviderId = String(providerId || '').trim().toLowerCase();
+  const existing = db.prepare(`
+    SELECT * FROM payment_provider_transaction_ownership
+    WHERE organization_id = ? AND provider_id = ? AND provider_transaction_id = ?
+  `).get(organizationId, normalizedProviderId, transactionId);
+  if (existing?.payment_id && paymentId && String(existing.payment_id) !== String(paymentId)) {
+    throw Object.assign(new Error('Provider transaction identity is already bound to another payment'), {
+      statusCode: 409, code: 'PROVIDER_TRANSACTION_DUPLICATE',
+      paymentId: existing.payment_id, ownershipId: existing.id,
+    });
+  }
+  if (!existing) {
+    db.prepare(`
+      INSERT INTO payment_provider_transaction_ownership
+        (id, organization_id, provider_id, provider_transaction_id, payment_id, payment_intent_id,
+         payment_account_id, first_evidence_id, first_verification_id, first_confirmation_attempt_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(organization_id, provider_id, provider_transaction_id) DO NOTHING
+    `).run(
+      crypto.randomUUID(), organizationId, normalizedProviderId, transactionId,
+      paymentId || null, paymentIntentId || null, paymentAccountId || null,
+      evidenceId || null, verificationId || null, confirmationAttemptId || null, nowIso(),
+    );
+  }
+  const owner = db.prepare(`
+    SELECT * FROM payment_provider_transaction_ownership
+    WHERE organization_id = ? AND provider_id = ? AND provider_transaction_id = ?
+  `).get(organizationId, normalizedProviderId, transactionId);
+  if (owner?.payment_id && paymentId && String(owner.payment_id) !== String(paymentId)) {
+    throw Object.assign(new Error('Provider transaction identity is already bound to another payment'), {
+      statusCode: 409, code: 'PROVIDER_TRANSACTION_DUPLICATE',
+      paymentId: owner.payment_id, ownershipId: owner.id,
+    });
+  }
+  if (owner) {
+    db.prepare(`
+      UPDATE payment_provider_transaction_ownership
+      SET payment_id = COALESCE(payment_id, ?),
+          payment_intent_id = COALESCE(payment_intent_id, ?),
+          payment_account_id = COALESCE(payment_account_id, ?),
+          first_evidence_id = COALESCE(first_evidence_id, ?),
+          first_verification_id = COALESCE(first_verification_id, ?),
+          first_confirmation_attempt_id = COALESCE(first_confirmation_attempt_id, ?)
+      WHERE id = ?
+    `).run(
+      paymentId || null, paymentIntentId || null, paymentAccountId || null,
+      evidenceId || null, verificationId || null, confirmationAttemptId || null, owner.id,
+    );
+  }
+  return owner;
+}
+
 export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
   ensureDatabase();
   assertUntrustedPaymentEvidenceShape(input);
@@ -10635,10 +10870,17 @@ export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
   const intent = db.prepare('SELECT * FROM payment_intents WHERE id = ? AND organization_id = ?').get(intentId, organizationId);
   if (!intent) throw Object.assign(new Error('Payment intent not found'), { statusCode: 404, code: 'PAYMENT_INTENT_NOT_FOUND' });
   const paymentId = input.paymentId || input.payment_id || null;
+  let paymentAccountId = input.paymentAccountId || input.payment_account_id || null;
   if (paymentId) {
-    const payment = db.prepare('SELECT id, payment_intent_id, provider_id FROM payments WHERE id = ? AND organization_id = ?')
+    const payment = db.prepare('SELECT id, payment_intent_id, provider_id, payment_account_id FROM payments WHERE id = ? AND organization_id = ?')
       .get(String(paymentId), organizationId);
     if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
+    paymentAccountId = paymentAccountId || payment.payment_account_id || null;
+    if (paymentAccountId && payment.payment_account_id && String(paymentAccountId) !== String(payment.payment_account_id)) {
+      throw Object.assign(new Error('Evidence payment account does not match canonical Payment account'), {
+        statusCode: 409, code: 'EVIDENCE_PAYMENT_ACCOUNT_MISMATCH',
+      });
+    }
     if (String(payment.payment_intent_id || '') !== intentId) {
       throw Object.assign(new Error('Evidence payment does not match payment intent'), {
         statusCode: 409, code: 'EVIDENCE_INTENT_PAYMENT_MISMATCH',
@@ -10658,44 +10900,57 @@ export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
   if (!evidenceType) throw Object.assign(new Error('evidenceType is required'), { statusCode: 400, code: 'EVIDENCE_TYPE_REQUIRED' });
   const rawPayload = input.rawPayload ?? input.raw_payload ?? input.payload ?? null;
   const normalizedPayload = input.normalizedPayload ?? input.normalized_payload ?? null;
-  const fingerprint = String(input.fingerprint || hashPaymentRequest({ providerId, channel, evidenceType, externalReference: input.externalReference || input.external_reference || null, providerTransactionId: input.providerTransactionId || input.provider_transaction_id || null, normalizedPayload, rawPayload })).trim();
+  const providerTransactionId = String(input.providerTransactionId || input.provider_transaction_id || '').trim() || null;
+  const fingerprint = String(input.fingerprint || hashPaymentRequest({ providerId, channel, evidenceType, externalReference: input.externalReference || input.external_reference || null, providerTransactionId, normalizedPayload, rawPayload })).trim();
   if (!fingerprint) throw Object.assign(new Error('Evidence fingerprint is required'), { statusCode: 400, code: 'EVIDENCE_FINGERPRINT_REQUIRED' });
-  const duplicate = db.prepare('SELECT * FROM payment_evidence WHERE organization_id = ? AND provider_id = ? AND fingerprint = ?').get(organizationId, providerId, fingerprint);
-  if (duplicate) return { evidence: paymentEvidenceFromRow(duplicate), duplicate: true };
   const id = String(input.id || crypto.randomUUID()); const now = nowIso();
+  db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare("INSERT INTO payment_evidence (id, organization_id, location_id, payment_id, payment_intent_id, provider_id, channel, evidence_type, external_reference, provider_transaction_id, fingerprint, raw_payload_json, normalized_payload_json, source, observed_at, received_at, submitted_by_user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?)").run(
-      id, organizationId, locationId, paymentId ? String(paymentId) : null, intentId, providerId, channel, evidenceType,
-      input.externalReference || input.external_reference || null, input.providerTransactionId || input.provider_transaction_id || null,
+    const duplicate = db.prepare('SELECT * FROM payment_evidence WHERE organization_id = ? AND provider_id = ? AND fingerprint = ?').get(organizationId, providerId, fingerprint);
+    if (duplicate) {
+      claimPaymentProviderTransactionOwnership({
+        organizationId, providerId, providerTransactionId, paymentId, paymentIntentId: intentId,
+        paymentAccountId, evidenceId: duplicate.id,
+      });
+      db.exec('COMMIT');
+      return { evidence: paymentEvidenceFromRow(duplicate), duplicate: true };
+    }
+    // Claim identity first inside the same SQLite transaction, then attach the
+    // evidence FK after the append-only observation row exists.
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, providerTransactionId, paymentId, paymentIntentId: intentId,
+      paymentAccountId,
+    });
+    db.prepare("INSERT INTO payment_evidence (id, organization_id, location_id, payment_id, payment_intent_id, payment_account_id, provider_id, channel, evidence_type, external_reference, provider_transaction_id, fingerprint, raw_payload_json, normalized_payload_json, source, observed_at, received_at, submitted_by_user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?)").run(
+      id, organizationId, locationId, paymentId ? String(paymentId) : null, intentId, paymentAccountId || null, providerId, channel, evidenceType,
+      input.externalReference || input.external_reference || null, providerTransactionId,
       fingerprint, rawPayload == null ? null : json(rawPayload), normalizedPayload == null ? null : json(normalizedPayload),
       source, input.observedAt || input.observed_at || null, now,
       source === 'caller.submitted' ? (actor?.userId || null) : null, now, now
     );
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, providerTransactionId, paymentId, paymentIntentId: intentId,
+      paymentAccountId, evidenceId: id,
+    });
+    const persistedEvidence = paymentEvidenceFromRow(db.prepare('SELECT * FROM payment_evidence WHERE id = ?').get(id));
+    audit(String(chatId), 'payment.evidence.recorded', 'payment_evidence', id, {
+      paymentId: persistedEvidence.paymentId,
+      paymentIntentId: persistedEvidence.paymentIntentId,
+      providerId: persistedEvidence.providerId,
+      evidenceType: persistedEvidence.evidenceType,
+      fingerprint: persistedEvidence.fingerprint,
+      source: persistedEvidence.source,
+      observedAt: persistedEvidence.observedAt,
+    }, {
+      organizationId, actorId: actor?.userId || null, locationId, deviceId: actor?.deviceId || null,
+      lineageType: 'payment_evidence', lineageId: id,
+    });
+    db.exec('COMMIT');
+    return { evidence: persistedEvidence, duplicate: false };
   } catch (error) {
-    if (String(error?.message || '').includes('UNIQUE constraint failed: payment_evidence')) {
-      const existing = db.prepare('SELECT * FROM payment_evidence WHERE organization_id = ? AND provider_id = ? AND fingerprint = ?').get(organizationId, providerId, fingerprint);
-      if (existing) return { evidence: paymentEvidenceFromRow(existing), duplicate: true };
-    }
+    if (db.isTransaction) db.exec('ROLLBACK');
     throw error;
   }
-  const persistedEvidence = paymentEvidenceFromRow(db.prepare('SELECT * FROM payment_evidence WHERE id = ?').get(id));
-  audit(String(chatId), 'payment.evidence.recorded', 'payment_evidence', id, {
-    paymentId: persistedEvidence.paymentId,
-    paymentIntentId: persistedEvidence.paymentIntentId,
-    providerId: persistedEvidence.providerId,
-    evidenceType: persistedEvidence.evidenceType,
-    fingerprint: persistedEvidence.fingerprint,
-    source: persistedEvidence.source,
-    observedAt: persistedEvidence.observedAt,
-  }, {
-    organizationId,
-    locationId,
-    actorId: actor?.userId || null,
-    deviceId: actor?.deviceId || null,
-    lineageType: 'payment_evidence',
-    lineageId: id,
-  });
-  return { evidence: persistedEvidence, duplicate: false };
 }
 export async function listPaymentEvidence(chatId, paymentId) {
   ensureDatabase();
@@ -10712,6 +10967,7 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
   const paymentId = String(input.paymentId || input.payment_id || evidence.payment_id || '').trim() || null;
   const paymentIntentId = String(input.paymentIntentId || input.payment_intent_id || evidence.payment_intent_id || '').trim() || null;
   const providerId = String(input.providerId || input.provider_id || evidence.provider_id || '').trim().toLowerCase();
+  let paymentAccountId = input.paymentAccountId || input.payment_account_id || evidence.payment_account_id || null;
   if (paymentId && evidence.payment_id && String(evidence.payment_id) !== paymentId) {
     throw Object.assign(new Error('Verification payment does not match evidence payment'), { statusCode: 409, code: 'VERIFICATION_PAYMENT_MISMATCH' });
   }
@@ -10722,8 +10978,9 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
     throw Object.assign(new Error('Verification provider does not match evidence provider'), { statusCode: 409, code: 'VERIFICATION_PROVIDER_MISMATCH' });
   }
   if (paymentId) {
-    const payment = db.prepare('SELECT id, payment_intent_id, provider_id FROM payments WHERE id = ? AND organization_id = ?').get(paymentId, organizationId);
+    const payment = db.prepare('SELECT id, payment_intent_id, provider_id, payment_account_id FROM payments WHERE id = ? AND organization_id = ?').get(paymentId, organizationId);
     if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
+    paymentAccountId = paymentAccountId || payment.payment_account_id || null;
     if (paymentIntentId && String(payment.payment_intent_id || '') !== paymentIntentId) {
       throw Object.assign(new Error('Verification payment intent does not match payment'), { statusCode: 409, code: 'VERIFICATION_INTENT_MISMATCH' });
     }
@@ -10740,20 +10997,6 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
   }
   const id = String(input.id || crypto.randomUUID()); const now = nowIso();
   const observedTransactionId = String(input.observedTransactionId || input.observed_transaction_id || '').trim() || null;
-  if (observedTransactionId) {
-    const bound = db.prepare(`
-      SELECT id, payment_id
-      FROM payment_verifications
-      WHERE organization_id = ? AND provider_id = ? AND observed_transaction_id = ?
-      ORDER BY created_at DESC LIMIT 1
-    `).get(organizationId, providerId, observedTransactionId);
-    if (bound && String(bound.payment_id || '') !== String(paymentId || '')) {
-      throw Object.assign(new Error('Provider transaction identity is already bound to another payment'), {
-        statusCode: 409, code: 'PROVIDER_TRANSACTION_DUPLICATE',
-        paymentId: bound.payment_id, verificationId: bound.id,
-      });
-    }
-  }
   const verifier = String(input.verifier || '').trim();
   if (!verifier.startsWith('payment-core.')) {
     throw Object.assign(new Error('Payment verification must originate from a trusted Payment Core verifier'), {
@@ -10773,12 +11016,22 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
   const existing = db.prepare(
     'SELECT * FROM payment_verifications WHERE evidence_id = ? AND verifier = ? AND (verifier_version = ? OR (verifier_version IS NULL AND ? IS NULL)) ORDER BY created_at DESC LIMIT 1'
   ).get(evidence.id, verifier, verifierVersion, verifierVersion);
-  if (existing) return { verification: paymentVerificationFromRow(existing), duplicate: true };
+  if (existing) {
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
+      paymentIntentId, paymentAccountId, evidenceId: evidence.id, verificationId: existing.id,
+    });
+    return { verification: paymentVerificationFromRow(existing), duplicate: true };
+  }
 
   const result = String(input.result || '').toUpperCase();
   if (!['MATCH','MISMATCH','DUPLICATE','UNVERIFIABLE','EXPIRED','PENDING','ERROR'].includes(result)) {
     throw Object.assign(new Error('Invalid payment verification result'), { statusCode: 400, code: 'INVALID_PAYMENT_VERIFICATION_RESULT' });
   }
+  claimPaymentProviderTransactionOwnership({
+    organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
+    paymentIntentId, paymentAccountId, evidenceId: evidence.id,
+  });
 
   try {
     db.prepare("INSERT INTO payment_verifications (id, organization_id, payment_id, payment_intent_id, evidence_id, provider_id, result, confidence, observed_amount_minor, observed_currency, observed_receiver, observed_receiver_account, observed_reference, observed_transaction_id, observed_at, reason_codes_json, raw_result_json, verifier, verifier_version, provenance_source, provenance_operation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
@@ -10811,6 +11064,10 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
     }
     throw error;
   }
+  claimPaymentProviderTransactionOwnership({
+    organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
+    paymentIntentId, paymentAccountId, evidenceId: evidence.id, verificationId: id,
+  });
   const persistedVerification = paymentVerificationFromRow(db.prepare('SELECT * FROM payment_verifications WHERE id = ?').get(id));
   audit(String(chatId), 'payment.verification.recorded', 'payment_verification', id, {
     paymentId: persistedVerification.paymentId,
@@ -10839,6 +11096,86 @@ export async function listPaymentVerifications(chatId, paymentId) {
   if (!payment) return null;
   return db.prepare('SELECT * FROM payment_verifications WHERE payment_id = ? AND organization_id = ? ORDER BY created_at DESC').all(String(paymentId), payment.organizationId).map(paymentVerificationFromRow);
 }
+export async function listPaymentStatusObservationConflicts(chatId, {
+  status = 'OPEN', paymentId = null, limit = 100,
+} = {}) {
+  ensureDatabase();
+  const organizationId = await tenantOrganizationId(chatId);
+  const safeLimit = Math.max(1, Math.min(500, Number(limit) || 100));
+  const clauses = ['organization_id = ?'];
+  const params = [organizationId];
+  if (status && status !== 'ALL') {
+    clauses.push('status = ?');
+    params.push(String(status).toUpperCase());
+  }
+  if (paymentId) {
+    clauses.push('payment_id = ?');
+    params.push(String(paymentId));
+  }
+  params.push(safeLimit);
+  const rows = db.prepare(`
+    SELECT * FROM payment_status_observation_conflicts
+    WHERE ${clauses.join(' AND ')}
+    ORDER BY created_at DESC, id DESC LIMIT ?
+  `).all(...params);
+  return rows.map(row => ({
+    id: row.id, organizationId: row.organization_id, paymentId: row.payment_id,
+    evidenceId: row.evidence_id, verificationId: row.verification_id,
+    conflictType: row.conflict_type, reasonCodes: parseJSON(row.reason_codes_json, []),
+    observedAt: row.observed_at, status: row.status, createdAt: row.created_at,
+  }));
+}
+
+export async function recordPaymentStatusConflict(chatId, input = {}, actor = null) {
+  ensureDatabase();
+  const { organizationId } = await resolvePaymentContext(chatId, input);
+  const paymentId = String(input.paymentId || input.payment_id || '').trim();
+  const evidenceId = String(input.evidenceId || input.evidence_id || '').trim();
+  const verificationId = String(input.verificationId || input.verification_id || '').trim();
+  if (!paymentId || !evidenceId || !verificationId) {
+    throw Object.assign(new Error('Payment, evidence and verification are required for a status conflict'), {
+      statusCode: 400, code: 'PAYMENT_STATUS_CONFLICT_CONTEXT_REQUIRED',
+    });
+  }
+  const payment = db.prepare('SELECT id FROM payments WHERE id = ? AND organization_id = ?').get(paymentId, organizationId);
+  const evidence = db.prepare('SELECT id, payment_id FROM payment_evidence WHERE id = ? AND organization_id = ?').get(evidenceId, organizationId);
+  const verification = db.prepare('SELECT id, payment_id, evidence_id FROM payment_verifications WHERE id = ? AND organization_id = ?').get(verificationId, organizationId);
+  if (!payment || !evidence || !verification ||
+      String(evidence.payment_id || '') !== paymentId ||
+      String(verification.payment_id || '') !== paymentId ||
+      String(verification.evidence_id || '') !== evidenceId) {
+    throw Object.assign(new Error('Status conflict records do not share the same canonical Payment lineage'), {
+      statusCode: 409, code: 'PAYMENT_STATUS_CONFLICT_LINEAGE_MISMATCH',
+    });
+  }
+  const id = String(input.id || crypto.randomUUID());
+  const result = db.prepare(`
+    INSERT INTO payment_status_observation_conflicts
+      (id, organization_id, payment_id, evidence_id, verification_id, conflict_type,
+       reason_codes_json, observed_at, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+    ON CONFLICT(evidence_id) DO NOTHING
+  `).run(
+    id, organizationId, paymentId, evidenceId, verificationId,
+    String(input.conflictType || input.conflict_type || 'CONTRADICTORY_TERMINAL_OBSERVATION'),
+    json(input.reasonCodes || input.reason_codes || ['CONTRADICTORY_TERMINAL_OBSERVATION']),
+    input.observedAt || input.observed_at || null, nowIso(),
+  );
+  const conflict = db.prepare('SELECT * FROM payment_status_observation_conflicts WHERE evidence_id = ?').get(evidenceId);
+  if (Number(result.changes || 0) > 0) {
+    audit(String(chatId), 'payment.status.observation.conflict', 'payment_status_observation_conflict', conflict.id, {
+      organizationId, paymentId, evidenceId, verificationId,
+      conflictType: conflict.conflict_type, reasonCodes: parseJSON(conflict.reason_codes_json, []),
+    }, { actorId: actor?.userId || null });
+  }
+  return {
+    id: conflict.id, organizationId: conflict.organization_id, paymentId: conflict.payment_id,
+    evidenceId: conflict.evidence_id, verificationId: conflict.verification_id,
+    conflictType: conflict.conflict_type, reasonCodes: parseJSON(conflict.reason_codes_json, []),
+    observedAt: conflict.observed_at, status: conflict.status, createdAt: conflict.created_at,
+  };
+}
+
 export async function insertPaymentDecision(chatId, input = {}, actor = null) {
   ensureDatabase();
   const { organizationId } = await resolvePaymentContext(chatId);

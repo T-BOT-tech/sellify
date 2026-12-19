@@ -44,6 +44,7 @@ function core(storeOverrides = {}) {
       listPaymentAccounts: store.listPaymentAccounts,
       insertPaymentEvidence: store.insertPaymentEvidence,
       insertPaymentVerification: store.insertPaymentVerification,
+      recordPaymentStatusConflict: store.recordPaymentStatusConflict,
       insertPaymentDecision: store.insertPaymentDecision,
       commitPaymentDecision: store.commitPaymentDecision,
       beginPaymentStatusQuery: store.beginPaymentStatusQuery,
@@ -507,6 +508,69 @@ test('GAP-1.25 contradictory terminal FAILED observation cannot downgrade an alr
     contradictory.status === 'MISMATCH',
     'the observation must remain visible as a non-authoritative conflict/exception');
   forcedProviderStatus = null;
+});
+
+test('GAP-1.25A exact repeated status observations are idempotent while retaining canonical transaction ownership', async () => {
+  const base = await setup('COMPLETED');
+  const paymentCore = core();
+  await paymentCore.queryStatus({
+    chatId: base.chatId, paymentId: base.payment.id, actor: null,
+    idempotencyKey: 'gap1-25a-first-' + crypto.randomUUID(),
+  });
+  const evidenceBefore = await store.listPaymentEvidence(base.chatId, base.payment.id);
+  const verificationBefore = await store.listPaymentVerifications(base.chatId, base.payment.id);
+  await paymentCore.queryStatus({
+    chatId: base.chatId, paymentId: base.payment.id, actor: null,
+    idempotencyKey: 'gap1-25a-replay-' + crypto.randomUUID(),
+  });
+  const evidenceAfter = await store.listPaymentEvidence(base.chatId, base.payment.id);
+  const verificationAfter = await store.listPaymentVerifications(base.chatId, base.payment.id);
+  assert.equal(evidenceAfter.length, evidenceBefore.length, 'an exact provider observation replay must not append duplicate evidence');
+  assert.equal(verificationAfter.length, verificationBefore.length, 'an exact provider observation replay must not append duplicate verification');
+});
+
+test('GAP-1.25C contradictory terminal observation creates a durable review conflict without a financial decision', async () => {
+  const base = await setup('COMPLETED');
+  const paymentCore = core();
+  await paymentCore.queryStatus({
+    chatId: base.chatId, paymentId: base.payment.id, actor: null,
+    idempotencyKey: 'gap1-25c-verified-' + crypto.randomUUID(),
+  });
+  forcedProviderStatus = 'FAILED';
+  const result = await paymentCore.queryStatus({
+    chatId: base.chatId, paymentId: base.payment.id, actor: null,
+    idempotencyKey: 'gap1-25c-conflict-' + crypto.randomUUID(),
+  });
+  forcedProviderStatus = null;
+  assert.equal(result.status, 'CONFLICT');
+  const conflict = store.getDatabaseForTests().prepare(
+    'SELECT * FROM payment_status_observation_conflicts WHERE payment_id = ?'
+  ).get(base.payment.id);
+  assert.equal(conflict?.status, 'OPEN', 'contradictory terminal observation must enter the review queue');
+  assert.equal((await store.listPaymentLedger(base.chatId, base.payment.id)).length, 2,
+    'review routing must not mutate the canonical financial ledger');
+  assert.equal((await store.listPaymentDecisions(base.chatId, base.payment.id)).length, 1,
+    'review routing must not create a new financial decision');
+});
+
+test('GAP-1.25B canonical provider transaction ownership rejects cross-Payment rebinding', async () => {
+  const base = await setup('COMPLETED');
+  await core().queryStatus({
+    chatId: base.chatId, paymentId: base.payment.id, actor: null,
+    idempotencyKey: 'gap1-25b-owner-' + crypto.randomUUID(),
+  });
+  const accounts = await store.listPaymentAccounts(base.chatId, { status: 'all' });
+  const account = accounts.find(item => item.id === base.payment.paymentAccountId);
+  const second = await store.createPaymentWithIntent(base.chatId, {
+    paymentAccountId: account.id, providerId: 'telebirr', channel: 'api',
+    amountMinor: 150000, currency: 'ETB', externalReference: 'REF-GAP1-25B-' + crypto.randomUUID(),
+    metadata: { transactionId: 'TX-' + base.payment.id },
+    idempotencyKey: 'gap1-25b-second-' + crypto.randomUUID(),
+  });
+  await assert.rejects(() => core().queryStatus({
+    chatId: base.chatId, paymentId: second.payment.id, actor: null,
+    idempotencyKey: 'gap1-25b-rebind-' + crypto.randomUUID(),
+  }), error => error?.code === 'PROVIDER_TRANSACTION_DUPLICATE');
 });
 
 test.after(async () => {
