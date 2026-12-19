@@ -529,6 +529,30 @@ test('GAP-1.25A exact repeated status observations are idempotent while retainin
   assert.equal(verificationAfter.length, verificationBefore.length, 'an exact provider observation replay must not append duplicate verification');
 });
 
+test('GAP-1.25C contradictory terminal observation creates a durable review conflict without a financial decision', async () => {
+  const base = await setup('COMPLETED');
+  const paymentCore = core();
+  await paymentCore.queryStatus({
+    chatId: base.chatId, paymentId: base.payment.id, actor: null,
+    idempotencyKey: 'gap1-25c-verified-' + crypto.randomUUID(),
+  });
+  forcedProviderStatus = 'FAILED';
+  const result = await paymentCore.queryStatus({
+    chatId: base.chatId, paymentId: base.payment.id, actor: null,
+    idempotencyKey: 'gap1-25c-conflict-' + crypto.randomUUID(),
+  });
+  forcedProviderStatus = null;
+  assert.equal(result.status, 'CONFLICT');
+  const conflict = store.getDatabaseForTests().prepare(
+    'SELECT * FROM payment_status_observation_conflicts WHERE payment_id = ?'
+  ).get(base.payment.id);
+  assert.equal(conflict?.status, 'OPEN', 'contradictory terminal observation must enter the review queue');
+  assert.equal((await store.listPaymentLedger(base.chatId, base.payment.id)).length, 2,
+    'review routing must not mutate the canonical financial ledger');
+  assert.equal((await store.listPaymentDecisions(base.chatId, base.payment.id)).length, 1,
+    'review routing must not create a new financial decision');
+});
+
 test('GAP-1.25B canonical provider transaction ownership rejects cross-Payment rebinding', async () => {
   const base = await setup('COMPLETED');
   await core().queryStatus({
