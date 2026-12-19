@@ -579,14 +579,16 @@ try {
   const commandContext = await browser.newContext();
   const commandPage = await commandContext.newPage();
   await commandPage.goto(base);
-  let commandResponseStatus = 408;
-  await commandPage.route('**/test-command', route => route.fulfill({
-    status: commandResponseStatus,
-    contentType: 'application/json',
-    body: JSON.stringify(commandResponseStatus >= 400
-      ? { error: { message: `HTTP ${commandResponseStatus}` } }
-      : { accepted: true }),
-  }));
+  await commandPage.route('**/test-command*', route => {
+    const commandResponseStatus = Number(new URL(route.request().url()).searchParams.get('status') || 200);
+    return route.fulfill({
+      status: commandResponseStatus,
+      contentType: 'application/json',
+      body: JSON.stringify(commandResponseStatus >= 400
+        ? { error: { message: `HTTP ${commandResponseStatus}` } }
+        : { accepted: true }),
+    });
+  });
   const commandRetry408 = await commandPage.evaluate(async () => {
     const state = await import('/app/src/state.js');
     const outbox = await import('/app/src/sync/outbox.js');
@@ -595,7 +597,7 @@ try {
     state.config.syncUrl = window.location.origin;
     state.setOutboxEvents([]);
     const command = outbox.enqueueCommand({
-      commandType: 'test.delivery.assignment.408', endpoint: '/test-command', method: 'POST',
+      commandType: 'test.delivery.assignment.408', endpoint: '/test-command?status=408', method: 'POST',
       payload: { action: 'ACCEPTED' }, idempotencyKey: 'c24-408-key',
       aggregateType: 'fulfillment_batch', aggregateId: 'batch-408',
     });
@@ -606,11 +608,10 @@ try {
   assert.equal(commandRetry408.pending, 1, 'HTTP 408 must remain queued for retry');
   assert.equal(commandRetry408.failed, 0);
 
-  commandResponseStatus = 429;
   const commandRetry429 = await commandPage.evaluate(async () => {
     const outbox = await import('/app/src/sync/outbox.js');
     outbox.enqueueCommand({
-      commandType: 'test.delivery.assignment.429', endpoint: '/test-command', method: 'PATCH',
+      commandType: 'test.delivery.assignment.429', endpoint: '/test-command?status=429', method: 'PATCH',
       payload: { action: 'OUT_FOR_DELIVERY', expectedVersion: 2 }, idempotencyKey: 'c24-429-key',
       aggregateType: 'fulfillment_batch', aggregateId: 'batch-429',
     });
@@ -621,11 +622,10 @@ try {
   assert.equal(commandRetry429.pending, 1, 'HTTP 429 must remain queued for retry');
   assert.equal(commandRetry429.failed, 0);
 
-  commandResponseStatus = 400;
   const commandPermanentFailure = await commandPage.evaluate(async () => {
     const outbox = await import('/app/src/sync/outbox.js');
     const command = outbox.enqueueCommand({
-      commandType: 'test.delivery.assignment.400', endpoint: '/test-command', method: 'PATCH',
+      commandType: 'test.delivery.assignment.400', endpoint: '/test-command?status=400', method: 'PATCH',
       payload: { action: 'DELIVERED', expectedVersion: 1 }, idempotencyKey: 'c24-400-key',
       aggregateType: 'fulfillment_batch', aggregateId: 'batch-400',
     });
