@@ -14817,7 +14817,10 @@ export async function searchMarketplaceListings() {
     SELECT p.*, t.seller_name, t.branding_json, t.vendor_code
     FROM catalog_products p
     JOIN tenants t ON t.chat_id = p.chat_id
+    LEFT JOIN catalog_product_identities cpi
+      ON cpi.chat_id = p.chat_id AND cpi.legacy_product_id = p.product_id
     WHERE p.marketplace_listed = 1
+      AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
     ORDER BY p.updated_at DESC
   `).all().map(row => {
     const product = productFromRow(row);
@@ -14903,8 +14906,13 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
   // The catalog remains authoritative for item type, profile, and delivery model.
   const catalogCandidates = normalizedItems.map(line => ({
     line,
-    row: db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?')
-      .get(line.seller_id, line.item_id),
+    row: db.prepare(`
+      SELECT cp.* FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ?
+        AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(line.seller_id, line.item_id),
   }));
   const logisticsCandidates = catalogCandidates.filter(({ row }) => {
     if (!row) return false; // canonical checkout emits the existing missing-item error inside its transaction
