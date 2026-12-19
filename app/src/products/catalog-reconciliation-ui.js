@@ -7,6 +7,7 @@ import { loadCatalogBaseSnapshotForTenant, loadCatalogConflictSessionForTenant, 
 import { getCatalogVersion, setCatalogVersion, persistCatalogVersionForTenant, markCatalogDirty } from './catalog.js';
 import { renderAll } from '../ui/render.js';
 import { showToast } from '../ui/toast.js';
+import { getInventoryBalanceRefreshState, loadInventoryBalances } from '../warehouse/ledger.js';
 
 let activeSession = null; let activeResult = null; let choices = {};
 function node(tag, attrs = {}, value = '') { const n = document.createElement(tag); for (const [k,v] of Object.entries(attrs)) { if (k === 'className') n.className = v; else n.setAttribute(k,v); } if (value) n.textContent = value; return n; }
@@ -33,7 +34,13 @@ function renderSession() {
     const values=node('div'); values.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0;font-size:13px;';
     for (const [label,value] of [['Base',item.base],['Your device',item.local],['Server',item.remote]]) { const cell=node('div'); cell.style.cssText='background:var(--paper-dim,rgba(127,127,127,.08));padding:8px;border-radius:8px;overflow-wrap:anywhere;'; cell.append(node('small',{},label),node('div',{},value===undefined?'(deleted / absent)':typeof value==='object'?JSON.stringify(value):String(value))); values.append(cell); }
     card.append(values);
-    if (item.allowedResolutions.includes('refresh-inventory')) card.append(node('p',{role:'note'},'Inventory-managed value: this requires an Inventory-authority refresh. Catalog will not choose a stock value.'));
+    if (item.allowedResolutions.includes('refresh-inventory')) {
+      const note=node('p',{role:'note'},'Inventory-managed value. Refresh the active business and location from Inventory before accepting the current server Catalog stock revision. Inventory balances remain owned by Inventory; this action does not write stock or sync Catalog.');
+      const refresh=node('button',{type:'button',class:'btn-secondary','data-action':'refresh-inventory-conflict'},'Refresh Inventory');
+      const status=node('p',{role:'status','data-inventory-refresh-status':item.conflictId},'Inventory refresh required.');
+      refresh.addEventListener('click',()=>refreshInventoryForConflict(item,refresh,status));
+      card.append(note,refresh,status);
+    }
     else { const group=node('div'); group.style.cssText='display:flex;gap:12px;flex-wrap:wrap;'; for (const choice of item.allowedResolutions) { const label=choice==='local'?'Keep my device value':choice==='remote'?'Use server value':'Delete product'; const wrap=node('label'); wrap.style.cssText='display:flex;align-items:center;gap:6px;'; const radio=node('input',{type:'radio',name:`resolution-${item.conflictId}`,value:choice}); radio.checked=choices[item.conflictId]===choice; radio.addEventListener('change',()=>{choices[item.conflictId]=choice; apply.disabled=activeResult.conflicts.some(conflict=>!choices[conflict.conflictId]||conflict.allowedResolutions.includes('refresh-inventory'));}); wrap.append(radio,document.createTextNode(label)); group.append(wrap); } card.append(group); }
     rows.append(card);
   }
@@ -41,11 +48,52 @@ function renderSession() {
   apply.textContent=activeResult.conflicts.length?'Apply resolved changes':'Accept merged Catalog'; root.style.display='block';
 }
 
+async function refreshInventoryForConflict(item, button, statusNode) {
+  const tenantId = String(config.chatId || '');
+  const organizationId = String(config.organizationId || '');
+  const locationId = String(config.locationId || '');
+  const sessionToken = String(config.sessionToken || '');
+  const syncUrl = String(config.syncUrl || '');
+  if (!tenantId || !sessionToken || !activeSession || tenantId !== activeSession.tenantId) {
+    statusNode.textContent = 'A signed-in active business is required. Pending Catalog edits are unchanged.';
+    return;
+  }
+  const before = getInventoryBalanceRefreshState({ locationId });
+  button.disabled = true;
+  statusNode.textContent = 'Refreshing Inventory balances…';
+  try {
+    await loadInventoryBalances({ locationId });
+    const stillSameScope = String(config.chatId || '') === tenantId
+      && String(config.organizationId || '') === organizationId
+      && String(config.locationId || '') === locationId
+      && String(config.sessionToken || '') === sessionToken
+      && String(config.syncUrl || '') === syncUrl
+      && String(activeSession?.tenantId || '') === tenantId;
+    const after = getInventoryBalanceRefreshState({ locationId });
+    const isNewSuccess = after.status === 'FRESH' && Boolean(after.refreshedAt)
+      && after.refreshedAt !== before.refreshedAt;
+    if (!stillSameScope || !isNewSuccess) {
+      statusNode.textContent = !stillSameScope
+        ? 'Business, location or session changed during refresh. Nothing was reconciled.'
+        : 'Inventory did not confirm a fresh balance response. Cached or unknown data cannot resolve this conflict.';
+      return;
+    }
+    choices[item.conflictId] = 'refresh-inventory';
+    statusNode.textContent = 'Inventory refresh confirmed for this business and location. The current server Catalog stock revision can now be accepted; Inventory balances were not changed.';
+    const apply = ensureDialog().querySelector('#catalogReconciliationApply');
+    apply.disabled = activeResult.conflicts.some(conflict => !choices[conflict.conflictId]);
+  } catch (error) {
+    statusNode.textContent = 'Inventory refresh failed. Pending Catalog edits remain unchanged.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function applyChoices() {
   if (!activeSession || !activeResult) return;
   const resolved = applyCatalogConflictResolutions(activeResult, choices);
   if (!resolved.canSubmit) {
-    showToast('Resolve every Catalog conflict first. Inventory conflicts need an Inventory-authority refresh.');
+    showToast('Resolve every Catalog conflict first. Inventory conflicts require a successful scoped Inventory refresh.');
     return;
   }
   const tenantId = String(config.chatId || '');
