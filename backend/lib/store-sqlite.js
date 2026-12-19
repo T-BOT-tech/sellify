@@ -10682,6 +10682,14 @@ export async function updatePaymentConfirmationAttempt(chatId, attemptId, input 
   if (status === 'CONFIRMED' && row.expires_at && new Date(row.expires_at).getTime() <= new Date(now).getTime()) {
     throw Object.assign(new Error('Confirmation attempt has expired'), { statusCode: 409, code: 'CONFIRMATION_ATTEMPT_EXPIRED' });
   }
+  if (incomingTransactionId) {
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId: row.provider_id, providerTransactionId: incomingTransactionId,
+      paymentId: row.payment_id, paymentIntentId: row.payment_intent_id,
+      paymentAccountId: row.payment_account_id, evidenceId: row.evidence_id,
+      confirmationAttemptId: row.id,
+    });
+  }
   db.prepare('UPDATE payment_confirmation_attempts SET status=?,provider_transaction_id=COALESCE(?,provider_transaction_id),reason_codes_json=?,observation_json=?,observed_at=COALESCE(?,observed_at),updated_at=? WHERE id=? AND organization_id=?').run(
     status, incomingTransactionId, json(Array.isArray(input.reasonCodes) ? input.reasonCodes : parseJSON(row.reason_codes_json, [])),
     json(input.observation == null ? parseJSON(row.observation_json, {}) : input.observation),
@@ -11000,6 +11008,36 @@ export async function listPaymentVerifications(chatId, paymentId) {
   if (!payment) return null;
   return db.prepare('SELECT * FROM payment_verifications WHERE payment_id = ? AND organization_id = ? ORDER BY created_at DESC').all(String(paymentId), payment.organizationId).map(paymentVerificationFromRow);
 }
+export async function listPaymentStatusObservationConflicts(chatId, {
+  status = 'OPEN', paymentId = null, limit = 100,
+} = {}) {
+  ensureDatabase();
+  const organizationId = await tenantOrganizationId(chatId);
+  const safeLimit = Math.max(1, Math.min(500, Number(limit) || 100));
+  const clauses = ['organization_id = ?'];
+  const params = [organizationId];
+  if (status && status !== 'ALL') {
+    clauses.push('status = ?');
+    params.push(String(status).toUpperCase());
+  }
+  if (paymentId) {
+    clauses.push('payment_id = ?');
+    params.push(String(paymentId));
+  }
+  params.push(safeLimit);
+  const rows = db.prepare(`
+    SELECT * FROM payment_status_observation_conflicts
+    WHERE ${clauses.join(' AND ')}
+    ORDER BY created_at DESC, id DESC LIMIT ?
+  `).all(...params);
+  return rows.map(row => ({
+    id: row.id, organizationId: row.organization_id, paymentId: row.payment_id,
+    evidenceId: row.evidence_id, verificationId: row.verification_id,
+    conflictType: row.conflict_type, reasonCodes: parseJSON(row.reason_codes_json, []),
+    observedAt: row.observed_at, status: row.status, createdAt: row.created_at,
+  }));
+}
+
 export async function recordPaymentStatusConflict(chatId, input = {}, actor = null) {
   ensureDatabase();
   const { organizationId } = await resolvePaymentContext(chatId, input);
