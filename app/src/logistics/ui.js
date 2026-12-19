@@ -316,7 +316,6 @@ async function refreshLogisticsWorkspaceData(filters = {}) {
     }),
     refreshFulfillmentBatches({
       locationId: config.locationId || null,
-      executionStatus: filters.status || '',
       courierUserId: filters.courierUserId || '',
     }),
   ]);
@@ -334,7 +333,7 @@ export function renderLogistics() {
   if (!list) return;
   const logisticsTab = document.getElementById('tab-logistics');
   const refreshTenantKey = config.chatId && config.sessionToken
-    ? String(config.chatId) + ':' + String(config.sessionToken)
+    ? String(config.chatId) + ':' + String(config.sessionToken) + ':' + String(config.locationId || '')
     : '';
   if (logisticsTab?.style.display === 'block' && refreshTenantKey
       && list.dataset.assignmentRefreshTenant !== refreshTenantKey) {
@@ -454,7 +453,10 @@ export function renderLogistics() {
     assignments: visibleAssignments,
     batches: visibleBatches,
   });
-  const batchCards = workspace.batch_records
+  const filteredBatchRecords = logisticsDispatchFilters.status
+    ? workspace.batch_records.filter(record => record.execution_status === String(logisticsDispatchFilters.status).toUpperCase())
+    : workspace.batch_records;
+  const batchCards = filteredBatchRecords
     .map(record => renderFulfillmentBatchCard(record.batch, workspaceRole, courierId))
     .join('');
   const composition = getLogisticsWorkspaceComposition(workspaceRole);
@@ -593,7 +595,7 @@ export function renderLogistics() {
             } else {
               await assignDeliveryCourierForBatch(batch, select.value);
             }
-            await refreshFulfillmentBatches({ locationId: config.locationId || null, executionStatus: logisticsDispatchFilters.status || '', courierUserId: logisticsDispatchFilters.courierUserId || '', skipOutboxFlush: true });
+            await refreshFulfillmentBatches({ locationId: config.locationId || null, courierUserId: logisticsDispatchFilters.courierUserId || '', skipOutboxFlush: true });
           } else {
             const order = orders.find(o => String(o.id) === String(assignBtn.dataset.orderId))
               || orders.find(o => String(o.server_order_id) === String(assignBtn.dataset.orderId))
