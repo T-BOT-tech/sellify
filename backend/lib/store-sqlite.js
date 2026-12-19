@@ -8395,47 +8395,48 @@ function orderLineIdentitySignature(item = {}) {
 }
 
 function backfillLegacyOrderLineIdentityMap() {
-  const applied = db.prepare('SELECT 1 FROM schema_migrations WHERE version = 100').get();
-  if (applied) return;
-  const rows = db.prepare(`
-    SELECT o.chat_id, o.server_order_id, o.order_json, t.organization_id
-    FROM orders o
-    JOIN tenants t ON t.chat_id = o.chat_id
-    WHERE o.server_order_id IS NOT NULL AND t.organization_id IS NOT NULL
-    ORDER BY o.chat_id, o.server_order_id
-  `).all();
-  const insert = db.prepare(`
-    INSERT OR IGNORE INTO order_line_identity_map
-      (organization_id, chat_id, server_order_id, line_index, order_line_id, item_id, item_signature, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const createdAt = nowIso();
-    for (const row of rows) {
-      const order = parseJSON(row.order_json, {});
-      if (!Array.isArray(order?.items)) continue;
-      order.items.forEach((item, lineIndex) => {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) return;
-        if (String(item.order_line_id || '').trim()) return;
-        const itemId = String(item?.item_id ?? item?.product_id ?? item?.productId ?? item?.id ?? '').trim();
-        insert.run(
-          String(row.organization_id),
-          String(row.chat_id),
-          String(row.server_order_id),
-          lineIndex,
-          crypto.randomUUID(),
-          itemId || null,
-          orderLineIdentitySignature(item),
-          createdAt,
-        );
-      });
+  const applied = db.prepare('SELECT version FROM schema_migrations').all().map(row => Number(row.version));
+  if (!applied.includes(100)) {
+    const rows = db.prepare(`
+      SELECT o.chat_id, o.server_order_id, o.order_json, t.organization_id
+      FROM orders o
+      JOIN tenants t ON t.chat_id = o.chat_id
+      WHERE o.server_order_id IS NOT NULL AND t.organization_id IS NOT NULL
+      ORDER BY o.chat_id, o.server_order_id
+    `).all();
+    const insert = db.prepare(`
+      INSERT OR IGNORE INTO order_line_identity_map
+        (organization_id, chat_id, server_order_id, line_index, order_line_id, item_id, item_signature, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const createdAt = nowIso();
+      for (const row of rows) {
+        const order = parseJSON(row.order_json, {});
+        if (!Array.isArray(order?.items)) continue;
+        order.items.forEach((item, lineIndex) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+          if (String(item.order_line_id || '').trim()) return;
+          const itemId = String(item?.item_id ?? item?.product_id ?? item?.productId ?? item?.id ?? '').trim();
+          insert.run(
+            String(row.organization_id),
+            String(row.chat_id),
+            String(row.server_order_id),
+            lineIndex,
+            crypto.randomUUID(),
+            itemId || null,
+            orderLineIdentitySignature(item),
+            createdAt,
+          );
+        });
+      }
+      db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(100, createdAt);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
     }
-    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(100, createdAt);
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
   }
 }
 
