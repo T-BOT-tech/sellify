@@ -94,6 +94,24 @@ Each C2.2 batch line references one immutable `order_line_id` and records its ex
 - Existing parent-only Fulfillment remains supported for legacy Orders with no batches.
 - Once batches exist, parent-level transitions must not bypass child allocations or apply a second all-lines Inventory consequence.
 
+## C2.3 source-backed Logistics and Inventory ownership map
+
+The source audit identifies the existing authorities that C2.3 must extend rather than replace:
+
+- **Core Fulfillment parent:** `fulfillments` remains one parent per canonical Order. `transitionOrderFulfillment` is the parent-only transition command and must continue failing closed whenever non-cancelled child batches exist.
+- **Logistics assignment authority:** `delivery_assignments` owns courier assignment state (`ASSIGNED`, `ACCEPTED`, `OUT_FOR_DELIVERY`, `DELIVERED`, `REASSIGNED`, `CANCELLED`, `FAILED`). The existing active-assignment partial unique index is parent-Fulfillment scoped.
+- **Durable Logistics idempotency:** `delivery_assignment_commands` is organization-scoped and keyed by command key. C2.3 should include the optional batch ID in command fingerprints and continue returning the original assignment for a replay.
+- **Existing Logistics commands:** `assignDeliveryCourier`, `transitionDeliveryAssignment`, `selectDeliveryCourier` and `listDeliveryAssignments` are the canonical mutation/read paths. Courier workload selection already counts active assignment rows; batch assignments should remain in that same workload.
+- **Existing Inventory authority:** `inventory_movements` is canonical. `applyCoreFulfillmentInventoryConsequence` currently posts one parent-level SALE per Catalog item. It must not be reused for a batch delivery because it would deduct all Order quantities and erase split-allocation boundaries.
+- **Batch-specific Inventory consequence:** C2.3 should add a transaction-local consequence that iterates immutable `fulfillment_batch_lines`, uses integer quantity units/precision, and writes one idempotent SALE movement per batch line (event identity based on batch ID + batch-line ID). It must validate available stock at the batch's origin location and retain the Order-line reference in movement metadata.
+- **Per-batch proof/tracking:** the existing parent `fulfillments.proof_json` cannot hold independent proof for multiple deliveries because proof is immutable once captured. C2.3 must store proof and tracking on the batch, while the existing Logistics assignment remains the courier lifecycle authority.
+- **Assignment uniqueness:** extend `delivery_assignments` with an optional `fulfillment_batch_id`; retain one active parent assignment only for rows with no batch ID, and add one active assignment per batch. Reassignment history stays in the same table.
+- **Cancellation boundary:** a batch may be cancelled only before delivery. A delivered batch cannot be silently cancelled or have its SALE reversed; returns/reversals remain in the existing Inventory authority.
+- **Parent progress:** one delivered batch must not mark the entire Order delivered. Parent completion can be derived only when all fulfillable physical Order-line quantities are covered by delivered batch allocations; partial progress remains a read-model concern. C2.4 will expose per-line remaining/delivered quantities.
+- **Service boundary:** Service components remain in Service Booking. Do not create a Service Booking or mutate its state from a physical batch delivery command.
+
+C2.3 must not introduce a parallel courier lifecycle, a second Inventory ledger, a generic workflow engine, or a new event bus.
+
 ## Idempotency and audit
 
 Reuse the existing Core Fulfillment command/audit patterns. Prefer extending the existing command boundary with an optional batch reference over creating a parallel generic command engine.
