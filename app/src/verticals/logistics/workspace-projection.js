@@ -4,6 +4,8 @@
 // Assignment state. It introduces no authorization, persistence, mutation,
 // tracking, proof, routing, allocation or assignment authority.
 
+import { buildFulfillmentBatchProgressProjection } from './fulfillment-batch-progress.js';
+
 const ACTIVE_ASSIGNMENT = new Set(['ASSIGNED', 'ACCEPTED', 'OUT_FOR_DELIVERY']);
 const TERMINAL_FULFILLMENT = new Set(['delivered', 'picked_up', 'cancelled', 'failed']);
 const BATCH_UNASSIGNED_ASSIGNMENTS = new Set(['CANCELLED', 'REASSIGNED']);
