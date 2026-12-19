@@ -13060,7 +13060,7 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
     assertOrderPricingReadyForExecution(freshOrderJson, 'fulfillment');
     assertServiceDeliveryReadyForExecution(freshOrderJson);
     const fulfillmentType = normalizeCoreFulfillmentType(requestedType || freshOrderJson.fulfillment_type || 'delivery');
-    const locationId = String(requestedLocationId || actor?.locationId || '').trim();
+    const locationId = String(requestedLocationId || '').trim();
     if (!locationId) throw Object.assign(new Error('Fulfillment batch location is required'), {
       statusCode: 400, code: 'FULFILLMENT_BATCH_LOCATION_REQUIRED',
     });
