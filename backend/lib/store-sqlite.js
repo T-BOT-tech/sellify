@@ -10624,32 +10624,33 @@ export async function insertProviderNotificationEvidence(notification = {}) {
   if (existing) return { evidence: paymentEvidenceFromRow(existing), duplicate: true };
 
   const id = String(evidenceInput.id || crypto.randomUUID());
+  db.exec('BEGIN IMMEDIATE');
   try {
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, paymentAccountId: accountRow.id,
+      providerTransactionId, paymentId: null, paymentIntentId: resolvedIntentId,
+    });
     db.prepare("INSERT INTO payment_evidence (id, organization_id, location_id, payment_id, payment_intent_id, payment_account_id, provider_id, channel, evidence_type, external_reference, provider_transaction_id, provider_notification_id, authentication_reference, fingerprint, raw_payload_json, normalized_payload_json, source, observed_at, received_at, submitted_by_user_id, status, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'provider.notification', ?, ?, NULL, 'RECEIVED', ?, ?)").run(
-      id,
-      organizationId,
-      resolvedLocationId,
-      resolvedIntentId,
-      accountRow.id,
-      providerId,
-      channel,
-      evidenceType,
-      externalReference,
-      providerTransactionId,
-      authenticated.notificationId || null,
-      authenticationReference,
-      fingerprint,
-      rawPayload == null ? null : json(rawPayload),
-      normalizedPayload == null ? null : json(normalizedPayload),
-      observedAt,
-      now,
-      now,
-      now,
+      id, organizationId, resolvedLocationId, resolvedIntentId, accountRow.id, providerId,
+      channel, evidenceType, externalReference, providerTransactionId,
+      authenticated.notificationId || null, authenticationReference, fingerprint,
+      rawPayload == null ? null : json(rawPayload), normalizedPayload == null ? null : json(normalizedPayload),
+      observedAt, now, now, now,
     );
+    const persistedEvidence = paymentEvidenceFromRow(db.prepare('SELECT * FROM payment_evidence WHERE id = ?').get(id));
+    audit(null, 'payment.evidence.notification.recorded', 'payment_evidence', id, {
+      paymentId: null, paymentIntentId: persistedEvidence.paymentIntentId,
+      paymentAccountId: persistedEvidence.paymentAccountId,
+      providerId, accountIdentifier: authenticated.accountIdentifier,
+      notificationId: authenticated.notificationId, evidenceType: persistedEvidence.evidenceType,
+      fingerprint: persistedEvidence.fingerprint, source: persistedEvidence.source,
+      observedAt: persistedEvidence.observedAt,
+    }, { organizationId, lineageType: 'payment_evidence', lineageId: id });
+    db.exec('COMMIT');
+    return { evidence: persistedEvidence, duplicate: false };
   } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
     if (String(error?.message || '').includes('UNIQUE constraint failed: payment_evidence')) {
-      // A concurrent insert may have won after the preflight lookup. Re-read
-      // the identity tuple and apply the exact same semantic classification.
       if (authenticated.notificationId) {
         const identityCollision = db.prepare(
           'SELECT * FROM payment_evidence WHERE organization_id = ? AND provider_id = ? AND payment_account_id = ? AND provider_notification_id = ?'
@@ -10668,24 +10669,6 @@ export async function insertProviderNotificationEvidence(notification = {}) {
     }
     throw error;
   }
-
-  const persistedEvidence = paymentEvidenceFromRow(db.prepare('SELECT * FROM payment_evidence WHERE id = ?').get(id));
-  audit(null, 'payment.evidence.notification.recorded', 'payment_evidence', id, {
-    paymentId: null,
-    paymentIntentId: null,
-    providerId,
-    accountIdentifier: authenticated.accountIdentifier,
-    notificationId: authenticated.notificationId,
-    evidenceType: persistedEvidence.evidenceType,
-    fingerprint: persistedEvidence.fingerprint,
-    source: persistedEvidence.source,
-    observedAt: persistedEvidence.observedAt,
-  }, {
-    organizationId,
-    lineageType: 'payment_evidence',
-    lineageId: id,
-  });
-  return { evidence: persistedEvidence, duplicate: false };
 }
 
 function paymentConfirmationAttemptFromRow(row) {
@@ -11184,6 +11167,100 @@ export async function listPaymentDecisions(chatId, paymentId) {
   if (!payment) return null;
   return db.prepare('SELECT * FROM payment_decisions WHERE payment_id = ? AND organization_id = ? ORDER BY created_at DESC').all(String(paymentId), payment.organizationId).map(paymentDecisionFromRow);
 }
+export async function recordPaymentStatusObservationConflict(chatId, input = {}, actor = null) {
+  ensureDatabase();
+  const { organizationId } = await resolvePaymentContext(chatId);
+  const paymentId = String(input.paymentId || input.payment_id || '').trim();
+  const evidenceId = String(input.evidenceId || input.evidence_id || '').trim();
+  const verificationId = String(input.verificationId || input.verification_id || '').trim() || null;
+  if (!paymentId || !evidenceId) {
+    throw Object.assign(new Error('Payment and evidence are required for a status-observation conflict'), {
+      statusCode: 400, code: 'PAYMENT_STATUS_CONFLICT_CONTEXT_REQUIRED',
+    });
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const payment = db.prepare('SELECT id, state, payment_intent_id FROM payments WHERE id = ? AND organization_id = ?')
+      .get(paymentId, organizationId);
+    const evidence = db.prepare('SELECT id, payment_id, payment_intent_id, provider_transaction_id FROM payment_evidence WHERE id = ? AND organization_id = ?')
+      .get(evidenceId, organizationId);
+    if (!payment || !evidence) {
+      throw Object.assign(new Error('Payment or evidence not found for status-observation conflict'), {
+        statusCode: 404, code: 'PAYMENT_STATUS_CONFLICT_RESOURCE_NOT_FOUND',
+      });
+    }
+    if (String(evidence.payment_id || '') !== paymentId ||
+        String(evidence.payment_intent_id || '') !== String(payment.payment_intent_id || '')) {
+      throw Object.assign(new Error('Conflict evidence is not bound to the target Payment and Intent'), {
+        statusCode: 409, code: 'PAYMENT_STATUS_CONFLICT_BINDING_MISMATCH',
+      });
+    }
+    if (String(payment.state || '').toUpperCase() !== String(input.priorPaymentState || input.prior_payment_state || '').toUpperCase()) {
+      throw Object.assign(new Error('Payment state changed before the contradictory observation was recorded'), {
+        statusCode: 409, code: 'PAYMENT_STATUS_CONFLICT_STATE_CHANGED',
+      });
+    }
+    const id = String(input.id || crypto.randomUUID());
+    const now = nowIso();
+    db.prepare(`
+      INSERT INTO payment_status_observation_conflicts
+        (id, organization_id, payment_id, payment_intent_id, evidence_id, verification_id,
+         conflict_type, prior_payment_state, observed_status, provider_transaction_id,
+         reason_codes_json, review_status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'CONTRADICTORY_TERMINAL', ?, ?, ?, ?, 'OPEN', ?, ?)
+      ON CONFLICT (organization_id, evidence_id) DO NOTHING
+    `).run(id, organizationId, paymentId, payment.payment_intent_id || null, evidenceId, verificationId,
+      String(input.priorPaymentState || input.prior_payment_state).toUpperCase(),
+      String(input.observedStatus || input.observed_status || '').toUpperCase(),
+      input.providerTransactionId || input.provider_transaction_id || evidence.provider_transaction_id || null,
+      json(input.reasonCodes || input.reason_codes || ['CONTRADICTORY_TERMINAL_OBSERVATION']), now, now);
+    const conflict = db.prepare('SELECT * FROM payment_status_observation_conflicts WHERE organization_id = ? AND evidence_id = ?')
+      .get(organizationId, evidenceId);
+    audit(String(chatId), 'payment.status_observation.conflict.recorded', 'payment_status_observation_conflict', conflict.id, {
+      paymentId, paymentIntentId: payment.payment_intent_id || null,
+      evidenceId, verificationId, priorPaymentState: conflict.prior_payment_state,
+      observedStatus: conflict.observed_status, providerTransactionId: conflict.provider_transaction_id,
+      reviewStatus: conflict.review_status,
+    }, {
+      organizationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null,
+      lineageType: 'payment_status_observation_conflict', lineageId: conflict.id,
+    });
+    db.exec('COMMIT');
+    return {
+      id: conflict.id, organizationId: conflict.organization_id, paymentId: conflict.payment_id,
+      paymentIntentId: conflict.payment_intent_id || null, evidenceId: conflict.evidence_id,
+      verificationId: conflict.verification_id || null, conflictType: conflict.conflict_type,
+      priorPaymentState: conflict.prior_payment_state, observedStatus: conflict.observed_status,
+      providerTransactionId: conflict.provider_transaction_id || null,
+      reasonCodes: parseJSON(conflict.reason_codes_json, []), reviewStatus: conflict.review_status,
+      createdAt: conflict.created_at, updatedAt: conflict.updated_at,
+    };
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
+
+export async function listPaymentStatusObservationConflicts(chatId, options = {}) {
+  ensureDatabase();
+  const { organizationId } = await resolvePaymentContext(chatId);
+  const status = String(options.reviewStatus || options.review_status || '').trim().toUpperCase();
+  const rows = status
+    ? db.prepare('SELECT * FROM payment_status_observation_conflicts WHERE organization_id = ? AND review_status = ? ORDER BY created_at DESC')
+      .all(organizationId, status)
+    : db.prepare('SELECT * FROM payment_status_observation_conflicts WHERE organization_id = ? ORDER BY created_at DESC')
+      .all(organizationId);
+  return rows.map(row => ({
+    id: row.id, organizationId: row.organization_id, paymentId: row.payment_id,
+    paymentIntentId: row.payment_intent_id || null, evidenceId: row.evidence_id,
+    verificationId: row.verification_id || null, conflictType: row.conflict_type,
+    priorPaymentState: row.prior_payment_state, observedStatus: row.observed_status,
+    providerTransactionId: row.provider_transaction_id || null,
+    reasonCodes: parseJSON(row.reason_codes_json, []), reviewStatus: row.review_status,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  }));
+}
+
 export async function getPaymentIdempotency(chatId, key, commandType) {
   ensureDatabase();
   const { organizationId } = await resolvePaymentContext(chatId);
