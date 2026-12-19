@@ -13050,9 +13050,22 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
           statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_PRECISION_INVALID',
         });
       }
-      const orderedUnits = parseQuantityUnits(String(line.qty ?? line.quantity ?? ''), precision, {
+      const parsedOrderedUnits = parseQuantityUnits(String(line.qty ?? line.quantity ?? ''), precision, {
         label: 'Accepted Order-line quantity',
       });
+      const storedQuantityUnits = line.quantity_units ?? line.quantityUnits;
+      let orderedUnits = parsedOrderedUnits;
+      if (storedQuantityUnits != null) {
+        const storedText = String(storedQuantityUnits);
+        const storedNumber = Number(storedText);
+        if (!/^\\d+$/.test(storedText) || !Number.isSafeInteger(storedNumber)
+          || storedNumber !== parsedOrderedUnits) {
+          throw Object.assign(new Error('Accepted Order-line quantity units do not match its quantity snapshot'), {
+            statusCode: 409, code: 'FULFILLMENT_BATCH_ORDER_LINE_QUANTITY_SNAPSHOT_INVALID',
+          });
+        }
+        orderedUnits = storedNumber;
+      }
       const allocatedUnits = parseQuantityUnits(allocation.quantity, precision, {
         label: 'Fulfillment batch allocation quantity',
       });
