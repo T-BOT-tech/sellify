@@ -14865,25 +14865,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
           statusCode: 409, code: 'ORDER_ORGANIZATION_MISMATCH',
         });
       }
-      const batchRow = batchId ? db.prepare(`
-        SELECT * FROM fulfillment_batches
-        WHERE id = ? AND server_order_id = ? AND organization_id = ? AND status = 'OPEN'
-      `).get(batchId, String(serverOrderId), organizationId) : null;
-      if (batchId && !batchRow) throw Object.assign(new Error('Open Fulfillment batch not found'), {
-        statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
-      });
-      if (!batchId) {
-        const nonCancelledBatchCount = Number(db.prepare(`
-          SELECT COUNT(*) AS count FROM fulfillment_batches
-          WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
-        `).get(String(serverOrderId), organizationId)?.count || 0);
-        if (nonCancelledBatchCount > 0) throw Object.assign(new Error('Parent-level reassignment cannot bypass shipment batches'), {
-          statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_HANDOFF_REQUIRED',
-        });
-      }
-      const canonicalLocationId = (batchRow?.location_id || freshOrderRow.location_id)
-        ? String(batchRow?.location_id || freshOrderRow.location_id) : null;
-      // Replay an already-committed command before checking mutable courier
+      // Replay an already-committed command before checking mutable batch or courier state.
       // membership. A role revoked after the original success must not turn a
       // safe retry into a different outcome. Tenant/order scope and fingerprint
       // are still revalidated before replay.
@@ -14902,6 +14884,24 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
         db.exec('COMMIT');
         return replay;
       }
+      const batchRow = batchId ? db.prepare(`
+        SELECT * FROM fulfillment_batches
+        WHERE id = ? AND server_order_id = ? AND organization_id = ? AND status = 'OPEN'
+      `).get(batchId, String(serverOrderId), organizationId) : null;
+      if (batchId && !batchRow) throw Object.assign(new Error('Open Fulfillment batch not found'), {
+        statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
+      });
+      if (!batchId) {
+        const nonCancelledBatchCount = Number(db.prepare(`
+          SELECT COUNT(*) AS count FROM fulfillment_batches
+          WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
+        `).get(String(serverOrderId), organizationId)?.count || 0);
+        if (nonCancelledBatchCount > 0) throw Object.assign(new Error('Parent-level reassignment cannot bypass shipment batches'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_HANDOFF_REQUIRED',
+        });
+      }
+      const canonicalLocationId = (batchRow?.location_id || freshOrderRow.location_id)
+        ? String(batchRow?.location_id || freshOrderRow.location_id) : null;
       // Resolve durable key reuse before validating the payload for a new command.
       // A retry with a missing/changed target must conflict against the original
       // fingerprint rather than return an unrelated target-required error.
