@@ -3602,15 +3602,40 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId) {
   if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
   const session = await requireSession(req, chatId);
   if (req.method === 'GET') {
+    const url = new URL(req.url, 'http://localhost');
+    const batchId = String(url.searchParams.get('fulfillmentBatchId') || '').trim() || null;
+    const sessionLocation = session.locationId ? await getOrganizationLocation(chatId, session.locationId) : null;
+    if (session.locationId && !sessionLocation) return sendJSON(res, 403, {
+      error: { message: 'Session location is outside the organization scope', status: 403, code: 'LOCATION_SCOPE_DENIED' },
+    }, req);
     await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
-      location: session.locationId || null, deniedMessage: 'Logistics delivery view permission required',
+      location: sessionLocation, deniedMessage: 'Logistics delivery view permission required',
     });
-    const assignment = await getDeliveryAssignment(chatId, serverOrderId, session);
+    if (batchId) {
+      const batch = (await getOrderFulfillmentBatches(chatId, serverOrderId)).find(item => item.id === batchId);
+      if (!batch) return sendJSON(res, 404, { error: { message: 'Fulfillment batch not found', status: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND' } }, req);
+      if (batch.locationId && String(batch.locationId) !== String(session.locationId || '')) {
+        const batchLocation = await getOrganizationLocation(chatId, batch.locationId);
+        await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
+          location: batchLocation, deniedMessage: 'Logistics delivery view permission required for this batch location',
+        });
+      }
+    }
+    const assignment = await getDeliveryAssignment(chatId, serverOrderId, session, { fulfillmentBatchId: batchId });
     return sendJSON(res, 200, { assignment }, req);
   }
 
   const body = await readBody(req);
-  const location = body.locationId || body.location_id || session.locationId || null;
+  const batchId = String(body.fulfillmentBatchId || body.fulfillment_batch_id || '').trim() || null;
+  const batch = batchId
+    ? (await getOrderFulfillmentBatches(chatId, serverOrderId)).find(item => item.id === batchId)
+    : null;
+  if (batchId && !batch) return sendJSON(res, 404, { error: { message: 'Fulfillment batch not found', status: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND' } }, req);
+  const locationId = batch?.locationId || body.locationId || body.location_id || session.locationId || null;
+  const location = locationId ? await getOrganizationLocation(chatId, locationId) : null;
+  if (locationId && !location) return sendJSON(res, 403, {
+    error: { message: 'Delivery location is outside the organization scope', status: 403, code: 'LOCATION_SCOPE_DENIED' },
+  }, req);
   if (req.method === 'PATCH') {
     const action = String(body.action || body.status || '').trim().toUpperCase();
     const courierActor = Array.isArray(session.roles) && session.roles.includes('logistics_courier') || session.role === 'logistics_courier';
@@ -3619,7 +3644,7 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId) {
       await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:update_assigned', {
         location, deniedMessage: 'Assigned delivery update permission required',
       });
-      await assertCourierOwnsDelivery(chatId, serverOrderId, session);
+      await assertCourierOwnsDelivery(chatId, serverOrderId, session, { fulfillmentBatchId: batchId });
     } else {
       const permission = action === 'REASSIGNED' || action === 'REASSIGN_EXCEPTION' || action === 'CANCELLED' || action === 'FAILED'
         ? 'logistics:deliveries:reassign'
@@ -3630,7 +3655,7 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId) {
     }
     const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
     if (!idempotencyKey) return sendJSON(res, 400, { error: { message: 'Idempotency-Key is required', status: 400, code: 'IDEMPOTENCY_KEY_REQUIRED' } }, req);
-    const assignment = await transitionDeliveryAssignment(chatId, serverOrderId, action, session, { ...body, locationId: location, idempotencyKey });
+    const assignment = await transitionDeliveryAssignment(chatId, serverOrderId, action, session, { ...body, locationId, idempotencyKey });
     return sendJSON(res, 200, { assignment }, req);
   }
 
@@ -3640,7 +3665,7 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId) {
   // retried without selecting a different courier. Tenant authentication is
   // still required above, and new commands are authorization-checked inside
   // assignDeliveryCourier's transaction for logistics:deliveries:assign.
-  const assignment = await assignDeliveryCourier(chatId, serverOrderId, body.courierUserId || body.courier_user_id, session, body);
+  const assignment = await assignDeliveryCourier(chatId, serverOrderId, body.courierUserId || body.courier_user_id, session, { ...body, fulfillmentBatchId: batchId, locationId });
   return sendJSON(res, 200, { assignment }, req);
 }
 
