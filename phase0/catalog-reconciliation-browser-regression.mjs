@@ -240,7 +240,7 @@ try {
     await ui.openCatalogReconciliationForTenant(tenantId);
     window.fetch = async () => new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 });
   });
-  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByRole('button', { name: 'Refresh Inventory', exact: true }).click();
   await page.getByText('Refreshing Inventory balances…').waitFor();
   await page.getByText(/did not confirm a fresh balance response/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
@@ -248,7 +248,7 @@ try {
   await page.evaluate(() => {
     window.fetch = async () => new Response(JSON.stringify({ balances: 'malformed' }), { status: 200 });
   });
-  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByRole('button', { name: 'Refresh Inventory', exact: true }).click();
   await page.getByText('Refreshing Inventory balances…').waitFor();
   await page.getByText(/did not confirm a fresh balance response/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
@@ -270,7 +270,7 @@ try {
     window.resolveInventoryRefresh = null;
     window.fetch = async () => new Promise(resolve => { window.resolveInventoryRefresh = resolve; });
   });
-  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByRole('button', { name: 'Refresh Inventory', exact: true }).click();
   await page.getByText('Refreshing Inventory balances…').waitFor();
   await page.evaluate(async () => {
     const state = await import('/src/state.js');
