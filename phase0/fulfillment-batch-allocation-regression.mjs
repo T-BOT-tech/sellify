@@ -481,8 +481,6 @@ try {
     VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
   `).run('c23-courier-role-' + courier.id, courierMembership.id, 'logistics_courier',
     String(defaultLocation.id), courierNow);
-  const recoveryCourierSession = await createSession({ userId: recoveryCourier.id, chatId, deviceName: 'C2.4 recovery courier workspace regression' });
-  const recoveryCourierActor = { ...recoveryCourierSession, userId: String(recoveryCourier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
   const courierSession = await createSession({ userId: courier.id, chatId, deviceName: 'C2.3 courier regression' });
   const courierActor = { ...courierSession, userId: String(courier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
   const secondCourier = await getOrCreateUserByTelegram('c23-second-courier-' + Date.now(), 'C2.3 Second Courier');
@@ -537,6 +535,8 @@ try {
     VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
   `).run('c23-recovery-courier-role-' + recoveryCourier.id, recoveryMembership.id, 'logistics_courier',
     String(defaultLocation.id), courierNow);
+  const recoveryCourierSession = await createSession({ userId: recoveryCourier.id, chatId, deviceName: 'C2.4 recovery courier workspace regression' });
+  const recoveryCourierActor = { ...recoveryCourierSession, userId: String(recoveryCourier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
   const recoveryAssignment = await transitionDeliveryAssignment(chatId, orderId, 'REASSIGN_EXCEPTION', dispatcherActor, {
     batchId: second.batch.id, expectedVersion: 2, courierUserId: recoveryCourier.id,
     idempotencyKey: 'c23-recover-second-batch', reason: 'Reassign after failed dispatch',
