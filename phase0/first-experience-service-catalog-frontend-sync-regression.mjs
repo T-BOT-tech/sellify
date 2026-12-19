@@ -721,6 +721,8 @@ assert.match(catalogSource, /const previousProducts = products;[\s\S]*?const rem
   'background catalog pull must apply and durably persist the canonical remote snapshot');
 assert.match(catalogSource, /persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\)[\s\S]*?markCatalogSynced\(\)/,
   'background catalog pull must persist the tenant version and accepted base before clearing its pending marker');
+assert.match(productsCatalogSource, /value === null \|\| \(Number\.isInteger\(value\) && value >= 0\)/,
+  'tenant Catalog version storage must support clearing an absent prior version during rollback');
 assert.match(catalogSource, /async function restoreCatalogAcceptanceState\(tenantId, previousProducts, previousVersion, previousBase\)[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, previousProducts\)[\s\S]*?persistCatalogVersionForTenant\(tenantId, previousVersion\)[\s\S]*?restoreCatalogBaseSnapshotForTenant\(tenantId, previousBase\)[\s\S]*?setCatalogVersion\(previousVersion\)/,
   'rollback must restore durable products, tenant version and accepted base together');
 assert.match(catalogSource, /const previousBase = await loadCatalogBaseSnapshotForTenant\(config\.chatId\);[\s\S]*?if \(!await persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
