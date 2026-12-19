@@ -13456,13 +13456,20 @@ function applyFulfillmentBatchInventoryConsequence(chatId, batchRow, fulfillment
     const precision = Number(line.quantity_precision);
     const acceptedPrecision = Number(orderLine.quantity_precision ?? orderLine.quantityPrecision ?? 0);
     const acceptedQuantityUnits = orderLine.quantity_units ?? orderLine.quantityUnits;
+    const parsedAcceptedUnits = parseQuantityUnits(String(orderLine.qty ?? orderLine.quantity ?? ''), precision, {
+      label: 'Accepted Order-line quantity',
+    });
     const acceptedUnitCode = String(orderLine.unit || orderLine.unit_code || '').trim();
+    const storedUnitsInvalid = acceptedQuantityUnits != null
+      && (!/^\d+$/.test(String(acceptedQuantityUnits))
+        || !Number.isSafeInteger(Number(acceptedQuantityUnits))
+        || Number(acceptedQuantityUnits) !== parsedAcceptedUnits);
     if (!Number.isSafeInteger(quantityUnits) || quantityUnits <= 0
+      || quantityUnits > parsedAcceptedUnits
       || !Number.isInteger(precision) || precision < 0 || precision > 6
       || precision !== acceptedPrecision
       || String(line.unit_code || '') !== acceptedUnitCode
-      || (acceptedQuantityUnits != null && (!/^\d+$/.test(String(acceptedQuantityUnits))
-        || !Number.isSafeInteger(Number(acceptedQuantityUnits))))) {
+      || storedUnitsInvalid) {
       throw Object.assign(new Error('Fulfillment batch quantity/unit snapshot does not match its accepted Order line'), {
         statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_SNAPSHOT_INVALID',
       });
