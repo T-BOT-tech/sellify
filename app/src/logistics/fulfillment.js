@@ -479,7 +479,7 @@ export async function reconcileQueuedFulfillments() {
   }
   saveJSON(STORAGE_KEYS.orders, orders);
   renderLogistics();
-  refreshDeliveryAssignments();
+  refreshDeliveryAssignments({ skipOutboxFlush: true });
 }
 
 export async function advanceFulfillmentOrder(orderId) {
@@ -531,8 +531,10 @@ if (typeof window !== 'undefined') {
     try {
       const { flushCommandOutbox } = await import('../sync/outbox.js');
       await flushCommandOutbox('fulfillment.transition');
+      await flushDeliveryAssignmentOutbox();
     } finally {
       await reconcileQueuedFulfillments();
+      await reconcileQueuedDeliveryAssignments();
     }
   });
 }
