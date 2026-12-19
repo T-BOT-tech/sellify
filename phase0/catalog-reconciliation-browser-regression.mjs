@@ -242,7 +242,8 @@ try {
     window.fetch = async () => new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 });
   });
   await page.getByRole('button', { name: 'Refresh Inventory', exact: true }).click();
-  await page.getByText('Refreshing Inventory balances…').waitFor();
+  // The mocked 503 response is immediate, so the transient REFRESHING state
+  // may be gone before Playwright's next poll; assert the durable failure state.
   await page.getByText(/did not confirm a fresh balance response/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
     'failed Inventory refresh must keep Catalog reconciliation blocked');
@@ -250,7 +251,6 @@ try {
     window.fetch = async () => new Response(JSON.stringify({ balances: 'malformed' }), { status: 200 });
   });
   await page.getByRole('button', { name: 'Refresh Inventory', exact: true }).click();
-  await page.getByText('Refreshing Inventory balances…').waitFor();
   await page.getByText(/did not confirm a fresh balance response/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
     'malformed Inventory response must not be treated as fresh');
