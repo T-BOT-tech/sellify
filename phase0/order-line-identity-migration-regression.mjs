@@ -92,7 +92,9 @@ try {
   const retriedOrder = (await retried.getOrders(tenant.chatId))
     .find(order => order.server_order_id === synced.order_id || order.order_id === synced.order_id || order.id === 'legacy-order-local');
   const retriedIds = retriedOrder.items.map(item => item.order_line_id);
-  assert.deepEqual(retriedIds, firstIds, 'backfill retry must preserve existing IDs and restore missing IDs');
+  assert.equal(retriedIds[0], firstIds[0], 'backfill retry must preserve identities already committed');
+  assert.ok(retriedIds[1] && retriedIds[1] !== firstIds[0], 'backfill retry must generate a distinct identity for the missing sidecar row');
+  assert.equal(new Set(retriedIds).size, 2, 'retry must leave all legacy Order lines with distinct identities');
   inspectDb = retried.getDatabaseForTests();
   assert.equal(inspectDb.prepare('SELECT COUNT(*) AS count FROM order_line_identity_map WHERE chat_id = ? AND server_order_id = ?')
     .get(tenant.chatId, synced.order_id).count, 2);
