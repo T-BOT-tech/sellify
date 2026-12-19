@@ -78,7 +78,9 @@ async function refreshInventoryForConflict(item, button, statusNode) {
         : 'Inventory did not confirm a fresh balance response. Cached or unknown data cannot resolve this conflict.';
       return;
     }
-    choices[item.conflictId] = 'refresh-inventory';
+    for (const conflict of activeResult.conflicts) {
+      if (conflict.kind === 'inventory-authority-required') choices[conflict.conflictId] = 'refresh-inventory';
+    }
     statusNode.textContent = 'Inventory refresh confirmed for this business and location. The current server Catalog stock revision can now be accepted; Inventory balances were not changed.';
     const apply = ensureDialog().querySelector('#catalogReconciliationApply');
     apply.disabled = activeResult.conflicts.some(conflict => !choices[conflict.conflictId]);
