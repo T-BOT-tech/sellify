@@ -187,7 +187,51 @@ try {
   );
   assert.ok(tenant.organizationId !== otherTenant.organizationId);
 
-  console.log('C2.2 Fulfillment batch allocation, split quantity, retry, cancellation, domain boundaries and tenant isolation: PASS');
+  // Legacy parent-only Fulfillment remains supported, but its Inventory
+  // consequence must honor the accepted line snapshots too: DISPLAY_ONLY is
+  // excluded while INCLUDED physical Product lines still consume stock.
+  const parentOnlySync = await saveQueuedOrders(chatId, [{
+    id: 'local-parent-only-order',
+    currency: tenant.currency || 'ETB',
+    fulfillment_type: 'delivery',
+    delivery_address: 'Bishoftu',
+    items: [
+      { item_id: 'batch-product-kg', name: 'Bulk Product', qty: '2.00', price: 100, unit: 'kg', quantity_precision: 2 },
+      { item_id: 'batch-included-product', name: 'Included Accessory', qty: 1, price: 25 },
+      { item_id: 'batch-display-product', name: 'Display Sample', qty: 3, price: 10 },
+    ],
+  }]);
+  assert.equal(parentOnlySync[0].status, 'synced');
+  const parentOnlyOrderId = parentOnlySync[0].order_id;
+  const parentOnlyRow = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?')
+    .get(chatId, parentOnlyOrderId);
+  const parentOnlyJson = JSON.parse(parentOnlyRow.order_json);
+  parentOnlyJson.items.find(item => item.item_id === 'batch-included-product').price_treatment = 'INCLUDED';
+  parentOnlyJson.items.find(item => item.item_id === 'batch-display-product').price_treatment = 'DISPLAY_ONLY';
+  db.prepare('UPDATE orders SET order_json = ? WHERE chat_id = ? AND server_order_id = ?')
+    .run(JSON.stringify(parentOnlyJson), chatId, parentOnlyOrderId);
+
+  await transitionOrderFulfillment(chatId, parentOnlyOrderId, 'out_for_delivery', null, {
+    idempotencyKey: 'c22-parent-only-start',
+  });
+  await transitionOrderFulfillment(chatId, parentOnlyOrderId, 'delivered', null, {
+    idempotencyKey: 'c22-parent-only-delivered',
+  });
+  const parentOnlyFulfillment = await getOrderFulfillment(chatId, parentOnlyOrderId);
+  const parentMovements = db.prepare(`
+    SELECT product_id, quantity FROM inventory_movements
+    WHERE reference_type = 'fulfillment' AND reference_id = ?
+    ORDER BY product_id
+  `).all(parentOnlyFulfillment.id);
+  assert.deepEqual(parentMovements.map(row => [row.product_id, Number(row.quantity)]).sort(),
+    [['batch-included-product', -1], ['batch-product-kg', -2]],
+    'parent-only Inventory consequence must deduct chargeable and INCLUDED Products but not DISPLAY_ONLY Products');
+  const parentOnlyBalances = await getInventoryBalances(chatId);
+  assert.equal(parentOnlyBalances.find(row => row.productId === 'batch-product-kg')?.quantity, 48);
+  assert.equal(parentOnlyBalances.find(row => row.productId === 'batch-included-product')?.quantity, 9);
+  assert.equal(parentOnlyBalances.find(row => row.productId === 'batch-display-product')?.quantity, 10);
+
+  console.log('C2.2 Fulfillment batch allocation, split quantity, retry, cancellation, parent DISPLAY_ONLY safety, domain boundaries and tenant isolation: PASS');
 } finally {
   if (testDb) testDb.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
