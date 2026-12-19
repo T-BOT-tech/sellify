@@ -178,6 +178,8 @@ try {
         quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 0 },
       { componentKey: 'installation-service', catalogItemId: 'b4-installation', selectionMode: 'REQUIRED',
         quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 1 },
+      { componentKey: 'installation-followup', catalogItemId: 'b4-installation', selectionMode: 'OPTIONAL',
+        quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'CHARGEABLE', displayOrder: 2 },
       { componentKey: 'service-info', catalogItemId: 'b4-service-info', selectionMode: 'OPTIONAL',
         quantityMode: 'FIXED', defaultQuantity: '1', priceTreatment: 'DISPLAY_ONLY', displayOrder: 2 },
     ],
@@ -192,16 +194,18 @@ try {
     offerings: [{
       offeringId: hybridOffering.id,
       versionNumber: 1,
-      components: [{ componentKey: 'service-info' }],
+      components: [{ componentKey: 'service-info' }, { componentKey: 'installation-followup' }],
     }],
     notes: 'B4 hybrid Offering conversion snapshot',
   }, actor);
-  assert.equal(hybridQuote.items.length, 3);
+  assert.equal(hybridQuote.items.length, 4);
   const hybridProductSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'main-product');
   const hybridServiceSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'installation-service');
+  const hybridFollowupSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'installation-followup');
   const hybridInfoSnapshot = hybridQuote.items.find(item => item.offeringComponentKey === 'service-info');
   assert.equal(hybridProductSnapshot.catalogItemType, 'product');
   assert.equal(hybridServiceSnapshot.catalogItemType, 'service');
+  assert.equal(hybridFollowupSnapshot.catalogItemType, 'service');
   assert.equal(hybridInfoSnapshot.priceTreatment, 'DISPLAY_ONLY');
   assert.equal(hybridInfoSnapshot.unitPriceMinor, 0);
   assert.equal(hybridInfoSnapshot.lineTotalMinor, 0);
@@ -267,6 +271,7 @@ try {
   assert.equal(hybridConverted.order.items.length, hybridQuote.items.length);
   const convertedProduct = hybridConverted.order.items.find(item => item.offering_component_key === 'main-product');
   const convertedService = hybridConverted.order.items.find(item => item.offering_component_key === 'installation-service');
+  const convertedFollowup = hybridConverted.order.items.find(item => item.offering_component_key === 'installation-followup');
   const convertedInfo = hybridConverted.order.items.find(item => item.offering_component_key === 'service-info');
   assert.equal(convertedProduct.price, hybridProductSnapshot.unitPriceMinor);
   assert.equal(convertedProduct.description, hybridProductSnapshot.description);
@@ -278,6 +283,9 @@ try {
   assert.equal(convertedService.price, hybridServiceSnapshot.unitPriceMinor);
   assert.equal(convertedService.offering_component_key, hybridServiceSnapshot.offeringComponentKey);
   assert.equal(convertedService.offering_version_id, hybridServiceSnapshot.offeringVersionId);
+  assert.equal(convertedFollowup.catalog_item_type, 'service');
+  assert.equal(convertedFollowup.order_line_id, hybridFollowupSnapshot.id);
+  assert.notEqual(convertedFollowup.order_line_id, convertedService.order_line_id);
   assert.equal(convertedInfo.price_treatment, 'DISPLAY_ONLY');
   assert.equal(convertedInfo.price, 0);
   assert.equal(hybridConverted.paymentState, 'UNPAID');
@@ -473,6 +481,13 @@ try {
     });
     return { response, body: await response.json().catch(() => ({})) };
   }
+  const ambiguousHybridBookingPayload = { ...hybridBookingPayload };
+  delete ambiguousHybridBookingPayload.order_line_id;
+  const ambiguousHybridBooking = await createHybridBooking('b4-hybrid-service-booking-ambiguous-0001', ambiguousHybridBookingPayload);
+  assert.equal(ambiguousHybridBooking.response.status, 409);
+  assert.equal(ambiguousHybridBooking.body.error.code, 'SERVICE_BOOKING_ORDER_LINE_REQUIRED',
+    'duplicate service Catalog items in an Offering require an exact component Order-line reference');
+
   const hybridBooking = await createHybridBooking(hybridBookingKey);
   assert.equal(hybridBooking.response.status, 201,
     'an accepted Quote service component must be bookable through the canonical Service Booking HTTP boundary');
@@ -483,9 +498,18 @@ try {
   assert.equal(hybridBookingReplay.response.status, 200);
   assert.equal(hybridBookingReplay.body.replayed, true);
   assert.equal(hybridBookingReplay.body.booking.id, hybridBooking.body.booking.id);
+  const followupBooking = await createHybridBooking('b4-hybrid-followup-booking-0001', {
+    ...hybridBookingPayload,
+    order_line_id: convertedFollowup.order_line_id,
+    requested_start: '2027-01-14T09:00:00+03:00',
+    requested_end: '2027-01-14T10:00:00+03:00',
+  });
+  assert.equal(followupBooking.response.status, 201);
+  assert.equal(followupBooking.body.booking.order_line_id, convertedFollowup.order_line_id);
+  assert.notEqual(followupBooking.body.booking.id, hybridBooking.body.booking.id);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM service_bookings WHERE server_order_id = ?')
-    .get(hybridConverted.order.server_order_id).n, 1,
-    'the booking retry must not create a second operational request');
+    .get(hybridConverted.order.server_order_id).n, 2,
+    'distinct Offering service components must create independently traceable operational requests');
 
   const displayOnlyBooking = await createHybridBooking('b4-display-only-booking-0001', {
     ...hybridBookingPayload,
