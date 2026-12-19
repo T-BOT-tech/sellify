@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sellify-fulfillment-batches-'));
 process.env.SELLIFY_DATA_DIR = dataDir;
@@ -21,6 +22,7 @@ const {
   transitionOrderFulfillment,
   getInventoryBalances,
   getDatabaseForTests,
+  applyDeliveryAssignmentBatchMigration,
   getOrCreateUserByTelegram,
   ensureMembership,
   createSession,
@@ -31,7 +33,189 @@ const {
   appendInventoryMovement,
 } = await import('../backend/lib/store-sqlite.js');
 
+
+function createMigration102Fixture(stage = 'fresh', options = {}) {
+  const fixture = new DatabaseSync(':memory:');
+  fixture.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+    CREATE TABLE fulfillment_batches (id TEXT PRIMARY KEY);
+    CREATE TABLE delivery_assignments (
+      id TEXT PRIMARY KEY,
+      fulfillment_id TEXT NOT NULL,
+      organization_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO fulfillment_batches (id) VALUES ('batch-a'), ('batch-b');
+    INSERT INTO delivery_assignments (id, fulfillment_id, organization_id, status, updated_at)
+      VALUES
+        ('legacy-active', 'fulfillment-1', 'org-1', 'ASSIGNED', '2026-12-19T00:00:00.000Z'),
+        ('legacy-history', 'fulfillment-1', 'org-1', 'DELIVERED', '2026-12-18T00:00:00.000Z');
+  `);
+
+  if (!options.omitLegacyIndex) {
+    fixture.exec(`
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_fulfillment
+        ON delivery_assignments(fulfillment_id)
+        WHERE status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `);
+  }
+  if (stage !== 'fresh') {
+    const fk = options.wrongForeignKey
+      ? 'REFERENCES wrong_batches(id) ON DELETE CASCADE'
+      : 'REFERENCES fulfillment_batches(id) ON DELETE CASCADE';
+    fixture.exec(`ALTER TABLE delivery_assignments ADD COLUMN batch_id TEXT ${fk}`);
+  }
+  if (['both-columns','parent-index','batch-index','all-indexes'].includes(stage)) {
+    fixture.exec('ALTER TABLE delivery_assignments ADD COLUMN proof_json TEXT');
+  }
+  if (['parent-index','batch-index','all-indexes'].includes(stage)) {
+    fixture.exec('DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment');
+    fixture.exec(`
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_parent
+        ON delivery_assignments(fulfillment_id)
+        WHERE batch_id IS NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `);
+  }
+  if (['batch-index','all-indexes'].includes(stage)) {
+    fixture.exec(`
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_batch
+        ON delivery_assignments(batch_id)
+        WHERE batch_id IS NOT NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `);
+  }
+  if (stage === 'all-indexes') {
+    fixture.exec(`
+      CREATE INDEX idx_delivery_assignments_batch
+        ON delivery_assignments(organization_id, batch_id, status, updated_at DESC)
+    `);
+  }
+  return fixture;
+}
+
+function assertMigration102Complete(fixture) {
+  const columns = fixture.prepare('PRAGMA table_info(delivery_assignments)').all()
+    .map(column => column.name);
+  assert.ok(columns.includes('batch_id'));
+  assert.ok(columns.includes('proof_json'));
+  const fk = fixture.prepare("PRAGMA foreign_key_list('delivery_assignments')").all()
+    .find(key => key.from === 'batch_id');
+  assert.equal(fk?.table, 'fulfillment_batches');
+  assert.equal(fk?.to, 'id');
+  assert.equal(String(fk?.on_delete).toUpperCase(), 'CASCADE');
+  const indexes = new Set(fixture.prepare("PRAGMA index_list('delivery_assignments')").all()
+    .map(index => index.name));
+  assert.ok(!indexes.has('idx_delivery_assignments_active_fulfillment'));
+  assert.ok(indexes.has('idx_delivery_assignments_active_parent'));
+  assert.ok(indexes.has('idx_delivery_assignments_active_batch'));
+  assert.ok(indexes.has('idx_delivery_assignments_batch'));
+  assert.ok(fixture.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get());
+  assert.equal(fixture.prepare('SELECT COUNT(*) AS count FROM delivery_assignments').get().count, 2,
+    'migration must preserve legacy assignment history');
+  assert.equal(fixture.prepare("SELECT COUNT(*) AS count FROM delivery_assignments WHERE batch_id IS NULL").get().count, 2,
+    'legacy parent assignments must remain NULL-scoped');
+  assert.deepEqual(fixture.prepare('PRAGMA foreign_key_check').all(), []);
+}
+
+function runMigration102RetryRegression() {
+  for (const stage of ['fresh', 'batch-column', 'both-columns', 'parent-index', 'batch-index', 'all-indexes']) {
+    const fixture = createMigration102Fixture(stage);
+    try {
+      assert.equal(applyDeliveryAssignmentBatchMigration(fixture, '2026-12-20T00:00:00.000Z'), true,
+        `migration 102 should complete from interrupted state: ${stage}`);
+      assertMigration102Complete(fixture);
+      assert.equal(applyDeliveryAssignmentBatchMigration(fixture, '2026-12-20T00:01:00.000Z'), false,
+        'a second migration run must be a harmless no-op');
+      assert.equal(fixture.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 102').get().count, 1);
+      fixture.prepare(`
+        INSERT INTO delivery_assignments
+          (id, fulfillment_id, organization_id, status, updated_at, batch_id)
+        VALUES ('batch-assignment-a', 'fulfillment-1', 'org-1', 'ASSIGNED', '2026-12-20T00:00:00.000Z', 'batch-a')
+      `).run();
+      assert.throws(() => fixture.prepare(`
+        INSERT INTO delivery_assignments
+          (id, fulfillment_id, organization_id, status, updated_at, batch_id)
+        VALUES ('batch-assignment-a-duplicate', 'fulfillment-1', 'org-1', 'ACCEPTED', '2026-12-20T00:00:01.000Z', 'batch-a')
+      `).run(), /UNIQUE constraint failed/,
+      'one active assignment per batch must remain enforced');
+      assert.throws(() => fixture.prepare(`
+        INSERT INTO delivery_assignments
+          (id, fulfillment_id, organization_id, status, updated_at)
+        VALUES ('parent-assignment-duplicate', 'fulfillment-1', 'org-1', 'ACCEPTED', '2026-12-20T00:00:02.000Z')
+      `).run(), /UNIQUE constraint failed/,
+      'one active parent assignment per Fulfillment must remain enforced');
+      fixture.prepare(`
+        INSERT INTO delivery_assignments
+          (id, fulfillment_id, organization_id, status, updated_at, batch_id)
+        VALUES ('batch-assignment-b', 'fulfillment-1', 'org-1', 'ASSIGNED', '2026-12-20T00:00:03.000Z', 'batch-b')
+      `).run();
+    } finally {
+      fixture.close();
+    }
+  }
+
+  const wrongForeignKey = createMigration102Fixture('batch-column', { wrongForeignKey: true });
+  try {
+    assert.throws(() => applyDeliveryAssignmentBatchMigration(wrongForeignKey), /requires batch_id to reference fulfillment_batches/);
+    assert.equal(wrongForeignKey.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get(), undefined);
+    assert.ok(wrongForeignKey.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_delivery_assignments_active_fulfillment'").get(),
+      'incompatible pre-existing FK must fail closed without dropping the legacy index');
+    assert.equal(wrongForeignKey.prepare("PRAGMA table_info(delivery_assignments)").all().some(column => column.name === 'proof_json'), false);
+  } finally {
+    wrongForeignKey.close();
+  }
+
+  const legacyIndexCollision = createMigration102Fixture('fresh');
+  try {
+    legacyIndexCollision.exec(`
+      DROP INDEX idx_delivery_assignments_active_fulfillment;
+      CREATE INDEX idx_delivery_assignments_active_fulfillment
+        ON delivery_assignments(organization_id)
+    `);
+    assert.throws(() => applyDeliveryAssignmentBatchMigration(legacyIndexCollision), /incompatible legacy active assignment index/);
+    assert.equal(legacyIndexCollision.prepare("PRAGMA table_info(delivery_assignments)").all().some(column => column.name === 'batch_id'), false,
+      'an incompatible legacy index must abort and roll back the migration');
+    assert.ok(legacyIndexCollision.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_delivery_assignments_active_fulfillment'").get(),
+      'the incompatible legacy index must not be silently dropped');
+  } finally {
+    legacyIndexCollision.close();
+  }
+
+  const indexCollision = createMigration102Fixture('fresh');
+  try {
+    indexCollision.exec('CREATE INDEX idx_delivery_assignments_active_parent ON delivery_assignments(organization_id)');
+    assert.throws(() => applyDeliveryAssignmentBatchMigration(indexCollision), /incompatible index definition/);
+    assert.equal(indexCollision.prepare("PRAGMA table_info(delivery_assignments)").all().some(column => column.name === 'batch_id'), false,
+      'DDL must roll back when an existing index name has an incompatible definition');
+    assert.ok(indexCollision.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_delivery_assignments_active_fulfillment'").get(),
+      'failed migration must restore the legacy index through transaction rollback');
+    assert.equal(indexCollision.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get(), undefined);
+  } finally {
+    indexCollision.close();
+  }
+
+  const uniquenessConflict = createMigration102Fixture('fresh', { omitLegacyIndex: true });
+  try {
+    uniquenessConflict.prepare(`
+      INSERT INTO delivery_assignments (id, fulfillment_id, organization_id, status, updated_at)
+      VALUES ('legacy-active-duplicate', 'fulfillment-1', 'org-1', 'OUT_FOR_DELIVERY', '2026-12-19T00:00:01.000Z')
+    `).run();
+    assert.throws(() => applyDeliveryAssignmentBatchMigration(uniquenessConflict), /UNIQUE constraint failed/);
+    assert.equal(uniquenessConflict.prepare("PRAGMA table_info(delivery_assignments)").all().some(column => column.name === 'batch_id'), false,
+      'conflicting active parent rows must abort and roll back the migration');
+    assert.equal(uniquenessConflict.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get(), undefined,
+      'migration marker must not be written after a failed uniqueness check');
+  } finally {
+    uniquenessConflict.close();
+  }
+
+  console.log('C2.3 migration 102 partial-state retry, atomic rollback, FK/index validation and legacy-data preservation: PASS');
+}
+
+
 try {
+  runMigration102RetryRegression();
   const chatId = 'fulfillment-batches-c22';
   const tenant = await getOrCreateTenant(chatId);
   await saveCatalog(chatId, [
@@ -297,6 +481,8 @@ try {
     VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
   `).run('c23-courier-role-' + courier.id, courierMembership.id, 'logistics_courier',
     String(defaultLocation.id), courierNow);
+  const recoveryCourierSession = await createSession({ userId: recoveryCourier.id, chatId, deviceName: 'C2.4 recovery courier workspace regression' });
+  const recoveryCourierActor = { ...recoveryCourierSession, userId: String(recoveryCourier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
   const courierSession = await createSession({ userId: courier.id, chatId, deviceName: 'C2.3 courier regression' });
   const courierActor = { ...courierSession, userId: String(courier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
   const secondCourier = await getOrCreateUserByTelegram('c23-second-courier-' + Date.now(), 'C2.3 Second Courier');
@@ -351,8 +537,6 @@ try {
     VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
   `).run('c23-recovery-courier-role-' + recoveryCourier.id, recoveryMembership.id, 'logistics_courier',
     String(defaultLocation.id), courierNow);
-  const recoveryCourierSession = await createSession({ userId: recoveryCourier.id, chatId, deviceName: 'C2.4 recovery courier workspace regression' });
-  const recoveryCourierActor = { ...recoveryCourierSession, userId: String(recoveryCourier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
   const recoveryAssignment = await transitionDeliveryAssignment(chatId, orderId, 'REASSIGN_EXCEPTION', dispatcherActor, {
     batchId: second.batch.id, expectedVersion: 2, courierUserId: recoveryCourier.id,
     idempotencyKey: 'c23-recover-second-batch', reason: 'Reassign after failed dispatch',
