@@ -35,6 +35,7 @@ A `DISPLAY_ONLY` service component is informational and must not create an opera
 ### Order-line identity
 
 - Accepted Quote line ID is preserved as `order_line_id` in the converted seller Order line.
+- Newly synchronized non-Marketplace seller Orders receive server-generated, distinct `order_line_id` values after the existing local-Order idempotency lookup. A retry returns the persisted line IDs rather than generating replacements.
 - The ID is scoped by the canonical Order ID; it is not a global Catalog identifier.
 - Offering ID, Offering version, component key, price treatment and accepted commercial snapshots remain on the Order line.
 - Existing Marketplace/legacy Orders without explicit line IDs retain a compatibility path: a unique matching service line may be resolved from its existing line ID or Catalog item ID.
@@ -81,14 +82,15 @@ A `DISPLAY_ONLY` service component is informational and must not create an opera
 
 The B4 regression exercises:
 1. Quote conversion preserves the immutable service Order-line ID.
-2. Two Offering components referencing the same service Catalog item are independently addressable.
-3. A booking request without an exact line reference is rejected when the same service appears in multiple components.
-4. An explicit line reference creates a `REQUESTED` booking and is returned by the authenticated HTTP endpoint.
-5. Same-key retry replays the same booking without creating another.
-6. A `DISPLAY_ONLY` service component is rejected.
-7. A Product line cannot be used as a Service Booking reference.
-8. Quote conversion itself creates no booking, Inventory movement or payment-ledger entry.
-9. The operator workspace surfaces the linked Offering component.
+2. Normal seller Order sync assigns distinct server-owned line IDs and preserves them on idempotent retry.
+3. Two Offering components referencing the same service Catalog item are independently addressable.
+4. A booking request without an exact line reference is rejected when the same service appears in multiple components.
+5. An explicit line reference creates a `REQUESTED` booking and is returned by the authenticated HTTP endpoint.
+6. Same-key retry replays the same booking without creating another.
+7. A `DISPLAY_ONLY` service component is rejected.
+8. A Product line cannot be used as a Service Booking reference.
+9. Quote conversion itself creates no booking, Inventory movement or payment-ledger entry.
+10. The operator workspace surfaces the linked Offering component.
 
 CI is pending; no test result is claimed until the current PR head completes.
 
