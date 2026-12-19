@@ -11,9 +11,11 @@
 import { escapeHtml, escapeAttr } from '../utils/index.js';
 import { config, currentStaff, orders, products, warehouseLocations } from '../state.js';
 import {
-  deliveryAssignments, isLogisticsEnabled, selectedFulfillmentType, setSelectedFulfillmentType,
+  deliveryAssignments, fulfillmentBatches, isLogisticsEnabled, selectedFulfillmentType, setSelectedFulfillmentType,
   nextFulfillmentStatus, isFulfillmentFinal, fulfillmentStatusLabel, canonicalDeliveryAssignment,
-  refreshDeliveryAssignments, transitionDeliveryAssignmentForOrder, assignDeliveryCourierForOrder, listLogisticsStaff
+  refreshDeliveryAssignments, refreshFulfillmentBatches, transitionDeliveryAssignmentForOrder,
+  assignDeliveryCourierForOrder, transitionDeliveryAssignmentForBatch, assignDeliveryCourierForBatch,
+  getDeliveryAssignmentCommandState, listLogisticsStaff
 } from './fulfillment.js';
 // Phase 8 fix (see modularization plan §5, Phase 8): these used to come
 // from '../main.js', which only re-exported them from their real owning
@@ -94,7 +96,7 @@ export function setFulfillmentType(type) {
   renderOrderFulfillmentPicker();
 }
 
-function renderDeliveryWorkloadSummary(assignments) {
+function renderDeliveryWorkloadSummary(assignments, batches = []) {
   const active = (Array.isArray(assignments) ? assignments : []).filter(a =>
     !['CANCELLED', 'FAILED', 'REASSIGNED', 'DELIVERED'].includes(String(a.status || '').toUpperCase())
   );
@@ -108,6 +110,15 @@ function renderDeliveryWorkloadSummary(assignments) {
     acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
+  const batchList = Array.isArray(batches) ? batches : [];
+  const batchCounts = {
+    total: batchList.length,
+    unassigned: batchList.filter(batch => batch.executionStatus === 'UNASSIGNED').length,
+    active: batchList.filter(batch => ['ASSIGNED', 'ACCEPTED', 'OUT_FOR_DELIVERY'].includes(batch.executionStatus)).length,
+    delivered: batchList.filter(batch => batch.executionStatus === 'DELIVERED').length,
+    failed: batchList.filter(batch => batch.executionStatus === 'FAILED').length,
+    queued: batchList.filter(batch => ['queued', 'reconciling'].includes(batch.syncStatus)).length,
+  };
   const statusSummary = ['ASSIGNED', 'ACCEPTED', 'OUT_FOR_DELIVERY']
     .filter(status => counts[status])
     .map(status => `${status.replaceAll('_', ' ')}: ${counts[status]}`)
@@ -117,13 +128,181 @@ function renderDeliveryWorkloadSummary(assignments) {
     .slice(0, 6)
     .map(([name, count]) => `${escapeHtml(name)}: ${count}`)
     .join(' · ');
-  if (!active.length) return '';
+  if (!active.length && !batchCounts.total) return '';
   return `
     <div class="logistics-meta" style="margin-bottom:10px;padding:8px 10px;">
       <strong>Delivery workload</strong>
       ${statusSummary ? `<span style="margin-left:8px;">${escapeHtml(statusSummary)}</span>` : ''}
       ${courierSummary ? `<div style="margin-top:4px;">By courier: ${courierSummary}</div>` : ''}
+      ${batchCounts.total ? `<div style="margin-top:4px;">Batches: ${batchCounts.total} · Unassigned: ${batchCounts.unassigned} · Active: ${batchCounts.active} · Delivered: ${batchCounts.delivered} · Failed: ${batchCounts.failed}${batchCounts.queued ? ` · Queued: ${batchCounts.queued}` : ''}</div>` : ''}
     </div>`;
+}
+
+let logisticsDispatchFilters = { status: '', courierUserId: '' };
+
+function currentStaffRole() {
+  const contextual = Array.isArray(config.contextualRoles) ? config.contextualRoles : [];
+  if (contextual.some(r => r && r.role === 'logistics_courier')) return 'logistics_courier';
+  if (contextual.some(r => r && r.role === 'logistics_dispatcher')) return 'logistics_dispatcher';
+  if (contextual.some(r => r && r.role === 'logistics_manager')) return 'logistics_manager';
+  return config.currentStaffRole || config.authRole || config.tenantRole || 'staff';
+}
+
+function logisticsWorkspaceRole() {
+  return String(currentStaffRole()).toLowerCase();
+}
+
+function currentCourierUserId() {
+  return String(config.authUser?.id || config.userId || '').trim();
+}
+
+function renderWorkspaceModeHeader(role, assignments, batches = []) {
+  const activeAssignments = (Array.isArray(assignments) ? assignments : [])
+    .filter(a => !['CANCELLED', 'FAILED', 'REASSIGNED', 'DELIVERED'].includes(String(a.status || '').toUpperCase()));
+  const activeBatches = (Array.isArray(batches) ? batches : [])
+    .filter(batch => ['UNASSIGNED', 'ASSIGNED', 'ACCEPTED', 'OUT_FOR_DELIVERY'].includes(String(batch.executionStatus || '').toUpperCase()));
+  const activeCount = activeAssignments.length + activeBatches.length;
+  const label = role === 'logistics_courier'
+    ? 'My deliveries'
+    : role === 'logistics_viewer'
+      ? 'Delivery tracking'
+      : 'Logistics operations';
+  const subtitle = role === 'logistics_courier'
+    ? 'Complete each step from assignment to proof. The server remains authoritative.'
+    : role === 'logistics_viewer'
+      ? 'Operational visibility without dispatch or execution controls.'
+      : 'Dispatch, batch allocation, assignment, tracking, exceptions and workload in one workspace.';
+  return `
+    <section class="logistics-workspace-head" aria-label="Logistics workspace">
+      <div>
+        <h3 style="margin:0;">${escapeHtml(label)}</h3>
+        <div class="logistics-meta">${escapeHtml(subtitle)}</div>
+      </div>
+      <div class="logistics-workspace-stats">
+        <span><strong>${activeCount}</strong> active work items</span>
+        <button type="button" class="btn-secondary" id="logistics-refresh">Refresh</button>
+      </div>
+    </section>`;
+}
+
+function proofReferenceLabel(proof) {
+  if (!proof) return '';
+  if (typeof proof === 'string') return proof;
+  return String(proof.reference || proof.url || proof.id || proof.type || 'Recorded');
+}
+
+function renderOperationalWorkspaceSummary(workspace, views) {
+  const sections = [];
+  if (views.includes('dispatch')) sections.push(`<span>Dispatch: ${workspace.dispatch.length}</span>`);
+  if (views.includes('tracking')) sections.push(`<span>Tracking: ${workspace.tracking.length}</span>`);
+  if (views.includes('proof')) sections.push(`<span>Proof: ${workspace.proof.length}</span>`);
+  if (views.includes('exceptions')) sections.push(`<span>Exceptions: ${workspace.exceptions.length}</span>`);
+  if (views.includes('workload')) sections.push(`<span>Active workload: ${workspace.workload.active_count}</span>`);
+  if (workspace.batch_counts?.total) {
+    sections.push(`<span>Batches: ${workspace.batch_counts.total} (${workspace.batch_counts.unassigned} unassigned, ${workspace.batch_counts.delivered} delivered)</span>`);
+  }
+
+  const trackingRows = views.includes('tracking')
+    ? workspace.tracking.slice(0, 8).map(record =>
+      `<div class="logistics-meta"><strong>${escapeHtml(record.batch_id || record.server_order_id || record.order_id || 'Order')}</strong> ·
+       ${escapeHtml(record.execution_status || record.fulfillment_status || record.assignment_status || 'unknown')}
+       ${record.unresolved_order ? ' · Order details not loaded' : ''}
+       ${record.shipment_id ? ' · Shipment ' + escapeHtml(record.shipment_id) : ''}
+       ${record.tracking_reference ? ' · Tracking ' + escapeHtml(record.tracking_reference) : ''}</div>`).join('')
+    : '';
+
+  const proofRows = views.includes('proof')
+    ? workspace.proof.slice(0, 8).map(record =>
+      `<div class="logistics-meta"><strong>${escapeHtml(record.batch_id || record.server_order_id || record.order_id || 'Order')}</strong> ·
+       Proof ${escapeHtml(proofReferenceLabel(record.proof_reference))}</div>`).join('')
+    : '';
+
+  const exceptionRows = views.includes('exceptions')
+    ? workspace.exceptions.slice(0, 8).map(record =>
+      `<div class="logistics-meta"><strong>${escapeHtml(record.batch_id || record.server_order_id || record.order_id || 'Order')}</strong> ·
+       ${escapeHtml(record.exception)}</div>`).join('')
+    : '';
+
+  if (!sections.length) return '';
+  return `
+    <section class="logistics-workspace-summary" data-logistics-workspace-projection="1"
+             style="margin-bottom:10px;">
+      <div class="logistics-meta" style="display:flex;gap:10px;flex-wrap:wrap;">
+        <strong>Logistics workspace</strong> ${sections.join(' · ')}
+      </div>
+      ${trackingRows ? `<div class="settings-section-label">Tracking</div>${trackingRows}` : ''}
+      ${proofRows ? `<div class="settings-section-label">Proof</div>${proofRows}` : ''}
+      ${exceptionRows ? `<div class="settings-section-label">Exceptions</div>${exceptionRows}` : ''}
+    </section>`;
+}
+
+function renderFulfillmentBatchCard(batch, workspaceRole, courierId) {
+  const assignment = batch?.logisticsAssignment || null;
+  const status = String(batch?.executionStatus || 'UNASSIGNED').toUpperCase();
+  const assignmentStatus = String(assignment?.status || '').toUpperCase();
+  const syncStatus = String(batch?.syncStatus || 'confirmed').toLowerCase();
+  const syncPending = ['queued', 'reconciling', 'failed'].includes(syncStatus);
+  const canDispatch = ['owner', 'manager', 'logistics_manager', 'logistics_dispatcher'].includes(workspaceRole);
+  const canCourierAct = workspaceRole === 'logistics_courier'
+    && assignment && String(assignment.courierUserId || '') === String(courierId || '');
+  const destination = batch?.destination;
+  const destinationLabel = typeof destination === 'string'
+    ? destination
+    : destination?.address || destination?.details || destination?.label || '';
+  const customerName = batch?.order?.customerName || '';
+  const customerPhone = batch?.order?.customerPhone || '';
+  const scheduled = batch?.scheduledAt || batch?.order?.scheduledTime || '';
+  const lineSummary = (Array.isArray(batch?.lines) ? batch.lines : []).map(line =>
+    `${escapeHtml(line.allocatedQuantity || '')} ${escapeHtml(line.unitCode || '')} · ${escapeHtml(line.itemName || 'Item details unavailable')}`
+  ).join('<br>');
+  const courierLabel = assignment?.courierName || assignment?.courierUserId || '';
+  const syncLabel = syncStatus === 'queued'
+    ? `Queued locally — ${escapeHtml(batch.syncTarget || 'delivery action')} not yet accepted by server`
+    : syncStatus === 'reconciling'
+      ? 'Server outcome is being reconciled'
+      : syncStatus === 'failed'
+        ? `Sync failed: ${escapeHtml(batch.syncError || 'Refresh and resolve before retrying')}`
+        : '';
+  const dispatchControls = canDispatch && status !== 'DELIVERED' && !syncPending
+    ? `<div class="logistics-meta" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <select class="delivery-courier-select" data-order-id="${escapeAttr(batch.serverOrderId)}" data-batch-id="${escapeAttr(batch.id)}"><option value="">Choose courier…</option></select>
+        ${status === 'FAILED' ? `<input class="delivery-reassign-reason" data-batch-id="${escapeAttr(batch.id)}" placeholder="Reason for reassignment" style="max-width:180px;">` : ''}
+        <button type="button" class="btn-secondary delivery-assign-btn" data-order-id="${escapeAttr(batch.serverOrderId)}" data-batch-id="${escapeAttr(batch.id)}">${status === 'FAILED' ? 'Resolve & reassign' : (status === 'UNASSIGNED' ? 'Assign' : 'Reassign')}</button>
+      </div>`
+    : '';
+  const courierControls = canCourierAct && !syncPending
+    ? `<div class="logistics-meta" style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${assignmentStatus === 'ASSIGNED' ? `<button type="button" class="btn-secondary delivery-action-btn" data-action="ACCEPTED" data-order-id="${escapeAttr(batch.serverOrderId)}" data-batch-id="${escapeAttr(batch.id)}">Accept</button>` : ''}
+        ${assignmentStatus === 'ACCEPTED' ? `<button type="button" class="btn-secondary delivery-action-btn" data-action="OUT_FOR_DELIVERY" data-order-id="${escapeAttr(batch.serverOrderId)}" data-batch-id="${escapeAttr(batch.id)}">Start delivery</button>` : ''}
+        ${assignmentStatus === 'OUT_FOR_DELIVERY' ? `<input class="delivery-proof-input" data-order-id="${escapeAttr(batch.serverOrderId)}" data-batch-id="${escapeAttr(batch.id)}" placeholder="Proof / reference" style="max-width:150px;"><button type="button" class="btn-secondary delivery-action-btn" data-action="DELIVERED" data-order-id="${escapeAttr(batch.serverOrderId)}" data-batch-id="${escapeAttr(batch.id)}">Complete</button>` : ''}
+      </div>`
+    : '';
+  const proofLabel = proofReferenceLabel(assignment?.proof);
+  return `
+    <article class="logistics-card" data-fulfillment-batch="${escapeAttr(batch.id)}" data-batch-id="${escapeAttr(batch.id)}">
+      <div class="logistics-top">
+        <span class="logistics-type"><svg class="icon icon-sm"><use href="#i-truck"/></svg> Delivery batch</span>
+        <span class="logistics-status status-${escapeAttr(status.toLowerCase())}">${escapeHtml(status.replaceAll('_', ' '))}</span>
+      </div>
+      <div class="logistics-meta">Order ${escapeHtml(batch.serverOrderId)} · Batch ${escapeHtml(batch.id)} · Allocation ${escapeHtml(batch.status)}</div>
+      <div class="logistics-items">${lineSummary || 'No batch-line details available'}</div>
+      ${customerName ? `<div class="logistics-meta">${escapeHtml(customerName)}${customerPhone ? ' · ' + escapeHtml(customerPhone) : ''}</div>` : ''}
+      ${destinationLabel ? `<div class="logistics-meta">${escapeHtml(destinationLabel)}</div>` : ''}
+      ${scheduled ? `<div class="logistics-meta">Scheduled: ${escapeHtml(scheduled)}</div>` : ''}
+      ${courierLabel ? `<div class="logistics-meta">Courier: ${escapeHtml(courierLabel)}</div>` : ''}
+      ${batch.trackingReference ? `<div class="logistics-meta">Tracking: ${escapeHtml(batch.trackingReference)}</div>` : ''}
+      ${proofLabel ? `<div class="logistics-meta">Proof: ${escapeHtml(proofLabel)}</div>` : ''}
+      ${syncLabel ? `<div class="logistics-meta" role="status">${syncLabel}</div>` : ''}
+      ${dispatchControls}
+      ${courierControls}
+    </article>`;
+}
+
+export function renderAppointments() {
+  const workspace = document.getElementById('appointmentsWorkspace');
+  if (!workspace) return;
+  workspace.innerHTML = serviceBookingsWorkspaceShell();
+  mountServiceBookingsWorkspace(workspace);
 }
 
 let logisticsDispatchFilters = { status: '', courierUserId: '' };
