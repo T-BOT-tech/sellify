@@ -13411,10 +13411,6 @@ function applyCoreFulfillmentInventoryConsequence(chatId, fulfillmentRow, orderJ
 }
 
 function applyFulfillmentBatchInventoryConsequence(chatId, batchRow, fulfillmentRow, orderJson, actor = null) {
-  if (isCanonicalMarketplaceOrderRow({ is_marketplace: 0, marketplace_order_id: null })) {
-    // Kept as a no-op marker so this helper never infers Marketplace authority
-    // from a mutable client Order line.
-  }
   const orderLines = Array.isArray(orderJson?.items) ? orderJson.items : [];
   const linesById = new Map(orderLines.map(line => [String(line?.order_line_id || ''), line]));
   const defaultLocation = db.prepare("SELECT id FROM locations WHERE organization_id = ? AND code = 'DEFAULT' LIMIT 1")
@@ -13458,9 +13454,16 @@ function applyFulfillmentBatchInventoryConsequence(chatId, batchRow, fulfillment
     }
     const quantityUnits = Number(line.allocated_quantity_units);
     const precision = Number(line.quantity_precision);
+    const acceptedPrecision = Number(orderLine.quantity_precision ?? orderLine.quantityPrecision ?? 0);
+    const acceptedQuantityUnits = orderLine.quantity_units ?? orderLine.quantityUnits;
+    const acceptedUnitCode = String(orderLine.unit || orderLine.unit_code || '').trim();
     if (!Number.isSafeInteger(quantityUnits) || quantityUnits <= 0
-      || !Number.isInteger(precision) || precision < 0 || precision > 6) {
-      throw Object.assign(new Error('Fulfillment batch quantity snapshot is invalid'), {
+      || !Number.isInteger(precision) || precision < 0 || precision > 6
+      || precision !== acceptedPrecision
+      || String(line.unit_code || '') !== acceptedUnitCode
+      || (acceptedQuantityUnits != null && (!/^\\d+$/.test(String(acceptedQuantityUnits))
+        || !Number.isSafeInteger(Number(acceptedQuantityUnits))))) {
+      throw Object.assign(new Error('Fulfillment batch quantity/unit snapshot does not match its accepted Order line'), {
         statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_SNAPSHOT_INVALID',
       });
     }
@@ -13474,7 +13477,9 @@ function applyFulfillmentBatchInventoryConsequence(chatId, batchRow, fulfillment
         && Number(existing.quantity) === -quantity
         && String(existing.movement_type).toUpperCase() === 'SALE'
         && String(existing.reference_type) === 'fulfillment_batch'
-        && String(existing.reference_id) === String(batchRow.id);
+        && String(existing.reference_id) === String(batchRow.id)
+        && String(parseJSON(existing.metadata_json, {}).batchLineId || '') === String(line.id)
+        && String(parseJSON(existing.metadata_json, {}).orderLineId || '') === String(line.order_line_id);
       if (!replayMatchesIntent) {
         throw Object.assign(new Error('Existing batch Inventory event conflicts with the accepted allocation'), {
           statusCode: 409, code: 'FULFILLMENT_BATCH_INVENTORY_REPLAY_CONFLICT',
