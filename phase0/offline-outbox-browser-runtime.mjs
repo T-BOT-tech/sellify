@@ -606,6 +606,7 @@ try {
   assert.equal(commandRetry408.pending, 1, 'HTTP 408 must remain queued for retry');
   assert.equal(commandRetry408.failed, 0);
 
+  commandResponseStatus = 429;
   const commandRetry429 = await commandPage.evaluate(async () => {
     const outbox = await import('/app/src/sync/outbox.js');
     outbox.enqueueCommand({
