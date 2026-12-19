@@ -162,7 +162,7 @@ test('GAP-1.25 UNKNOWN and UNAVAILABLE status observations preserve Payment stat
   const base = await setup();
   observations.push(
     { status: 'PENDING', observedAt: new Date().toISOString() },
-    { status: 'UNAVAILABLE', observedAt: new Date().toISOString() },
+    { status: 'UNAVAILABLE', transactionId: 'GAP1-25-TX-UNKNOWN-' + base.payment.id, observedAt: new Date().toISOString() },
   );
   const paymentCore = core();
 
