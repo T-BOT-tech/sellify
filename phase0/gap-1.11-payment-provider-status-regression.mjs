@@ -626,6 +626,51 @@ test('GAP-1.28 provider transaction identity is scoped by canonical payment acco
   assert.notEqual(first.evidence.paymentAccountId, second.evidence.paymentAccountId);
 });
 
+test('GAP-1.29 contradictory terminal observation is durably routed to OPEN review conflict', async () => {
+  const base = await setup('COMPLETED');
+  const paymentCore = core();
+  await paymentCore.queryStatus({
+    chatId: base.chatId,
+    paymentId: base.payment.id,
+    actor: null,
+    idempotencyKey: 'gap1-29-verified-' + crypto.randomUUID(),
+  });
+  forcedProviderStatus = 'FAILED';
+  const result = await paymentCore.queryStatus({
+    chatId: base.chatId,
+    paymentId: base.payment.id,
+    actor: null,
+    idempotencyKey: 'gap1-29-conflict-' + crypto.randomUUID(),
+  });
+  forcedProviderStatus = null;
+  assert.equal(result.status, 'CONFLICT');
+  assert.equal(result.conflict.reviewStatus, 'OPEN');
+  const conflicts = await store.listPaymentStatusObservationConflicts(base.chatId, { reviewStatus: 'OPEN' });
+  assert.ok(conflicts.some(conflict => conflict.evidenceId === result.evidence.id));
+});
+
+test('GAP-1.30 exact evidence fingerprint replay remains idempotent', async () => {
+  const base = await setup('COMPLETED');
+  const input = {
+    paymentId: base.payment.id,
+    paymentIntentId: base.payment.paymentIntentId,
+    providerId: 'telebirr',
+    channel: 'api',
+    evidenceType: 'PROVIDER_STATUS',
+    providerTransactionId: 'TX-EXACT-REPLAY-' + crypto.randomUUID(),
+    fingerprint: 'gap1-30-replay-' + crypto.randomUUID(),
+    normalizedPayload: { status: 'MATCH' },
+    source: 'provider.getStatus',
+  };
+  const first = await store.insertPaymentEvidence(base.chatId, input);
+  const replay = await store.insertPaymentEvidence(base.chatId, input);
+  assert.equal(first.duplicate, false);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.evidence.id, first.evidence.id);
+  assert.equal((await store.listPaymentEvidence(base.chatId, base.payment.id))
+    .filter(row => row.fingerprint === input.fingerprint).length, 1);
+});
+
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
