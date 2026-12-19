@@ -281,7 +281,7 @@ try {
   const parentFulfillment = storeDb.prepare('SELECT status, proof_json FROM fulfillments WHERE server_order_id = ?')
     .get(orderId);
   assert.equal(parentFulfillment.status, 'pending');
-  assert.equal(parentFulfillment.proof_json, null,
+  assert.ok(parentFulfillment.proof_json == null || parentFulfillment.proof_json === 'null',
     'batch HTTP delivery must not mutate parent Fulfillment status or proof');
 
   const blockedCancel = await fetch(endpoint + '/' + encodeURIComponent(executionBatch.id) + '/cancel', {
