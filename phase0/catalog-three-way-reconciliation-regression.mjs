@@ -12,8 +12,11 @@ assert.equal(merged.products.find(p => p.id === 'p1').price, 120);
 assert.equal(merged.products.find(p => p.id === 'p1').stock, 8);
 assert.equal(merged.products.some(p => p.id === 'p2'), true);
 assert.ok(merged.conflicts.some(c => c.kind === 'inventory-authority-required' && c.field === 'stock'));
-const inventoryConflict = merged.conflicts.find(c => c.kind === 'inventory-authority-required' && c.field === 'stock');
-const inventoryAccepted = applyCatalogConflictResolutions(merged, { [inventoryConflict.conflictId]: 'refresh-inventory' });
+const inventoryConflicts = merged.conflicts.filter(c => c.kind === 'inventory-authority-required');
+assert.ok(inventoryConflicts.some(c => c.field === 'stock'));
+assert.ok(inventoryConflicts.some(c => c.field === 'stock_revision'));
+const inventoryAccepted = applyCatalogConflictResolutions(merged,
+  Object.fromEntries(inventoryConflicts.map(c => [c.conflictId, 'refresh-inventory'])));
 assert.equal(inventoryAccepted.canSubmit, true, 'a confirmed Inventory refresh can accept the current server Catalog stock revision');
 assert.equal(inventoryAccepted.products.find(p => p.id === 'p1').stock, 8,
   'the reconciliation retains the server Catalog compatibility projection rather than copying a balance into Catalog');
