@@ -1,7 +1,7 @@
 # Batch C2 — Component-aware Fulfillment and Split Shipments
 
 **Date:** 19 December 2026  
-**Status:** C2.1 legacy Order-line identity foundation passed CI; C2.2 implementation and targeted store/HTTP regressions are in place, with the current full CI run pending. C2.3–C2.4 remain planned.  
+**Status:** C2.1 and C2.2 code passed their full CI validation. C2.3–C2.4 remain planned. C2.2 CI was run on code commit `1113317f41e0246b0733f2fb2f48e52ba26c47ae`; subsequent commits changed this document only.  
 **Branch:** `batch3/fulfillment-batch-allocation-c22-20261219`  
 **Dependencies:** PR #397 Catalog Identity Foundation and PR #398 Batch C1 Service Component Handoff
 
@@ -155,9 +155,20 @@ C2.3 will add batch transition and batch delivery-assignment commands. Existing 
 ## Implementation sequence
 
 - **C2.1 — implemented:** legacy Order-line identity sidecar and immutable read projection.
-- **C2.2 — implemented, CI pending:** parent-child batch and batch-line persistence, exact quantity allocation and unit snapshots, cancellation, parent bypass protection, idempotent commands, authenticated API routes, and safe legacy parent Inventory treatment.
+- **C2.2 — implemented and CI passed:** parent-child batch and batch-line persistence, exact quantity allocation and unit snapshots, cancellation, parent bypass protection, idempotent commands, authenticated API routes, and safe legacy parent Inventory treatment.
 - **C2.3:** batch-scoped Logistics assignments/proof and per-allocation Inventory consequences.
 - **C2.4:** operator workspace, Order-level progress projection and cross-pack read-model integration.
+
+## C2.2 validation
+
+[Sellify CI run 50511487881](https://github.com/T-BOT-tech/sellify/actions/runs/50511487881) passed all five jobs on code commit `1113317f41e0246b0733f2fb2f48e52ba26c47ae`.
+
+- The Node 24 baseline completed 185 steps successfully, including the dedicated C2.2 store allocation regression and authenticated HTTP read/create/cancel regression.
+- The Phase 13 workflow passed, including migration continuity and current source-hash checks.
+- Logistics L18, Logistics exit certification and Phase 21 capacity evidence passed.
+- The dedicated regressions cover exact decimal allocations and unit snapshots, over-allocation, Service/`DISPLAY_ONLY` exclusion, `INCLUDED` stock treatment, durable retries, cancellation/reallocation, parent lifecycle bypass prevention, no Inventory movement on allocation, safe legacy parent-only Inventory consequence, authenticated endpoints and tenant isolation.
+
+These are temporary CI database results. They do not constitute a representative production database backup/migration/restore rehearsal.
 
 ## C2.1 validation
 
