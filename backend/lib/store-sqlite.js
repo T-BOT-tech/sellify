@@ -8825,11 +8825,19 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
   const customerNote = input.customer_note == null && input.customerNote == null ? null : bookingRequiredText(input.customer_note ?? input.customerNote, 'customer_note', 500);
   const commandKey = String(input.idempotencyKey || input.idempotency_key || '').trim();
   if (!commandKey) throw Object.assign(new Error('Idempotency-Key is required'), { statusCode: 400, code: 'IDEMPOTENCY_KEY_REQUIRED' });
-  const fingerprint = crypto.createHash('sha256').update(JSON.stringify({
-    order_id: orderId, service_item_id: serviceItemId, order_line_id: requestedOrderLineId,
-    requested_start: requestedStart, requested_end: requestedEnd,
-    appointment_mode: appointmentMode, customer_note: customerNote,
-  })).digest('hex');
+  // Preserve the original fingerprint shape when the caller omits an
+  // Order-line ID. Existing command rows created before migration 98 must
+  // remain replayable; an explicit line reference is fingerprinted.
+  const fingerprintPayload = {
+    order_id: orderId,
+    service_item_id: serviceItemId,
+    requested_start: requestedStart,
+    requested_end: requestedEnd,
+    appointment_mode: appointmentMode,
+    customer_note: customerNote,
+  };
+  if (requestedOrderLineId) fingerprintPayload.order_line_id = requestedOrderLineId;
+  const fingerprint = crypto.createHash('sha256').update(JSON.stringify(fingerprintPayload)).digest('hex');
   db.exec('BEGIN IMMEDIATE');
   try {
     const freshTenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(String(chatId));
