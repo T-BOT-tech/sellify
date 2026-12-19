@@ -708,6 +708,8 @@ try {
       pending: [
         ...outbox.getPendingCommands('test.delivery.assignment.408'),
         ...outbox.getPendingCommands('test.delivery.assignment.429'),
+        ...outbox.getPendingCommands('test.delivery.assignment.500'),
+        ...outbox.getPendingCommands('test.delivery.assignment.network'),
         ...outbox.getPendingCommands('test.delivery.assignment.400'),
       ].length,
       failed: outbox.getFailedCommands().length,
@@ -718,9 +720,15 @@ try {
   const durableCleanup = await commandPage.evaluate(async () => {
     const idb = await import('/app/src/storage/idb.js');
     const persisted = await idb.idbGet('ledger_outbox_events') || [];
-    return persisted.filter(event => event.kind === 'command' && String(event.commandType || '').startsWith('test.delivery.assignment.')).length;
+    const commands = persisted.filter(event => event.kind === 'command'
+      && String(event.commandType || '').startsWith('test.delivery.assignment.'));
+    return {
+      active: commands.filter(event => event.status === 'pending' || event.status === 'failed').length,
+      dismissed: commands.filter(event => event.commandType === 'test.delivery.assignment.400' && event.status === 'dismissed').length,
+    };
   });
-  assert.equal(durableCleanup, 0, 'successful command removal must be durable before flush returns');
+  assert.equal(durableCleanup.active, 0, 'successful command removal must be durable before flush returns');
+  assert.equal(durableCleanup.dismissed, 1, 'dismissed command history must remain durable');
   await commandContext.close();
 
   console.log('PASS: concurrent browser pages preserve outbox events; aborted recovery and migration writes remain recoverable.');
