@@ -26,7 +26,10 @@ export const marketplaceOrganizationDiscoveryProvider = Object.freeze({
       FROM organizations o
       JOIN tenants t ON t.organization_id = o.id
       JOIN catalog_products p ON p.chat_id = t.chat_id
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = p.chat_id AND cpi.legacy_product_id = p.product_id
       WHERE p.marketplace_listed = 1
+        AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
       GROUP BY o.id, o.name, o.country, o.currency, o.timezone
       ORDER BY o.name COLLATE NOCASE ASC, o.id ASC
     `).all();
