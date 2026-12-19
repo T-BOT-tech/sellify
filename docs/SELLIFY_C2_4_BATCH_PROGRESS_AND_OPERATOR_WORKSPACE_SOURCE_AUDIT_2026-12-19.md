@@ -31,7 +31,8 @@ The parent Fulfillment is not a roll-up command target for batch execution. A ba
 - `GET/POST/PATCH /tenants/:tenant/orders/:order/fulfillment/batches/:batch/delivery-assignment` reads, assigns, and transitions a batch-scoped Logistics assignment.
 - `GET /tenants/:tenant/delivery-assignments` deliberately defaults to parent-scoped assignments (`batch_id IS NULL`). It is not a batch workload endpoint.
 - C2.4 now adds `GET /tenants/:tenant/fulfillment-batches`, backed by `listFulfillmentBatches`, with location, current-courier, execution-status and bounded-limit filters. It is a tenant/location-authorized collection read for delivery batches; the per-Order endpoint remains canonical for one Order.
-- The collection read currently enriches batch lines from accepted Order snapshots and returns the latest Logistics assignment, but it does not yet attach matching Inventory ledger movements to each line. The progress projection therefore cannot yet verify delivered evidence end-to-end from this response; this is a concrete remaining read-model gap, not a reason to create another Inventory API or lifecycle.
+- The collection read enriches batch lines from accepted Order snapshots, returns the latest Logistics assignment, and attaches canonical Inventory movements by the stable C2.3 event IDs in bounded bulk queries (chunked event-ID reads, not per-Order/per-line requests). The returned movement projection includes organization, location, Product, quantity, movement type, reference and parsed metadata.
+- The collection projection is now suitable for the read-only progress verifier. The verifier must check exact accepted precision, stable event identity, assignment lineage, batch-line/Order-line/Product/location identity and movement quantity before marking a line DELIVERED_VERIFIED.
 - Parent delivery-assignment routes remain NULL-scoped and must not return batch assignments.
 
 The current API can therefore retrieve a batch list per Order, but there is no tenant/location-scoped aggregate batch-workload read endpoint.
@@ -39,11 +40,26 @@ The current API can therefore retrieve a batch list per Order, but there is no t
 ### 2.3 Existing operator experience
 
 - `app/src/logistics/ui.js` owns the existing Logistics tab and renders role-aware manager, dispatcher, courier and viewer experiences.
-- `app/src/logistics/fulfillment.js` owns the existing frontend binding for canonical parent Fulfillment and parent Logistics assignment APIs.
-- `app/src/verticals/logistics/workspace-contract.js` maps contextual roles to dispatch, tracking, proof, exceptions, workload and my-assignments views. It is presentation composition only.
-- `app/src/verticals/logistics/workspace-projection.js` builds a read-only projection over existing Order and parent assignment records.
-- The current Logistics UI calls `refreshDeliveryAssignments()`, whose route and in-memory matching are parent-scoped. It does not fetch or render `fulfillment_batches`, batch-specific assignments, allocation totals, or batch-line Inventory outcomes.
-- Existing browser and projection regressions cover parent assignment-only cards, role views, tracking/proof/exception projections, and refresh boundaries. They do not yet cover child-batch progress or batch actions.
+- `app/src/logistics/fulfillment.js` remains the frontend binding for canonical parent Fulfillment and Logistics assignment APIs and now also binds the tenant/location batch collection plus existing batch-scoped Logistics assignment routes.
+- `app/src/verticals/logistics/workspace-contract.js` maps contextual roles to dispatch, tracking, proof, exceptions, workload and my-assignments views. It remains presentation composition only.
+- `app/src/verticals/logistics/workspace-projection.js` now combines parent-only Order/assignment records with distinct batch work items and imports the existing `fulfillment-batch-progress.js` verifier; it does not create another lifecycle.
+- `app/src/verticals/logistics/fulfillment-batch-progress.js` is the read-only exact-unit projection. It aggregates accepted physical Order-line quantities, batch allocations, verified Inventory SALE evidence and exceptions. It does not claim overall Order completion.
+- The existing Logistics UI now fetches the batch collection, renders distinct batch cards and per-line evidence states, and shows aggregate physical progress only where the viewer has complete authorized Order-line scope. Courier views remain limited to their assigned batch lines.
+- Batch assignment and transition commands reuse the existing durable outbox, retain idempotency keys, remain visibly QUEUED/UNKNOWN until server reconciliation, retry transient 408/429/5xx/network failures, and preserve permanent failures for operator review. A tenant-scoped cached batch projection supports offline restart without treating queued work as accepted.
+- Existing parent assignment behavior remains parent-scoped; batch assignments are rendered only from the batch collection. The C2.4 projection, store, HTTP and browser regressions are being extended on this branch; full CI validation remains a release gate.
+
+## 2.4 Current branch implementation status
+
+The current C2.4 branch implements the following over the existing C2.2/C2.3 authorities:
+
+- A tenant/location-scoped batch collection read, with current-courier filtering and bounded results.
+- Bulk canonical Inventory movement evidence attachment using the stable batch-line SALE event IDs; no second Inventory store or per-line API.
+- Exact physical batch progress projection, including DELIVERED_VERIFIED, partial delivery, exceptions and UNKNOWN_OR_INCONSISTENT states.
+- A role-aware extension of the existing Logistics workspace. Batch allocation status and Logistics execution status remain distinct.
+- Tenant-scoped cached batch read state and durable outbox command overlays; queued commands are never represented as server acceptance.
+- Regression coverage is being extended for the collection read, role/location isolation, projection lineage, offline command retry and UI behavior. The branch is not yet certified until its full CI and source-hash gates pass.
+
+The source audit was written before these C2.4 changes landed. The bullets in Sections 2.2 and 2.3 above describe the current branch implementation, not a claim that CI has passed.
 
 ## 3. Required C2.4 behavior
 
