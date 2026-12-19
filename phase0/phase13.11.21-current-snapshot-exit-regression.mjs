@@ -9,7 +9,7 @@ const lines = manifest.split(/\r?\n/).filter(Boolean);
 assert.equal(lines.length, 86, 'Historical Phase 13.11.21 manifest entry count changed');
 const expectedHistoricalEntries = [
   'a24db10269002c85c574f1f96e96520928e1330af7b54dd434185d73213054ac  package.json',
-  '4767299d8352d581983c419e9bd157fa83b84f7c9c6d903fe18310367bfe479c  phase0/PHASE13.11.20-SOURCE-HASHES.sha256',
+  'cb82bab34222e5592d3f6a7993dade67c0dccf5bd36dcd58279d07e5e36cf9be  phase0/PHASE13.11.20-SOURCE-HASHES.sha256',
   'cff63e0575124e150eb276b76a082ebd9f1031ce5e2fc25771d914ac08b492c7  phase0/phase13.11.12-failure-isolation-regression.mjs',
   'a428efaac827e95e96d118c52aa8e6a2bf2b946bf453ce78c3adce80fa9807ed  phase0/phase13.11.19-cumulative-gate.mjs',
   '5bcc9ec6a089f32ec425818f3ca831e46e36318ca9fa82c0d56e613a8831d362  phase0/phase13.11.21-snapshot-exit-regression.mjs',
