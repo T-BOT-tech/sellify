@@ -476,11 +476,30 @@ export function renderLogistics() {
       return !!assignment && String(assignment.courier_user_id || '') === courierId;
     })
     : orders;
+  const contextualLogisticsRoles = Array.isArray(config.contextualRoles) ? config.contextualRoles : [];
+  const organizationWideProgress = ['owner', 'manager'].includes(workspaceRole)
+    || contextualLogisticsRoles.some(grant =>
+      ['logistics_manager', 'logistics_dispatcher', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
+      && String(grant.scopeType || '').toUpperCase() === 'ORGANIZATION'
+    );
+  const progressLocationIds = [...new Set([
+    ...(config.locationId ? [String(config.locationId)] : []),
+    ...contextualLogisticsRoles
+      .filter(grant => ['logistics_manager', 'logistics_dispatcher', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
+        && String(grant.scopeType || '').toUpperCase() === 'LOCATION')
+      .map(grant => String(grant.scopeId || '')).filter(Boolean),
+  ])];
+  const visibleBatchOrderIds = new Set(visibleBatches.map(batch => String(batch.serverOrderId || '')).filter(Boolean));
+  const progressOrders = courierMode ? []
+    : organizationWideProgress ? orders
+      : progressLocationIds.length
+        ? orders.filter(order => progressLocationIds.includes(String(order.location_id || order.locationId || '')))
+        : orders.filter(order => visibleBatchOrderIds.has(String(order.server_order_id || '')));
   const workspace = buildLogisticsOperationalWorkspaceProjection({
     orders: workspaceOrders,
     assignments: visibleAssignments,
     batches: visibleBatches,
-    progressOrders: courierMode ? [] : orders,
+    progressOrders,
   });
   let physicalBatchProgress = null;
   try {
