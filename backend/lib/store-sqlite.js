@@ -14823,12 +14823,8 @@ export async function transitionOrderFulfillment(chatId, serverOrderId, nextStat
     }
     const activeBatchCount = Number(db.prepare(`
       SELECT COUNT(*) AS count FROM fulfillment_batches
-      WHERE fulfillment_id = ? AND organization_id = ? AND status = 'OPEN'
-    `).get(
-      String(db.prepare('SELECT id FROM fulfillments WHERE server_order_id = ? AND organization_id = ?')
-        .get(String(serverOrderId), organizationId)?.id || ''),
-      organizationId,
-    )?.count || 0);
+      WHERE server_order_id = ? AND organization_id = ? AND status = 'OPEN'
+    `).get(String(serverOrderId), organizationId)?.count || 0);
     if (activeBatchCount > 0) {
       throw Object.assign(new Error('Parent Fulfillment cannot advance while open shipment batches own its Order-line allocations'), {
         statusCode: 409, code: 'FULFILLMENT_BATCH_LIFECYCLE_REQUIRED',
