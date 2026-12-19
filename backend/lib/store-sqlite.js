@@ -11040,7 +11040,7 @@ export async function recordPaymentStatusConflict(chatId, input = {}, actor = nu
     audit(String(chatId), 'payment.status.observation.conflict', 'payment_status_observation_conflict', conflict.id, {
       organizationId, paymentId, evidenceId, verificationId,
       conflictType: conflict.conflict_type, reasonCodes: parseJSON(conflict.reason_codes_json, []),
-    }, { actor });
+    }, { actorId: actor?.userId || null });
   }
   return {
     id: conflict.id, organizationId: conflict.organization_id, paymentId: conflict.payment_id,
