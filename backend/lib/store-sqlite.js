@@ -4246,6 +4246,58 @@ if (!applied.includes(39)) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(99, nowIso());
   }
 
+  // C2.2 — one Order Fulfillment parent can contain independently executable
+  // shipment/pickup batches with exact Order-line quantity allocations.
+  if (!applied.includes(101)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS fulfillment_batches (
+        id TEXT PRIMARY KEY,
+        fulfillment_id TEXT NOT NULL REFERENCES fulfillments(id) ON DELETE CASCADE,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        batch_number INTEGER NOT NULL CHECK (batch_number > 0),
+        fulfillment_type TEXT NOT NULL CHECK (fulfillment_type IN ('delivery','pickup')),
+        location_id TEXT NOT NULL REFERENCES locations(id) ON DELETE RESTRICT,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','out_for_delivery','delivered','ready_for_pickup','picked_up','cancelled','failed')),
+        destination_json TEXT,
+        scheduled_at TEXT,
+        tracking_reference TEXT,
+        proof_json TEXT,
+        last_command_key TEXT,
+        created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+        UNIQUE (id, organization_id),
+        UNIQUE (fulfillment_id, batch_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_fulfillment_batches_parent_status
+        ON fulfillment_batches (organization_id, fulfillment_id, status, batch_number);
+
+      CREATE TABLE IF NOT EXISTS fulfillment_batch_lines (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        order_line_id TEXT NOT NULL,
+        catalog_item_id TEXT NOT NULL,
+        catalog_item_type TEXT NOT NULL CHECK (catalog_item_type = 'product'),
+        price_treatment TEXT NOT NULL DEFAULT 'NORMAL' CHECK (price_treatment IN ('NORMAL','INCLUDED')),
+        quantity_allocated_scaled INTEGER NOT NULL CHECK (quantity_allocated_scaled > 0),
+        quantity_fulfilled_scaled INTEGER NOT NULL DEFAULT 0 CHECK (quantity_fulfilled_scaled >= 0 AND quantity_fulfilled_scaled <= quantity_allocated_scaled),
+        quantity_scale INTEGER NOT NULL CHECK (quantity_scale > 0),
+        quantity_precision INTEGER NOT NULL CHECK (quantity_precision BETWEEN 0 AND 6),
+        unit TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (batch_id, organization_id) REFERENCES fulfillment_batches(id, organization_id) ON DELETE CASCADE,
+        UNIQUE (batch_id, order_line_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_fulfillment_batch_lines_order_line
+        ON fulfillment_batch_lines (organization_id, order_line_id, batch_id);
+    `);
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(101, nowIso());
+  }
+
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
