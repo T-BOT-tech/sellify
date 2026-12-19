@@ -10997,10 +10997,6 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
   }
   const id = String(input.id || crypto.randomUUID()); const now = nowIso();
   const observedTransactionId = String(input.observedTransactionId || input.observed_transaction_id || '').trim() || null;
-  claimPaymentProviderTransactionOwnership({
-    organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
-    paymentIntentId, paymentAccountId, evidenceId: evidence.id,
-  });
   const verifier = String(input.verifier || '').trim();
   if (!verifier.startsWith('payment-core.')) {
     throw Object.assign(new Error('Payment verification must originate from a trusted Payment Core verifier'), {
@@ -11032,6 +11028,10 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
   if (!['MATCH','MISMATCH','DUPLICATE','UNVERIFIABLE','EXPIRED','PENDING','ERROR'].includes(result)) {
     throw Object.assign(new Error('Invalid payment verification result'), { statusCode: 400, code: 'INVALID_PAYMENT_VERIFICATION_RESULT' });
   }
+  claimPaymentProviderTransactionOwnership({
+    organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
+    paymentIntentId, paymentAccountId, evidenceId: evidence.id,
+  });
 
   try {
     db.prepare("INSERT INTO payment_verifications (id, organization_id, payment_id, payment_intent_id, evidence_id, provider_id, result, confidence, observed_amount_minor, observed_currency, observed_receiver, observed_receiver_account, observed_reference, observed_transaction_id, observed_at, reason_codes_json, raw_result_json, verifier, verifier_version, provenance_source, provenance_operation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
