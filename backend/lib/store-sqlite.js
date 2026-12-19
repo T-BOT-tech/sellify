@@ -13036,6 +13036,26 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
     const id = String(assignment.batch_id);
     if (assignmentsByBatchId.get(id) === null) assignmentsByBatchId.set(id, assignment);
   }
+
+  // Read canonical Inventory ledger evidence in bounded bulk queries. Stable
+  // C2.3 event IDs avoid a new evidence store or per-line request pattern.
+  const inventoryEventIds = lineRows.map(line =>
+    'fulfillment-batch-sale:' + String(line.batch_id) + ':' + String(line.id)
+  );
+  const inventoryMovementsByEventId = new Map(inventoryEventIds.map(eventId => [eventId, []]));
+  for (let offset = 0; offset < inventoryEventIds.length; offset += 300) {
+    const chunk = inventoryEventIds.slice(offset, offset + 300);
+    if (!chunk.length) continue;
+    const placeholders = chunk.map(() => '?').join(', ');
+    const movementRows = db.prepare(
+      'SELECT * FROM inventory_movements WHERE organization_id = ? AND event_id IN (' + placeholders + ') ORDER BY event_id, created_at, id'
+    ).all(organizationId, ...chunk);
+    for (const movementRow of movementRows) {
+      const eventId = String(movementRow.event_id);
+      inventoryMovementsByEventId.get(eventId)?.push(inventoryMovementFromRow(movementRow));
+    }
+  }
+
   const projectionContext = { linesByBatchId, assignmentsByBatchId };
 
   const projected = rows.map(row => {
@@ -13045,11 +13065,13 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
     const lineById = new Map(orderLines.map(line => [String(line?.order_line_id || ''), line]));
     const lines = batch.lines.map(line => {
       const snapshot = lineById.get(String(line.orderLineId)) || null;
+      const eventId = 'fulfillment-batch-sale:' + batch.id + ':' + line.id;
       return {
         ...line,
         itemName: snapshot?.name == null ? null : String(snapshot.name),
         orderedQuantity: snapshot?.qty == null ? null : String(snapshot.qty),
         orderedUnit: snapshot?.unit == null ? line.unitCode : String(snapshot.unit),
+        inventoryMovements: inventoryMovementsByEventId.get(eventId) || [],
       };
     });
     const assignmentStatus = String(batch.logisticsAssignment?.status || '').toUpperCase();
