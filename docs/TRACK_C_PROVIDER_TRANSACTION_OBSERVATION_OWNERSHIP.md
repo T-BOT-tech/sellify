@@ -35,3 +35,8 @@ The migration is additive and deterministic in its ownership rule. It does not r
 ## Explicit non-goals
 
 No provider adapters, live credentials, live provider calls, production migrations, deployments, settlement logic, or unrelated PRs are changed.
+
+
+## Migration continuity gate
+
+The Phase 13.11.22 production-readiness regression now requires migration 97 to be the explicit latest schema migration and the successor source-hash manifest records the updated regression file. This is test/manifest maintenance only; migration 97 remains unexecuted outside disposable CI databases.
