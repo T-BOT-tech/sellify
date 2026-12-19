@@ -46,7 +46,7 @@ export function isCatalogDirty() { return catalogDirty; }
 
 export async function persistCatalogVersionForTenant(chatId, value) {
   const tenantId = String(chatId || '');
-  if (!tenantId || String(config.chatId || '') !== tenantId || !Number.isInteger(value) || value < 0) return false;
+  if (!tenantId || String(config.chatId || '') !== tenantId || !(value === null || (Number.isInteger(value) && value >= 0))) return false;
   return saveJSONAsync(catalogVersionKey(tenantId), value);
 }
 
