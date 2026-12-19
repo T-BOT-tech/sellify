@@ -14,7 +14,7 @@
 7. **Catalog snapshots are optimistic-concurrency controlled.** The server compares the submitted `catalogVersion` with the current tenant Catalog version before applying the full snapshot. Stale writes fail with a conflict. An omitted version is accepted only for an empty, never-populated Catalog.
 8. **Internal trusted store calls remain compatible.** In-process calls that omit the version are applied against the current canonical version. The HTTP handler always passes either the submitted version or explicit `null`, so external clients cannot bypass the version check.
 9. **Persistence uses UPSERT, not SQLite REPLACE.** Updates no longer delete-and-reinsert the Catalog row, avoiding REPLACE delete side effects for dependent references.
-10. **Retired identities are excluded from new Catalog-bound propositions.** Marketplace publication is removed; new Offering components, customer pricing/product bindings, volume pricing, service-resource bindings, restaurant recipe bindings and Supplier Network Catalog/commercial listings reject or hide retired Catalog items. Offering versions referencing a retired item become stale.
+10. **Retired identities are excluded from new Catalog-bound propositions.** Marketplace publication is removed; public Marketplace product search, checkout, and seller-organization discovery exclude retired identities. New Offering components, customer pricing/product bindings, volume pricing, service-resource bindings, restaurant recipe bindings and Supplier Network Catalog/commercial listings reject or hide retired Catalog items. Offering versions referencing a retired item become stale.
 
 ## Data model
 
@@ -56,7 +56,7 @@ Migration 97 creates both tables, backfills identities for existing Catalog rows
 
 ## Remaining validation before merge
 
-- Run the focused identity, Offering freshness, service Catalog HTTP and Golden regressions.
+- Run the focused identity, Marketplace discovery/checkout, seller-organization discovery, Offering freshness, service Catalog HTTP and Golden regressions.
 - Run full Sellify CI, B2B Pricing Regression, Supplier Network regressions and Repository Security Checks.
 - Review every remaining direct Catalog consumer before treating retirement behavior as fully certified.
 - Validate migration 97 on a representative pre-migration database copy and verify backup/restore before any production migration.
