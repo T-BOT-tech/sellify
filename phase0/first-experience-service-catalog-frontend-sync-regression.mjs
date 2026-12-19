@@ -721,19 +721,18 @@ assert.match(catalogSource, /const previousProducts = products;[\s\S]*?const rem
   'background catalog pull must apply and durably persist the canonical remote snapshot');
 assert.match(catalogSource, /persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\)[\s\S]*?markCatalogSynced\(\)/,
   'background catalog pull must persist the tenant version and accepted base before clearing its pending marker');
-assert.match(catalogSource, /if \(!await saveJSONAsync\(STORAGE_KEYS\.products, remoteProducts\)\) \{ setProducts\(previousProducts\); return; \}/,
-  'failed background snapshot persistence must restore the previous in-memory Catalog');
-assert.match(catalogSource, /if \(!await persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)\) \{[\s\S]*?setProducts\(previousProducts\);[\s\S]*?setCatalogVersion\(previousVersion\); return;/,
-  'failed background version persistence must roll back the in-memory Catalog and version');
-assert.match(catalogSource, /if \(!await persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)\) \{[\s\S]*?setProducts\(previousProducts\);[\s\S]*?setCatalogVersion\(previousVersion\); return;/,
-  'failed accepted-base persistence must roll back the in-memory Catalog and version');
-assert.match(catalogSource, /const confirmedProducts = data\.products \? sanitizeRemoteProducts\(data\.products\) : products;[\s\S]*?const previousProducts = products;[\s\S]*?setProducts\(confirmedProducts\);[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, products\)/,
-  'successful Catalog sync must persist the server-confirmed product snapshot');
-assert.match(catalogSource, /persistCatalogVersionForTenant\(config\.chatId, confirmedVersion\)[\s\S]*?persistAcceptedCatalogBase\(config\.chatId, confirmedProducts, confirmedVersion\)[\s\S]*?setCatalogVersion\(confirmedVersion\)[\s\S]*?markCatalogSynced\(\)/,
-  'successful Catalog sync must persist the confirmed version and accepted base before clearing pending state');
-assert.match(catalogSource, /if \(!await saveJSONAsync\(STORAGE_KEYS\.products, products\)\) \{[\s\S]*?setProducts\(previousProducts\);[\s\S]*?pending sync state was retained/,
-  'failed server-confirmed snapshot persistence must restore the prior in-memory Catalog and retain pending state');
-  'successful catalog sync must durably persist the server-confirmed catalog and version before clearing the pending marker');
+assert.match(catalogSource, /async function restoreCatalogAcceptanceState\(tenantId, previousProducts, previousVersion, previousBase\)[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, previousProducts\)[\s\S]*?persistCatalogVersionForTenant\(tenantId, previousVersion\)[\s\S]*?restoreCatalogBaseSnapshotForTenant\(tenantId, previousBase\)[\s\S]*?setCatalogVersion\(previousVersion\)/,
+  'rollback must restore durable products, tenant version and accepted base together');
+assert.match(catalogSource, /const previousBase = await loadCatalogBaseSnapshotForTenant\(config\.chatId\);[\s\S]*?if \(!await persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'background version persistence failure must restore the complete prior accepted state');
+assert.match(catalogSource, /if \(!await persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'background accepted-base persistence failure must restore the complete prior accepted state');
+assert.match(catalogSource, /if \(!await markCatalogSynced\(\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'failed background pending-marker clearance must restore products, version and base while retaining pending work');
+assert.match(catalogSource, /if \(!await saveJSONAsync\(STORAGE_KEYS\.products, products\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'failed server-confirmed snapshot persistence must restore the prior durable acceptance state');
+assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'failed successful-sync marker clearance must restore the prior durable acceptance state');
 assert.match(catalogSource, /if \(res\.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT'\) \{[\s\S]*?Your local edits remain saved; reconcile before retrying/,
   'stock conflicts must preserve the complete local pending snapshot instead of overwriting unrelated offline edits');
 
