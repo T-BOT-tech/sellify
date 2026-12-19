@@ -13720,6 +13720,8 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
       if (!batch) throw Object.assign(new Error('Open Fulfillment batch not found'), {
         statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
       });
+      fulfillment = db.prepare('SELECT * FROM fulfillments WHERE server_order_id = ? AND organization_id = ?')
+        .get(String(serverOrderId), organizationId);
       if (!fulfillment || String(batch.fulfillment_id) !== String(fulfillment.id)) {
         throw Object.assign(new Error('Fulfillment batch parent does not match the canonical Order Fulfillment'), {
           statusCode: 409, code: 'FULFILLMENT_BATCH_PARENT_MISMATCH',
@@ -13833,6 +13835,14 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
             AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
           ORDER BY updated_at DESC LIMIT 1
         `).get(fulfillment.id);
+    if (!existingActive) {
+      const priorException = batchId
+        ? db.prepare("SELECT id FROM delivery_assignments WHERE fulfillment_batch_id = ? AND status IN ('CANCELLED','FAILED') LIMIT 1").get(batchId)
+        : db.prepare("SELECT id FROM delivery_assignments WHERE fulfillment_id = ? AND fulfillment_batch_id IS NULL AND status IN ('CANCELLED','FAILED') LIMIT 1").get(fulfillment.id);
+      if (priorException) throw Object.assign(new Error('A prior delivery exception must be resolved through REASSIGN_EXCEPTION'), {
+        statusCode: 409, code: 'DELIVERY_EXCEPTION_REASSIGNMENT_REQUIRED',
+      });
+    }
     if (existingActive) {
       if (existingActive.courier_user_id !== selectedCourierUserId) {
         throw Object.assign(new Error('Delivery is already assigned to another courier'), {
