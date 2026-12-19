@@ -8849,6 +8849,13 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
         chatId, organizationId, actor.buyerTelegramUserId, actor.marketplaceOrderId, orderId,
       );
     }
+    const prior = db.prepare('SELECT * FROM service_booking_commands WHERE organization_id = ? AND command_key = ?').get(organizationId, commandKey);
+    if (prior) {
+      if (prior.command_type !== 'CREATE' || prior.command_fingerprint !== fingerprint) throw Object.assign(new Error('Idempotency key was reused for a different booking command'), { statusCode: 409, code: 'SERVICE_BOOKING_IDEMPOTENCY_CONFLICT' });
+      const replay = db.prepare('SELECT * FROM service_bookings WHERE id = ? AND organization_id = ? AND chat_id = ?').get(prior.booking_id, organizationId, String(chatId));
+      if (!replay) throw Object.assign(new Error('Booking replay state is missing'), { statusCode: 409, code: 'SERVICE_BOOKING_REPLAY_STATE_MISSING' });
+      db.exec('COMMIT'); return { booking: serviceBookingFromRow(replay), replayed: true };
+    }
     const order = orderFromRow(orderRow);
     const lines = Array.isArray(order?.items) ? order.items : [];
     const matchingServiceLines = lines.filter(item =>
@@ -8886,13 +8893,6 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
       selectedServiceLine.order_line_id ?? selectedServiceLine.id
         ?? selectedServiceLine.item_id ?? selectedServiceLine.product_id ?? serviceItemId,
     ).trim();
-    const prior = db.prepare('SELECT * FROM service_booking_commands WHERE organization_id = ? AND command_key = ?').get(organizationId, commandKey);
-    if (prior) {
-      if (prior.command_type !== 'CREATE' || prior.command_fingerprint !== fingerprint) throw Object.assign(new Error('Idempotency key was reused for a different booking command'), { statusCode: 409, code: 'SERVICE_BOOKING_IDEMPOTENCY_CONFLICT' });
-      const replay = db.prepare('SELECT * FROM service_bookings WHERE id = ? AND organization_id = ? AND chat_id = ?').get(prior.booking_id, organizationId, String(chatId));
-      if (!replay) throw Object.assign(new Error('Booking replay state is missing'), { statusCode: 409, code: 'SERVICE_BOOKING_REPLAY_STATE_MISSING' });
-      db.exec('COMMIT'); return { booking: serviceBookingFromRow(replay), replayed: true };
-    }
     const id = crypto.randomUUID(), now = nowIso();
     db.prepare(`INSERT INTO service_bookings
       (id,organization_id,chat_id,server_order_id,service_item_id,order_line_id,requested_start,requested_end,appointment_mode,customer_note,status,version,created_by,updated_by,created_at,updated_at)
