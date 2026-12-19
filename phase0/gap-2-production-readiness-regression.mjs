@@ -32,8 +32,8 @@ assert.ok(deliveryLifecycleCiAliases.some(script => ci.includes('npm run ' + scr
   'CI must execute the shared delivery lifecycle/exception regression through one supported alias');
 
 const migrations = [...store.matchAll(/if \(!applied\.includes\((\d+)\)\)/g)].map(m => Number(m[1]));
-assert.equal(Math.max(...migrations), 97, 'latest migration must remain explicit');
-for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97]) {
+assert.equal(Math.max(...migrations), 98, 'latest migration must remain explicit');
+for (const version of [45, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98]) {
   assert.ok(migrations.includes(version), 'missing explicit migration ' + version);
 }
 const migrationPosition = version => store.indexOf(`if (!applied.includes(${version}))`);
@@ -68,6 +68,9 @@ assert.ok(migrationPosition(88) > migrationPosition(87), 'Product/unit-scoped B2
 assert.ok(migrationPosition(89) > migrationPosition(88), 'typed exact-quantity volume pricing migration must follow Product/unit scope');
 assert.ok(migrationPosition(90) > migrationPosition(89), 'Quote pricing evidence snapshot migration must follow typed exact-quantity volume pricing');
 assert.ok(migrationPosition(97) > migrationPosition(96), 'Catalog identity and versioned snapshot migration must follow the established schema sequence');
+assert.ok(migrationPosition(98) > migrationPosition(97), 'Service Booking Order-line reference migration must follow Catalog identity migration');
+assert.match(store, /if \(!applied\.includes\(98\)\)[\s\S]*?ALTER TABLE service_bookings ADD COLUMN order_line_id TEXT[\s\S]*?idx_service_bookings_order_line/,
+  'migration 98 must preserve exact Order-line identity for Service Booking requests');
 assert.match(store, /if \(!applied\.includes\(97\)\)[\s\S]*?CREATE TABLE IF NOT EXISTS catalog_product_identities[\s\S]*?CREATE TABLE IF NOT EXISTS catalog_sync_state/,
   'migration 97 must establish stable Catalog identities and tenant-scoped sync versions');
 assert.match(store, /if \(!applied\.includes\(90\)\)[\s\S]*?ALTER TABLE quote_items ADD COLUMN pricing_evaluation_json[\s\S]*?ALTER TABLE purchase_order_items ADD COLUMN pricing_evaluation_json/, 'migration 90 must preserve Quote and Purchase Order line pricing evidence');
