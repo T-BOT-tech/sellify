@@ -446,6 +446,18 @@ export function applyDeliveryAssignmentBatchMigration(db, appliedAt = new Date()
       throw new Error('Migration 102 found an incompatible delivery_assignments.proof_json column type');
     }
 
+    const legacyActiveIndex = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+    ).get('idx_delivery_assignments_active_fulfillment');
+    const expectedLegacyActiveIndex = `
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_fulfillment
+        ON delivery_assignments(fulfillment_id)
+        WHERE status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `;
+    if (legacyActiveIndex
+      && normalizeMigrationIndexSql(legacyActiveIndex.sql) !== normalizeMigrationIndexSql(expectedLegacyActiveIndex)) {
+      throw new Error('Migration 102 found an incompatible legacy active assignment index definition');
+    }
     db.exec('DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment');
 
     ensureMigrationIndex(db, 'idx_delivery_assignments_active_parent', `

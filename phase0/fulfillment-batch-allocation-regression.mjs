@@ -156,13 +156,29 @@ function runMigration102RetryRegression() {
 
   const wrongForeignKey = createMigration102Fixture('batch-column', { wrongForeignKey: true });
   try {
-    assert.throws(() => applyDeliveryAssignmentBatchMigration(wrongForeignKey), /must reference fulfillment_batches/);
+    assert.throws(() => applyDeliveryAssignmentBatchMigration(wrongForeignKey), /requires batch_id to reference fulfillment_batches/);
     assert.equal(wrongForeignKey.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get(), undefined);
     assert.ok(wrongForeignKey.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_delivery_assignments_active_fulfillment'").get(),
       'incompatible pre-existing FK must fail closed without dropping the legacy index');
     assert.equal(wrongForeignKey.prepare("PRAGMA table_info(delivery_assignments)").all().some(column => column.name === 'proof_json'), false);
   } finally {
     wrongForeignKey.close();
+  }
+
+  const legacyIndexCollision = createMigration102Fixture('fresh');
+  try {
+    legacyIndexCollision.exec(`
+      DROP INDEX idx_delivery_assignments_active_fulfillment;
+      CREATE INDEX idx_delivery_assignments_active_fulfillment
+        ON delivery_assignments(organization_id)
+    `);
+    assert.throws(() => applyDeliveryAssignmentBatchMigration(legacyIndexCollision), /incompatible legacy active assignment index/);
+    assert.equal(legacyIndexCollision.prepare("PRAGMA table_info(delivery_assignments)").all().some(column => column.name === 'batch_id'), false,
+      'an incompatible legacy index must abort and roll back the migration');
+    assert.ok(legacyIndexCollision.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_delivery_assignments_active_fulfillment'").get(),
+      'the incompatible legacy index must not be silently dropped');
+  } finally {
+    legacyIndexCollision.close();
   }
 
   const indexCollision = createMigration102Fixture('fresh');
