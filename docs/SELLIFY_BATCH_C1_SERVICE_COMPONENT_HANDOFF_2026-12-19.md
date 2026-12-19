@@ -1,7 +1,7 @@
 # Batch C1 — Accepted Quote Service Component Handoff
 
 **Date:** 19 December 2026  
-**Status:** Draft implementation; CI validation pending  
+**Status:** Draft implementation; current implementation head CI passed (076f11c967a5c3b7ede2fdee4e6ecba81dce5753; run 50506526697)  
 **Branch:** `batch3/service-order-line-handoff-20261219`  
 **Dependency:** PR #397 — Catalog Identity Foundation
 
@@ -95,7 +95,9 @@ The B4 and FUX-42 regressions exercise:
 9. Quote conversion itself creates no booking, Inventory movement or payment-ledger entry.
 10. The operator workspace surfaces the linked Offering component.
 
-CI is pending; no test result is claimed until the current PR head completes.
+**Current implementation-head validation passed:** [Sellify CI run 50506526697](https://github.com/T-BOT-tech/sellify/actions/runs/50506526697) completed all five jobs successfully. The Node 24 baseline completed 182 steps, including B4 accepted Quote → Order → Service Booking, FUX-42 normal seller Order line identity/type authority, Order Pricing Review, and the existing commercial regressions. Phase 13 completed all 23 steps, including the Phase 13.11.20/21 historical continuity gates, the Phase 13.11.22 current source-hash gate, and Service Booking operator browser regression. Logistics L18, Logistics exit certification and Phase 21 capacity evidence also passed.
+
+These are automated temporary test-database/browser results. They do not constitute a representative production database backup/migration/restore rehearsal or production deployment.
 
 ## Remaining Batch C work — verified next gap
 
