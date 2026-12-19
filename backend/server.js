@@ -119,7 +119,7 @@ import {
   listRestaurantRecipes, createRestaurantRecipe, updateRestaurantRecipe,
   createPairingChallenge, consumePairingChallenge,
   createInvite, listInvites, revokeInvite, consumeInvite, changeMembershipRole, assignMembershipContextualRole, revokeMembershipContextualRole,
-  listDevices, revokeDevice, updateMarketplaceOrderStatus, getMarketplaceOrderTracking, listTelegramBuyerOrders, getTelegramBuyerFulfillmentExperience, getOrderFulfillment, transitionOrderFulfillment, recordServiceDeliveryAssessment,
+  listDevices, revokeDevice, updateMarketplaceOrderStatus, getMarketplaceOrderTracking, listTelegramBuyerOrders, getTelegramBuyerFulfillmentExperience, getOrderFulfillment, getOrderFulfillmentBatches, createFulfillmentBatch, cancelFulfillmentBatch, transitionOrderFulfillment, recordServiceDeliveryAssessment,
   createServiceBooking, transitionServiceBooking, listServiceBookings, getTelegramBuyerServiceBookings,
   assessTelegramBuyerServiceFeasibility, listServiceProviderBookings,
   listServiceResources, createServiceResource, updateServiceResource,
@@ -3928,6 +3928,41 @@ async function handleServiceDeliveryAssessment(req, res, chatId, serverOrderId) 
   }, req);
 }
 
+async function handleOrderFulfillmentBatches(req, res, chatId, serverOrderId, batchId = null) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, chatId);
+
+  if (req.method === 'GET' && !batchId) {
+    await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:view', {
+      location: session.locationId || null,
+      deniedMessage: 'Fulfillment view permission required',
+    });
+    const batches = await getOrderFulfillmentBatches(chatId, serverOrderId);
+    return sendJSON(res, 200, { batches }, req);
+  }
+
+  if (req.method === 'POST') {
+    const body = batchId ? await readBody(req) : await readBody(req);
+    const locationId = body.locationId || body.location_id || session.locationId || null;
+    await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:update', {
+      location: locationId,
+      deniedMessage: 'Fulfillment update permission required',
+    });
+    const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
+    if (!idempotencyKey) {
+      return sendJSON(res, 400, { error: { message: 'Idempotency-Key is required', status: 400, code: 'IDEMPOTENCY_KEY_REQUIRED' } }, req);
+    }
+    const command = { ...body, locationId, idempotencyKey };
+    const result = batchId
+      ? await cancelFulfillmentBatch(chatId, serverOrderId, batchId, command, session)
+      : await createFulfillmentBatch(chatId, serverOrderId, command, session);
+    return sendJSON(res, 200, result, req);
+  }
+
+  return sendJSON(res, 405, { error: { message: 'Method not allowed', status: 405 } }, req);
+}
+
 async function handleOrderFulfillment(req, res, chatId, serverOrderId) {
   const tenant = await getTenant(chatId);
   if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
@@ -4015,6 +4050,9 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/service-bookings$/, handler: (req, res, m) => handleServiceBookings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/service-bookings\/([^/]+)$/, handler: (req, res, m) => handleServiceBookings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), decodeURIComponent(m[3])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/service-delivery-assessment$/, handler: (req, res, m) => handleServiceDeliveryAssessment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches$/, handler: (req, res, m) => handleOrderFulfillmentBatches(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches$/, handler: (req, res, m) => handleOrderFulfillmentBatches(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches\/([^/]+)\/cancel$/, handler: (req, res, m) => handleOrderFulfillmentBatches(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), decodeURIComponent(m[3])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment$/, handler: (req, res, m) => handleOrderFulfillment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/delivery-assignment$/, handler: (req, res, m) => handleDeliveryAssignment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/delivery-assignment$/, handler: (req, res, m) => handleDeliveryAssignment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
