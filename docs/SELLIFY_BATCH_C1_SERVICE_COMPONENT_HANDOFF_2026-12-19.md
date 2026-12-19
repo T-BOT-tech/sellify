@@ -106,17 +106,19 @@ The next source audit found:
 - No canonical `fulfillment_lines` or `fulfillment_items` persistence table currently exists.
 - `applyCoreFulfillmentInventoryConsequence` runs at the parent fulfillment's terminal transition and aggregates physical quantities by Catalog product ID. It cannot represent independent partial outcomes for two separate Offering components that use the same Catalog item.
 - The existing unified-fulfillment contract is explicitly projection-only. It composes Commerce, Core Fulfillment, Warehouse, Inventory, Logistics and vertical projections; it is not a mutation authority or a substitute for per-line execution.
+- Logistics delivery assignments retain history, but the active-assignment uniqueness is scoped to one Core Fulfillment parent. Because Core Fulfillment is currently unique per Order, the existing model cannot represent multiple simultaneously active shipment groups for one Order.
 - The current terminal Inventory consequence filters service items through Catalog type, but does not distinguish `DISPLAY_ONLY` product components. This needs an explicit regression and a safe exclusion before extending line-level execution.
 
 ### C2 design constraints
 
 1. Reuse Core Fulfillment as the lifecycle authority; do not create a second Fulfillment or a universal workflow engine.
 2. Use the new canonical `order_line_id` on server-synced seller Orders and accepted-Quote Orders as the component reference.
-3. Represent per-line quantity allocation and independent outcome within the existing Fulfillment domain. Decide whether split shipments require multiple shipment allocations per Order before changing the current one-parent-per-Order constraint.
-4. Apply Inventory movements only for actually fulfilled physical quantities, through the existing Inventory authority, with idempotency scoped to the exact fulfillment allocation and Order line.
-5. Exclude Service and `DISPLAY_ONLY` components from physical Inventory consequences; `INCLUDED` physical components still require fulfillment and stock accounting.
-6. Preserve the current parent Order/Fulfillment status as an aggregate compatibility projection, not a second independently editable status.
-7. Keep Marketplace's distinct seller-order/fulfillment contract separate unless a verified adapter boundary requires a shared projection.
+3. Represent per-line quantity allocation and independent outcome within the existing Fulfillment domain. For split shipments, evaluate a shipment/batch child under the existing Order Fulfillment parent, with its own line allocations, proof and Logistics assignment. This can preserve the current one-parent-per-Order compatibility boundary without making the parent status independently editable.
+4. Scope Logistics assignment and delivery proof to the shipment/batch child where required; retain Logistics as the authority for courier/delivery transitions and avoid a second route/dispatch engine.
+5. Apply Inventory movements only for actually fulfilled physical quantities, through the existing Inventory authority, with idempotency scoped to the exact fulfillment allocation and Order line.
+6. Exclude Service and `DISPLAY_ONLY` components from physical Inventory consequences; `INCLUDED` physical components still require fulfillment and stock accounting.
+7. Preserve the current parent Order/Fulfillment status as an aggregate compatibility projection, not a second independently editable status.
+8. Keep Marketplace's distinct seller-order/fulfillment contract separate unless a verified adapter boundary requires a shared projection.
 
 The C2 increment must cover split delivery, partial quantity, duplicate Catalog product components, retry after a committed movement, cancellation/return, and historical accepted Order snapshots before production readiness.
 
