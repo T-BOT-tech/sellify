@@ -6,6 +6,7 @@ on:
     paths:
       - 'backend/lib/store-sqlite.js'
       - 'backend/server.js'
+      - 'backend/lib/discovery/marketplace-organization-provider.js'
       - 'app/src/products/catalog.js'
       - 'app/src/sync/catalog.js'
       - 'phase0/catalog-identity-regression.mjs'
