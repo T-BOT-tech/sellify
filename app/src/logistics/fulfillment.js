@@ -10,7 +10,8 @@
 // Offline/network-unknown -> durable command outbox -> reconciliation
 // Never mark a local order delivered/picked_up without a canonical response.
 
-import { config, orders } from '../state.js';
+import { config, orders, fulfillmentBatches, setFulfillmentBatches } from '../state.js';
+export { fulfillmentBatches };
 import { saveJSON } from '../storage/json.js';
 import { STORAGE_KEYS } from '../constants.js';
 import { authHeaders } from '../auth/tenant.js';
@@ -20,7 +21,6 @@ import { showToast } from '../ui/toast.js';
 import { renderLogistics } from './ui.js';
 
 export let deliveryAssignments = [];
-export let fulfillmentBatches = [];
 let deliveryAssignmentRefreshSequence = 0;
 let deliveryAssignmentRefreshInFlight = null;
 let fulfillmentBatchRefreshSequence = 0;
@@ -163,7 +163,7 @@ export async function refreshDeliveryAssignments(filters = {}) {
 export async function refreshFulfillmentBatches(filters = {}) {
   if (!config.chatId || !config.sessionToken) return fulfillmentBatches.map(decorateFulfillmentBatch);
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    fulfillmentBatches = fulfillmentBatches.map(decorateFulfillmentBatch);
+    setFulfillmentBatches(fulfillmentBatches.map(decorateFulfillmentBatch));
     return fulfillmentBatches;
   }
   if (!filters.skipOutboxFlush) await flushDeliveryAssignmentOutbox();
@@ -189,7 +189,8 @@ export async function refreshFulfillmentBatches(filters = {}) {
       if (sequence !== fulfillmentBatchRefreshSequence
           || String(config.chatId) !== tenantId
           || String(config.sessionToken) !== sessionToken) return fulfillmentBatches;
-      fulfillmentBatches = (Array.isArray(data.batches) ? data.batches : []).map(decorateFulfillmentBatch);
+      setFulfillmentBatches((Array.isArray(data.batches) ? data.batches : []).map(decorateFulfillmentBatch));
+      saveJSON(STORAGE_KEYS.fulfillmentBatches, fulfillmentBatches);
       renderLogistics();
     } catch {
       // Keep the last canonical batch projection and any local QUEUED/FAILED overlay.
@@ -255,7 +256,7 @@ async function submitDeliveryAssignmentCommand({ order = null, batch = null, met
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (offline) {
     queueCommand();
-    if (batchId) fulfillmentBatches = fulfillmentBatches.map(item => item.id === batchId ? decorateFulfillmentBatch(item) : item);
+    if (batchId) setFulfillmentBatches(fulfillmentBatches.map(item => item.id === batchId ? decorateFulfillmentBatch(item) : item));
     renderLogistics();
     showToast('Delivery action queued locally — not yet accepted by the server.');
     return { queued: true, unknown: true, idempotencyKey };
@@ -291,13 +292,13 @@ async function submitDeliveryAssignmentCommand({ order = null, batch = null, met
     }
     if (batchId) {
       const normalized = normalizeAssignmentResponse(assignment);
-      fulfillmentBatches = fulfillmentBatches.map(item => item.id === batchId
+      setFulfillmentBatches(fulfillmentBatches.map(item => item.id === batchId
         ? decorateFulfillmentBatch({
           ...item,
           logisticsAssignment: normalized,
           executionStatus: batchExecutionStatus(item, normalized),
         })
-        : item);
+        : item));
     } else {
       deliveryAssignments = [
         ...deliveryAssignments.filter(item => String(item.server_order_id) !== serverOrderId || item.batch_id != null),
