@@ -13466,12 +13466,17 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
   const canonicalOrderLocationId = order.location_id ? String(order.location_id) : null;
   let locationId = canonicalOrderLocationId || requestedLocationId || actor?.locationId || null;
   const actorUserId = actor?.userId ? String(actor.userId) : null;
+  const batchId = String(input.fulfillmentBatchId || input.fulfillment_batch_id || '').trim() || null;
   let selectedCourierUserId = String(courierUserId || '').trim();
-  const key = String(input.assignmentKey || input.assignment_key || `courier:auto:${serverOrderId}`).trim();
+  const defaultAssignmentKey = batchId
+    ? `courier:auto:${serverOrderId}:${batchId}`
+    : `courier:auto:${serverOrderId}`;
+  const key = String(input.assignmentKey || input.assignment_key || defaultAssignmentKey).trim();
   let fulfillment = db.prepare('SELECT * FROM fulfillments WHERE server_order_id = ? AND organization_id = ?').get(String(serverOrderId), organizationId);
   if (!key) throw Object.assign(new Error('Assignment key is required'), { statusCode: 400 });
   let assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify({
     action: 'ASSIGN',
+    fulfillment_batch_id: batchId,
     requested_courier_user_id: selectedCourierUserId || null,
   })).digest('hex');
   db.exec('BEGIN IMMEDIATE');
@@ -13491,6 +13496,7 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
     locationId = freshCanonicalLocationId || requestedLocationId || actor?.locationId || null;
     assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify({
       action: 'ASSIGN',
+      fulfillment_batch_id: batchId,
       requested_courier_user_id: selectedCourierUserId || null,
     })).digest('hex');
 
@@ -13516,14 +13522,41 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
       return replay;
     }
 
-    const openBatchCount = Number(db.prepare(`
-      SELECT COUNT(*) AS count FROM fulfillment_batches
-      WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
-    `).get(String(serverOrderId), organizationId)?.count || 0);
-    if (openBatchCount > 0) {
-      throw Object.assign(new Error('Parent-level courier assignment cannot bypass open shipment batches'), {
-        statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_HANDOFF_REQUIRED',
+    let batch = null;
+    if (batchId) {
+      batch = db.prepare(`
+        SELECT * FROM fulfillment_batches
+        WHERE id = ? AND server_order_id = ? AND organization_id = ? AND status = 'OPEN'
+      `).get(batchId, String(serverOrderId), organizationId);
+      if (!batch) throw Object.assign(new Error('Open Fulfillment batch not found'), {
+        statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
       });
+      if (!fulfillment || String(batch.fulfillment_id) !== String(fulfillment.id)) {
+        throw Object.assign(new Error('Fulfillment batch parent does not match the canonical Order Fulfillment'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_PARENT_MISMATCH',
+        });
+      }
+      if (!batch.location_id) {
+        throw Object.assign(new Error('A batch origin location is required before courier assignment'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_LOCATION_REQUIRED',
+        });
+      }
+      if (requestedLocationId && String(requestedLocationId) !== String(batch.location_id)) {
+        throw Object.assign(new Error('Courier assignment location must match the batch origin location'), {
+          statusCode: 403, code: 'FULFILLMENT_BATCH_LOCATION_MISMATCH',
+        });
+      }
+      locationId = String(batch.location_id);
+    } else {
+      const nonCancelledBatchCount = Number(db.prepare(`
+        SELECT COUNT(*) AS count FROM fulfillment_batches
+        WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
+      `).get(String(serverOrderId), organizationId)?.count || 0);
+      if (nonCancelledBatchCount > 0) {
+        throw Object.assign(new Error('Parent-level courier assignment cannot bypass shipment batches'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_HANDOFF_REQUIRED',
+        });
+      }
     }
 
     // Location is canonical mutable order state, not caller-controlled command
@@ -13599,24 +13632,47 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
       );
       fulfillment = db.prepare('SELECT * FROM fulfillments WHERE id = ?').get(fulfillmentId);
     }
-    const existing = db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ?').get(fulfillment.id);
-    if (existing) {
-      if (existing.courier_user_id !== selectedCourierUserId) throw Object.assign(new Error('Delivery is already assigned to another courier'), { statusCode: 409, code: 'ASSIGNMENT_CONFLICT' });
+    const existingActive = batchId
+      ? db.prepare(`
+          SELECT * FROM delivery_assignments
+          WHERE fulfillment_batch_id = ? AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+          ORDER BY updated_at DESC LIMIT 1
+        `).get(batchId)
+      : db.prepare(`
+          SELECT * FROM delivery_assignments
+          WHERE fulfillment_id = ? AND fulfillment_batch_id IS NULL
+            AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+          ORDER BY updated_at DESC LIMIT 1
+        `).get(fulfillment.id);
+    if (existingActive) {
+      if (existingActive.courier_user_id !== selectedCourierUserId) {
+        throw Object.assign(new Error('Delivery is already assigned to another courier'), {
+          statusCode: 409, code: 'ASSIGNMENT_CONFLICT',
+        });
+      }
       db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(organizationId, key, String(serverOrderId), assignmentFingerprint, existing.id, nowIso());
+        .run(organizationId, key, String(serverOrderId), assignmentFingerprint, existingActive.id, nowIso());
       db.exec('COMMIT');
-      return existing;
+      return existingActive;
     }
+    const deliveredAssignment = batchId
+      ? db.prepare("SELECT id FROM delivery_assignments WHERE fulfillment_batch_id = ? AND status = 'DELIVERED' LIMIT 1").get(batchId)
+      : db.prepare("SELECT id FROM delivery_assignments WHERE fulfillment_id = ? AND fulfillment_batch_id IS NULL AND status = 'DELIVERED' LIMIT 1").get(fulfillment.id);
+    if (deliveredAssignment) throw Object.assign(new Error('A delivered Fulfillment batch cannot receive another courier assignment'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_ALREADY_DELIVERED',
+    });
     const now = nowIso();
     const id = crypto.randomUUID();
     db.prepare(`
       INSERT INTO delivery_assignments
-        (id,fulfillment_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key)
-      VALUES (?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)
-    `).run(id, fulfillment.id, organizationId, locationId ? String(locationId) : null, selectedCourierUserId, key, actorUserId, now, now, key);
+        (id,fulfillment_id,fulfillment_batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key)
+      VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)
+    `).run(id, fulfillment.id, batchId, organizationId, locationId ? String(locationId) : null,
+      selectedCourierUserId, key, actorUserId, now, now, key);
     const row = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(id);
     audit(String(chatId), 'delivery.assignment.created', 'delivery_assignment', id, {
-      orderId: String(serverOrderId), courierUserId: selectedCourierUserId, locationId: locationId ? String(locationId) : null,
+      orderId: String(serverOrderId), fulfillmentBatchId: batchId,
+      courierUserId: selectedCourierUserId, locationId: locationId ? String(locationId) : null,
     }, { organizationId, locationId: locationId ? String(locationId) : null, actorId: actorUserId });
     db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, key, String(serverOrderId), assignmentFingerprint, id, now);
