@@ -27,6 +27,7 @@ on:
     paths:
       - 'backend/lib/store-sqlite.js'
       - 'backend/server.js'
+      - 'backend/lib/discovery/marketplace-organization-provider.js'
       - 'app/src/products/catalog.js'
       - 'app/src/products/catalog-reconciliation.js'
       - 'app/src/products/catalog-reconciliation-ui.js'
@@ -36,6 +37,7 @@ on:
       - 'phase0/catalog-identity-migration-regression.mjs'
       - 'phase0/catalog-three-way-reconciliation-regression.mjs'
       - 'phase0/catalog-reconciliation-storage-regression.mjs'
+      - 'phase0/catalog-reconciliation-browser-regression.mjs'
       - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
       - 'phase0/first-experience-service-catalog-frontend-sync-regression.mjs'
       - '.github/workflows/catalog-identity.yml'
