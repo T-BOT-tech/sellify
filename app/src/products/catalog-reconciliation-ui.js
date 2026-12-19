@@ -1,10 +1,10 @@
 // User-facing Catalog conflict resolution. No conflicting field is selected automatically.
 import { reconcileCatalogSnapshots, applyCatalogConflictResolutions } from './catalog-reconciliation.js';
-import { config, setProducts } from '../state.js';
+import { config, products, setProducts } from '../state.js';
 import { STORAGE_KEYS } from '../constants.js';
 import { saveJSONAsync } from '../storage/json.js';
 import { loadCatalogBaseSnapshotForTenant, loadCatalogConflictSessionForTenant, clearCatalogConflictSessionForTenant } from './catalog-reconciliation-storage.js';
-import { setCatalogVersion, markCatalogDirty } from './catalog.js';
+import { getCatalogVersion, setCatalogVersion, persistCatalogVersionForTenant, markCatalogDirty } from './catalog.js';
 import { renderAll } from '../ui/render.js';
 import { showToast } from '../ui/toast.js';
 
@@ -42,13 +42,54 @@ function renderSession() {
 }
 
 async function applyChoices() {
-  if (!activeSession || !activeResult) return; const resolved=applyCatalogConflictResolutions(activeResult,choices);
-  if (!resolved.canSubmit) { showToast('Resolve every Catalog conflict first. Inventory conflicts need an Inventory-authority refresh.'); return; }
-  const tenantId=String(config.chatId||''); if (!tenantId||tenantId!==activeSession.tenantId) { showToast('The active business changed. Reopen reconciliation under its original tenant.'); return; }
-  setProducts(resolved.products); if (!await saveJSONAsync(STORAGE_KEYS.products,resolved.products)) { showToast('Could not save the resolved Catalog. Your reconciliation remains available.'); return; }
-  setCatalogVersion(activeSession.remoteVersion); if (!await markCatalogDirty()) { showToast('Could not confirm durable pending state. Keep the app open and retry storage.'); return; }
-  if (!await clearCatalogConflictSessionForTenant(tenantId)) { showToast('Changes are saved locally, but the reconciliation record could not be cleared.'); return; }
-  activeSession=null; activeResult=null; choices={}; ensureDialog().style.display='none'; renderAll(); showToast('Catalog conflicts resolved and saved locally. Sync the merged changes when ready.');
+  if (!activeSession || !activeResult) return;
+  const resolved = applyCatalogConflictResolutions(activeResult, choices);
+  if (!resolved.canSubmit) {
+    showToast('Resolve every Catalog conflict first. Inventory conflicts need an Inventory-authority refresh.');
+    return;
+  }
+  const tenantId = String(config.chatId || '');
+  if (!tenantId || tenantId !== activeSession.tenantId) {
+    showToast('The active business changed. Reopen reconciliation under its original tenant.');
+    return;
+  }
+
+  // Treat resolution as a local transaction: never leave memory, the durable
+  // product cache, the accepted version and the pending journal disagreeing.
+  const previousProducts = structuredClone(products);
+  const previousVersion = getCatalogVersion();
+  setProducts(resolved.products);
+  if (!await saveJSONAsync(STORAGE_KEYS.products, resolved.products)) {
+    setProducts(previousProducts);
+    showToast('Could not save the resolved Catalog. Your original pending edits remain available.');
+    return;
+  }
+  if (!await persistCatalogVersionForTenant(tenantId, activeSession.remoteVersion)) {
+    setProducts(previousProducts);
+    await saveJSONAsync(STORAGE_KEYS.products, previousProducts);
+    await persistCatalogVersionForTenant(tenantId, previousVersion);
+    showToast('Could not save the server version. Your original pending edits remain available.');
+    return;
+  }
+  setCatalogVersion(activeSession.remoteVersion);
+  if (!await markCatalogDirty()) {
+    setProducts(previousProducts);
+    await saveJSONAsync(STORAGE_KEYS.products, previousProducts);
+    await persistCatalogVersionForTenant(tenantId, previousVersion);
+    setCatalogVersion(previousVersion);
+    showToast('Could not confirm durable pending state. Your original pending edits remain available.');
+    return;
+  }
+  if (!await clearCatalogConflictSessionForTenant(tenantId)) {
+    showToast('Resolved changes are saved locally and pending sync, but the conflict record could not be cleared. Reopen reconciliation before retrying.');
+    return;
+  }
+  activeSession = null;
+  activeResult = null;
+  choices = {};
+  ensureDialog().style.display = 'none';
+  renderAll();
+  showToast('Catalog conflicts resolved and saved locally. Sync the merged changes when ready.');
 }
 
 export async function openCatalogReconciliationForTenant(tenantId) {
