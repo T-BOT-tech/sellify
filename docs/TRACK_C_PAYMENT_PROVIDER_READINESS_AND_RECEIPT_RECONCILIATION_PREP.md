@@ -34,7 +34,6 @@ Primary source files:
 Existing regression evidence to retain and extend:
 - `phase0/gap-1-provider-notification-payment-core-regression.mjs`
 - `phase0/gap-1.23-provider-notification-identity-sqlite-regression.mjs`
-- `phase0/gap-1.23-provider-notification-identity-sqlite-regression.mjs`
 - `phase0/gap-1.18-payment-provider-capability-regression.mjs`
 - `phase0/gap-1.18C-capability-certification-regression.mjs`
 - `phase0/gap-1.18-production-certification-gate-regression.mjs`
