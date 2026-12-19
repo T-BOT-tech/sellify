@@ -13582,9 +13582,12 @@ function markParentFulfillmentDeliveredIfComplete(fulfillmentRow, orderJson, act
       SELECT COALESCE(SUM(l.allocated_quantity_units), 0) AS quantity_units
       FROM fulfillment_batch_lines l
       JOIN fulfillment_batches b ON b.id = l.batch_id
-      JOIN delivery_assignments da ON da.fulfillment_batch_id = b.id AND da.status = 'DELIVERED'
       WHERE l.organization_id = ? AND l.server_order_id = ? AND l.order_line_id = ?
         AND b.status <> 'CANCELLED'
+        AND EXISTS (
+          SELECT 1 FROM delivery_assignments da
+          WHERE da.fulfillment_batch_id = b.id AND da.status = 'DELIVERED'
+        )
     `).get(String(fulfillmentRow.organization_id), String(fulfillmentRow.server_order_id), orderLineId)?.quantity_units || 0);
     if (deliveredUnits !== expectedUnits) return false;
   }
