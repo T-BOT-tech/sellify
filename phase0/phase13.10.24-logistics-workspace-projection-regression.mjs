@@ -130,5 +130,42 @@ assert.doesNotMatch(applyLogistics, /refreshDeliveryAssignments\(/,
   'general app renders must not trigger assignment network requests');
 assert.match(ui, /assignmentRefreshTenant/,
   'opening Logistics must trigger a tenant-scoped initial assignment refresh');
+assert.match(ui, /renderFulfillmentBatchCard/);
+assert.match(ui, /data-batch-id/);
+assert.match(ui, /workspace\.batch_records/);
+assert.match(ui, /delivery-sync-dismiss-btn/);
+assert.match(ui, /refreshLogisticsWorkspaceData/);
+
+assert.match(fulfillment, /export async function refreshFulfillmentBatches/);
+assert.match(fulfillment, /delivery\.assignment\.assign/);
+assert.match(fulfillment, /delivery\.assignment\.transition/);
+assert.match(fulfillment, /enqueueCommand/);
+assert.match(fulfillment, /expectedVersion/);
+assert.match(fulfillment, /getDeliveryAssignmentCommandState/);
+assert.match(fulfillment, /STORAGE_KEYS\.fulfillmentBatches/);
+assert.match(fulfillment, /reconcileQueuedDeliveryAssignments/);
+assert.match(fulfillment, /not yet accepted by the server/);
+
+const outbox = fs.readFileSync(new URL('../app/src/sync/outbox.js', import.meta.url), 'utf8');
+assert.match(outbox, /error\.status === 408/);
+assert.match(outbox, /error\.status === 429/);
+assert.match(outbox, /dismissFailedCommand/);
+assert.match(outbox, /e\.status !== 'dismissed'/);
+
+const store = fs.readFileSync(new URL('../backend/lib/store-sqlite.js', import.meta.url), 'utf8');
+assert.match(store, /export async function listFulfillmentBatches/);
+assert.match(store, /latest_da\.courier_user_id = \?/);
+assert.match(store, /assignmentsByBatchId/);
+assert.match(store, /getLogisticsCourierScope/);
+
+const server = fs.readFileSync(new URL('../backend/server.js', import.meta.url), 'utf8');
+assert.match(server, /handleTenantFulfillmentBatchesList/);
+assert.match(server, /fulfillment-batches\$/);
+
+const state = fs.readFileSync(new URL('../app/src/state.js', import.meta.url), 'utf8');
+assert.match(state, /export let fulfillmentBatches/);
+assert.match(state, /setFulfillmentBatches/);
+const tenant = fs.readFileSync(new URL('../app/src/auth/tenant.js', import.meta.url), 'utf8');
+assert.match(tenant, /\['fulfillmentBatches', \(\) => fulfillmentBatches, setFulfillmentBatches/);
 
 console.log('Phase 13.10.24 Logistics workspace projection regression: PASS');
