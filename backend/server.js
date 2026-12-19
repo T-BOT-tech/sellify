@@ -3653,7 +3653,7 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId, batchId
         ? 'logistics:deliveries:reassign'
         : 'logistics:deliveries:update_assigned';
       await requireAuthorization(session, tenant, 'logistics', permission, {
-        location, deniedMessage: 'Delivery lifecycle permission required',
+        location: locationRecord, deniedMessage: 'Delivery lifecycle permission required',
       });
     }
     const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
