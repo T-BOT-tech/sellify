@@ -373,6 +373,106 @@ function audit(chatId, action, entityType, entityId, metadata = {}, context = {}
   return { id: Number(info.lastInsertRowid), eventHash, previousHash };
 }
 
+
+function normalizeMigrationIndexSql(sql) {
+  return String(sql || '')
+    .replace(/["`]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .trim()
+    .toLowerCase();
+}
+
+function ensureMigrationIndex(db, name, createSql) {
+  let existing = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+  ).get(name);
+  if (!existing) {
+    db.exec(createSql);
+    existing = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+    ).get(name);
+  }
+  if (!existing || normalizeMigrationIndexSql(existing.sql) !== normalizeMigrationIndexSql(createSql)) {
+    throw new Error(`Migration 102 found an incompatible index definition: ${name}`);
+  }
+}
+
+// Exported only so the isolated SQLite migration regression can exercise
+// interrupted/partially-applied legacy states without touching a real database.
+export function applyDeliveryAssignmentBatchMigration(db, appliedAt = new Date().toISOString()) {
+  if (db.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get()) return false;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get()) {
+      db.exec('COMMIT');
+      return false;
+    }
+
+    const columns = new Map(
+      db.prepare('PRAGMA table_info(delivery_assignments)').all()
+        .map(column => [String(column.name), String(column.type || '').toUpperCase()])
+    );
+    if (!columns.size) {
+      throw new Error('Migration 102 requires the canonical delivery_assignments table');
+    }
+
+    if (!columns.has('batch_id')) {
+      db.exec(`
+        ALTER TABLE delivery_assignments
+          ADD COLUMN batch_id TEXT REFERENCES fulfillment_batches(id) ON DELETE CASCADE
+      `);
+    } else if (columns.get('batch_id') !== 'TEXT') {
+      throw new Error('Migration 102 found an incompatible delivery_assignments.batch_id column type');
+    }
+
+    const batchForeignKeys = db.prepare("PRAGMA foreign_key_list('delivery_assignments')").all()
+      .filter(key => String(key.from) === 'batch_id');
+    if (batchForeignKeys.length !== 1
+      || String(batchForeignKeys[0].table) !== 'fulfillment_batches'
+      || String(batchForeignKeys[0].to) !== 'id'
+      || String(batchForeignKeys[0].on_delete).toUpperCase() !== 'CASCADE') {
+      throw new Error('Migration 102 requires batch_id to reference fulfillment_batches(id) ON DELETE CASCADE');
+    }
+
+    const refreshedColumns = new Map(
+      db.prepare('PRAGMA table_info(delivery_assignments)').all()
+        .map(column => [String(column.name), String(column.type || '').toUpperCase()])
+    );
+    if (!refreshedColumns.has('proof_json')) {
+      db.exec('ALTER TABLE delivery_assignments ADD COLUMN proof_json TEXT');
+    } else if (refreshedColumns.get('proof_json') !== 'TEXT') {
+      throw new Error('Migration 102 found an incompatible delivery_assignments.proof_json column type');
+    }
+
+    db.exec('DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment');
+
+    ensureMigrationIndex(db, 'idx_delivery_assignments_active_parent', `
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_parent
+        ON delivery_assignments(fulfillment_id)
+        WHERE batch_id IS NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `);
+    ensureMigrationIndex(db, 'idx_delivery_assignments_active_batch', `
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_batch
+        ON delivery_assignments(batch_id)
+        WHERE batch_id IS NOT NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `);
+    ensureMigrationIndex(db, 'idx_delivery_assignments_batch', `
+      CREATE INDEX idx_delivery_assignments_batch
+        ON delivery_assignments(organization_id, batch_id, status, updated_at DESC)
+    `);
+
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)')
+      .run(102, String(appliedAt));
+    db.exec('COMMIT');
+    return true;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
+
 function runMigrations() {
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -4304,24 +4404,9 @@ if (!applied.includes(39)) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(101, nowIso());
   }
 
-  // C2.3 — extend the canonical Logistics assignment with an explicit
-  // Fulfillment-batch scope. Legacy rows remain parent-scoped (NULL batch_id).
+  // C2.3 — transactional, retry-safe extension of canonical Logistics assignment scope.
   if (!applied.includes(102)) {
-    db.exec(`
-      ALTER TABLE delivery_assignments
-        ADD COLUMN batch_id TEXT REFERENCES fulfillment_batches(id) ON DELETE CASCADE;
-      ALTER TABLE delivery_assignments ADD COLUMN proof_json TEXT;
-      DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment;
-      CREATE UNIQUE INDEX idx_delivery_assignments_active_parent
-        ON delivery_assignments(fulfillment_id)
-        WHERE batch_id IS NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY');
-      CREATE UNIQUE INDEX idx_delivery_assignments_active_batch
-        ON delivery_assignments(batch_id)
-        WHERE batch_id IS NOT NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY');
-      CREATE INDEX idx_delivery_assignments_batch
-        ON delivery_assignments(organization_id, batch_id, status, updated_at DESC);
-    `);
-    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(102, nowIso());
+    applyDeliveryAssignmentBatchMigration(db, nowIso());
   }
 
 }
