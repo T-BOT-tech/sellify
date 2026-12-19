@@ -225,11 +225,11 @@ try {
     .find(batch => batch.id === executionBatch.id);
   assert.equal(assignedBatchProjection.logisticsAssignment.status, 'ASSIGNED');
 
-  const scopedAssignmentRead = await fetch(assignmentEndpoint, { headers: logisticsOwnerHeaders });
+  const scopedAssignmentRead = await fetch(assignmentEndpoint, { headers: courierHeaders });
   assert.equal(scopedAssignmentRead.status, 200);
   assert.equal((await scopedAssignmentRead.json()).assignment.batch_id, executionBatch.id);
   const parentAssignmentRead = await fetch(baseUrl + '/tenants/' + encodeURIComponent(tenant.chatId)
-    + '/orders/' + encodeURIComponent(orderId) + '/delivery-assignment', { headers: logisticsOwnerHeaders });
+    + '/orders/' + encodeURIComponent(orderId) + '/delivery-assignment', { headers: courierHeaders });
   assert.equal(parentAssignmentRead.status, 200);
   assert.equal((await parentAssignmentRead.json()).assignment, null,
     'legacy parent assignment read must not leak a batch-scoped courier');
@@ -286,7 +286,7 @@ try {
 
   const blockedCancel = await fetch(endpoint + '/' + encodeURIComponent(executionBatch.id) + '/cancel', {
     method: 'POST',
-    headers: { ...logisticsOwnerHeaders, 'Idempotency-Key': 'http-c23-cancel-after-assignment' },
+    headers: { ...authHeaders, 'Idempotency-Key': 'http-c23-cancel-after-assignment' },
     body: JSON.stringify({ expectedVersion: 1 }),
   });
   assert.equal(blockedCancel.status, 409);
