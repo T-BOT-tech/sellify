@@ -65,7 +65,12 @@ async function fetchCurrentRemoteCatalog() {
 
 export async function fetchRemoteCatalogAndBranding() {
   if (!config.syncUrl || !config.chatId) return;
-  if (isCatalogDirty()) return;
+  if (isCatalogDirty()) {
+    // A persisted conflict session must survive reloads and reopen before
+    // another network attempt can obscure the user's reconciliation context.
+    await openCatalogReconciliationForTenant(config.chatId);
+    return;
+  }
   try {
     const res = await fetch(`${config.syncUrl.replace(/\/$/, '')}/catalog/${config.chatId}`);
     if (!res.ok) return;
