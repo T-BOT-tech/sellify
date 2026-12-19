@@ -727,7 +727,6 @@ assert.match(catalogSource, /if \(!await persistCatalogVersionForTenant\(config\
   'failed background version persistence must roll back the in-memory Catalog and version');
 assert.match(catalogSource, /if \(!await persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)\) \{[\s\S]*?setProducts\(previousProducts\);[\s\S]*?setCatalogVersion\(previousVersion\); return;/,
   'failed accepted-base persistence must roll back the in-memory Catalog and version');
-  'background catalog pull must durably persist the canonical response, version and accepted base before clearing its pending marker; failed persistence must restore prior in-memory products');
 assert.match(catalogSource, /const previousProducts = products;[\s\S]*?setProducts\(data\.products \? sanitizeRemoteProducts\(data\.products\) : products\);[\s\S]*?const saved = await saveJSONAsync\(STORAGE_KEYS\.products, products\);[\s\S]*?persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\);[\s\S]*?if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?pending catalog snapshot; pending sync state was retained/,
   'successful catalog sync must durably persist the server-confirmed catalog and version before clearing the pending marker');
 assert.match(catalogSource, /if \(res\.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT'\) \{[\s\S]*?Your local edits remain saved; reconcile before retrying/,
