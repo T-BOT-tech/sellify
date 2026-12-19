@@ -710,8 +710,8 @@ assert.match(productsCatalogSource, /export async function markCatalogSynced\(\)
   'catalog dirty state must remain set unless clearing the durable tenant pending marker succeeds');
 assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?pending catalog snapshot; pending sync state was retained/,
   'catalog sync must not report success when durable pending-snapshot clearance fails');
-assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?setProducts\(previousProducts\);\s*return;/,
-  'background refresh must restore prior products when the pending snapshot cannot be durably cleared');
+assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?throw new Error\('Could not clear the pending catalog snapshot; pending sync state was retained\.'\);/,
+  'a failed pending-marker clearance must remain a failed sync and preserve the durable pending state');
 
 assert.match(catalogSource, /if \(isCatalogDirty\(\)\) return;/,
   'background catalog pull must not replace locally dirty catalog state');
