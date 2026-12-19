@@ -15007,7 +15007,13 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
 
       let serviceDeliveryRequest = null;
       for (const [itemId, qty] of sellerLines) {
-        const row = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(sellerId, itemId);
+        const row = db.prepare(`
+          SELECT cp.* FROM catalog_products cp
+          LEFT JOIN catalog_product_identities cpi
+            ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+          WHERE cp.chat_id = ? AND cp.product_id = ?
+            AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+        `).get(sellerId, itemId);
         if (!row) throw Object.assign(new Error(`Item no longer listed: ${itemId}`), { statusCode: 409 });
         const product = productFromRow(row);
         if (!product.marketplace_listed) {
