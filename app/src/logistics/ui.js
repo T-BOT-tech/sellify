@@ -26,6 +26,7 @@ import {
 import { t } from '../ui/i18n.js';
 import { switchTab } from '../ui/tabs.js';
 import { buildLogisticsOperationalWorkspaceProjection } from '../verticals/logistics/workspace-projection.js';
+import { buildFulfillmentBatchProgressProjection } from '../verticals/logistics/fulfillment-batch-progress.js';
 import { getLogisticsWorkspaceComposition } from '../verticals/logistics/workspace-contract.js';
 import { serviceBookingsWorkspaceShell, mountServiceBookingsWorkspace } from './service-bookings.js';
 import { logisticsSchedulingWorkspaceShell, mountLogisticsSchedulingWorkspace } from './scheduling.js';
@@ -456,6 +457,32 @@ export function renderLogistics() {
     assignments: visibleAssignments,
     batches: visibleBatches,
   });
+  let physicalBatchProgress = null;
+  try {
+    physicalBatchProgress = buildFulfillmentBatchProgressProjection({
+      orders: workspaceOrders,
+      batches: visibleBatches,
+    });
+  } catch (error) {
+    console.warn('Physical Fulfillment batch progress projection unavailable', error);
+  }
+  const physicalProgressCounts = Object.fromEntries([
+    'DELIVERED_VERIFIED', 'PARTIALLY_DELIVERED', 'IN_PROGRESS',
+    'ALLOCATED', 'NOT_ALLOCATED', 'UNKNOWN_OR_INCONSISTENT',
+  ].map(status => [status, (physicalBatchProgress?.order_lines || [])
+    .filter(line => line.status === status).length]));
+  const physicalProgressSummary = physicalBatchProgress
+    ? `<section class="logistics-workspace-summary" data-fulfillment-batch-progress="1" style="margin-bottom:10px;">
+        <div class="logistics-meta"><strong>Physical delivery progress</strong> · ${physicalBatchProgress.summary.physicalOrderLineCount} accepted Product lines</div>
+        <div class="logistics-meta" data-progress-status="DELIVERED_VERIFIED">Verified delivered: ${physicalProgressCounts.DELIVERED_VERIFIED}</div>
+        <div class="logistics-meta" data-progress-status="PARTIALLY_DELIVERED">Partially delivered: ${physicalProgressCounts.PARTIALLY_DELIVERED}</div>
+        <div class="logistics-meta" data-progress-status="IN_PROGRESS">In progress: ${physicalProgressCounts.IN_PROGRESS}</div>
+        <div class="logistics-meta" data-progress-status="ALLOCATED">Allocated: ${physicalProgressCounts.ALLOCATED}</div>
+        <div class="logistics-meta" data-progress-status="NOT_ALLOCATED">Not allocated: ${physicalProgressCounts.NOT_ALLOCATED}</div>
+        <div class="logistics-meta" data-progress-status="UNKNOWN_OR_INCONSISTENT">Unknown or inconsistent evidence: ${physicalProgressCounts.UNKNOWN_OR_INCONSISTENT}</div>
+        <div class="logistics-meta">Physical component progress only; this does not declare overall Order completion.</div>
+      </section>`
+    : '<div class="logistics-meta" data-fulfillment-batch-progress-unavailable="1">Physical delivery progress is temporarily unavailable; refresh to reconcile the source records.</div>';
   const filteredBatchRecords = logisticsDispatchFilters.status
     ? workspace.batch_records.filter(record => record.execution_status === String(logisticsDispatchFilters.status).toUpperCase())
     : workspace.batch_records;
@@ -515,6 +542,7 @@ export function renderLogistics() {
   if (composition.views.some(view => view.id === 'tracking')) {
     html += renderOperationalWorkspaceSummary(workspace, composition.views.map(view => view.id));
   }
+  html += physicalProgressSummary;
   if (batchCards) {
     html += `<div class="settings-section-label">Delivery batch execution</div>` + batchCards;
   } else if (batchOnlyFilter) {
