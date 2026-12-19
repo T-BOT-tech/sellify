@@ -213,7 +213,7 @@ try {
   await page.getByText(/Inventory-managed value\. Refresh the active business and location/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
     'Catalog must not resolve Inventory-authority stock conflicts before refresh');
-  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByRole('button', { name: 'Refresh Inventory', exact: true }).click();
   await page.getByText(/Inventory refresh confirmed for this business and location/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), false,
     'a fresh scoped Inventory response enables explicit acceptance of the server Catalog revision');
