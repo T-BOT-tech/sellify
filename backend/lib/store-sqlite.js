@@ -12964,7 +12964,7 @@ function fulfillmentQuantityToScaledInteger(value, precision) {
     });
   }
   const raw = String(value ?? '').trim();
-  if (!/^\\d+(?:\\.\\d+)?$/.test(raw)) {
+  if (!/^\d+(?:\.\d+)?$/.test(raw)) {
     throw Object.assign(new Error('Fulfillment quantity must be a positive decimal'), {
       statusCode: 400, code: 'FULFILLMENT_QUANTITY_INVALID',
     });
