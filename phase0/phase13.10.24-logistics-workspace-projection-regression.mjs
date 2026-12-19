@@ -131,6 +131,14 @@ assert.doesNotMatch(applyLogistics, /refreshDeliveryAssignments\(/,
 assert.match(ui, /assignmentRefreshTenant/,
   'opening Logistics must trigger a tenant-scoped initial assignment refresh');
 assert.match(ui, /renderFulfillmentBatchCard/);
+assert.match(ui, /buildFulfillmentBatchProgressProjection/,
+  'the existing Logistics workspace must consume the canonical read-only batch progress projection');
+assert.match(ui, /data-fulfillment-batch-progress="1"/,
+  'physical component progress must be visible in the operator workspace');
+assert.match(ui, /does not declare overall Order completion/,
+  'physical progress must not claim overall Order completion');
+assert.match(ui, /UNKNOWN_OR_INCONSISTENT/,
+  'missing or inconsistent Inventory evidence must remain visible as unknown');
 assert.match(ui, /data-batch-id/);
 assert.match(ui, /workspace\.batch_records/);
 assert.match(ui, /delivery-sync-dismiss-btn/);
