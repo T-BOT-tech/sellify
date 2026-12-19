@@ -270,6 +270,26 @@ try {
   assert.equal(deliveredBatchProjection.status, 'OPEN');
   assert.equal(deliveredBatchProjection.logisticsAssignment.status, 'DELIVERED',
     'batch list projects terminal Logistics state without duplicating batch lifecycle');
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements.length, 1,
+    'batch list must attach canonical Inventory ledger evidence to its exact batch line');
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements[0].eventId,
+    'fulfillment-batch-sale:' + executionBatch.id + ':' + deliveredBatchProjection.lines[0].id);
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements[0].quantity, -2);
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements[0].metadata.logisticsAssignmentId,
+    assignedBody.assignment.id);
+
+  const workspaceCollectionEndpoint = baseUrl + '/tenants/' + encodeURIComponent(tenant.chatId)
+    + '/fulfillment-batches';
+  const unauthenticatedWorkspaceRead = await fetch(workspaceCollectionEndpoint);
+  assert.equal(unauthenticatedWorkspaceRead.status, 401,
+    'tenant batch workspace collection must require an authenticated tenant session');
+  const workspaceCollectionRead = await fetch(workspaceCollectionEndpoint, { headers: authHeaders });
+  assert.equal(workspaceCollectionRead.status, 200);
+  const workspaceBatches = (await workspaceCollectionRead.json()).batches;
+  const workspaceDeliveredBatch = workspaceBatches.find(batch => batch.id === executionBatch.id);
+  assert.ok(workspaceDeliveredBatch, 'workspace collection must include the delivered batch');
+  assert.equal(workspaceDeliveredBatch.lines[0].inventoryMovements.length, 1,
+    'workspace collection must carry the same canonical Inventory evidence as per-Order reads');
   const batchSale = storeDb.prepare(`
     SELECT COUNT(*) AS count, SUM(quantity) AS quantity
     FROM inventory_movements
