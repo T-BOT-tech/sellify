@@ -14860,6 +14860,13 @@ export async function transitionOrderFulfillment(chatId, serverOrderId, nextStat
       db.exec('COMMIT');
       return fulfillmentFromRow(row);
     }
+    const activeBatchMode = db.prepare('SELECT id FROM fulfillment_batches WHERE fulfillment_id = ? LIMIT 1')
+      .get(String(row.id));
+    if (activeBatchMode) {
+      throw Object.assign(new Error('This Order uses component-level Fulfillment batches; parent-level transitions cannot bypass batch allocations'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_MODE_ACTIVE',
+      });
+    }
     // Delivery proof is immutable once captured, regardless of whether the
     // caller uses the courier-assignment lifecycle or generic fulfillment API.
     // Keep this check after durable replay so a legitimate retry stays replayable.
