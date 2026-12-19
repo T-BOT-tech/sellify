@@ -13278,10 +13278,26 @@ function applyCoreFulfillmentInventoryConsequence(chatId, fulfillmentRow, orderJ
   if (marketplaceOrder) return [];
   const items = Array.isArray(orderJson?.items) ? orderJson.items : [];
   const quantitiesByProduct = new Map();
+  const acceptedProductTypeById = new Set();
   for (const item of items) {
+    const priceTreatment = String(item?.price_treatment ?? item?.priceTreatment ?? 'CHARGEABLE').trim().toUpperCase();
+    if (priceTreatment === 'DISPLAY_ONLY') continue;
+    if (!['CHARGEABLE', 'INCLUDED'].includes(priceTreatment)) {
+      throw Object.assign(new Error('Order-line price treatment is not valid for physical fulfillment'), {
+        statusCode: 409, code: 'FULFILLMENT_ORDER_LINE_PRICE_TREATMENT_INVALID',
+      });
+    }
+    const acceptedItemType = String(item?.catalog_item_type ?? '').trim().toLowerCase();
+    if (acceptedItemType === 'service') continue;
+    if (acceptedItemType && acceptedItemType !== 'product') {
+      throw Object.assign(new Error('Accepted Order-line type is not valid for physical fulfillment'), {
+        statusCode: 409, code: 'FULFILLMENT_ORDER_LINE_TYPE_UNKNOWN',
+      });
+    }
     const productId = String(item?.product_id ?? item?.productId ?? item?.item_id ?? item?.id ?? '').trim();
     const quantity = Number(item?.qty ?? item?.quantity ?? 0);
     if (!productId || !Number.isFinite(quantity) || quantity <= 0) continue;
+    if (acceptedItemType === 'product') acceptedProductTypeById.add(productId);
     quantitiesByProduct.set(productId, (quantitiesByProduct.get(productId) || 0) + quantity);
   }
   const defaultLocation = db.prepare("SELECT id FROM locations WHERE organization_id = ? AND code = 'DEFAULT' LIMIT 1").get(String(fulfillmentRow.organization_id));
@@ -13290,9 +13306,10 @@ function applyCoreFulfillmentInventoryConsequence(chatId, fulfillmentRow, orderJ
   for (const [productId, quantity] of quantitiesByProduct) {
     const product = db.prepare('SELECT product_id, product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(String(chatId), productId);
     if (!product) throw Object.assign(new Error('Fulfillment product not found'), { statusCode: 409, code: 'FULFILLMENT_PRODUCT_NOT_FOUND', productId });
-    // Catalog type is server-owned authority. A service fulfills the order
-    // without decrementing physical inventory, regardless of client line metadata.
-    if (String((payload => payload.item_type ?? payload.type ?? '')(parseJSON(product.product_json, {}))).trim().toLowerCase() === 'service') continue;
+    // The accepted Order-line type snapshot is authoritative for this
+    // commitment. Legacy lines without it retain the Catalog-type fallback.
+    if (!acceptedProductTypeById.has(productId)
+      && String((payload => payload.item_type ?? payload.type ?? '')(parseJSON(product.product_json, {}))).trim().toLowerCase() === 'service') continue;
     const eventId = `fulfillment-sale:${fulfillmentRow.id}:${productId}`;
     const existing = db.prepare('SELECT * FROM inventory_movements WHERE event_id = ?').get(eventId);
     if (existing) {
