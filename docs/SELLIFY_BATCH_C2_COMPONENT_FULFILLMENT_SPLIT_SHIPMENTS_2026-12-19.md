@@ -57,7 +57,7 @@ A batch represents one shipment, pickup, collection or other independently execu
 
 ### Batch lines
 
-Each C2.2 batch line references one immutable `order_line_id` and records its exact allocated quantity in integer quantity units plus the accepted line precision.
+Each C2.2 batch line references one immutable `order_line_id` and records its exact allocated quantity in integer quantity units plus the accepted line precision and unit code.
 
 - One Order line may be allocated across multiple batches.
 - The sum of allocations in non-cancelled batches cannot exceed the accepted Order-line quantity; validation is serialized in a SQLite write transaction.
