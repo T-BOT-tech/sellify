@@ -53,7 +53,10 @@ function commandCreatedAt(command) {
 }
 
 export function dismissDeliveryAssignmentCommandFailure(eventId) {
-  return dismissFailedCommand(eventId);
+  const result = dismissFailedCommand(eventId);
+  setFulfillmentBatches(fulfillmentBatches.map(decorateFulfillmentBatch));
+  renderLogistics();
+  return result;
 }
 
 export function getDeliveryAssignmentCommandState({ batchId = null, serverOrderId = null } = {}) {
