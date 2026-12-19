@@ -50,7 +50,7 @@ A `DISPLAY_ONLY` service component is informational and must not create an opera
 - If multiple actionable lines match the same service item, omission fails with `SERVICE_BOOKING_ORDER_LINE_REQUIRED`.
 - A supplied reference that does not identify exactly one matching service line fails with `SERVICE_BOOKING_ORDER_LINE_INVALID`.
 - The resolved line reference is stored on the booking, returned by the canonical API and included in the server-authored audit event.
-- The line reference is part of the booking-create idempotency fingerprint.
+- A caller-supplied line reference is included in the booking-create idempotency fingerprint. When omitted for a unique matching line, the pre-migration fingerprint shape is preserved and legacy command replay is checked before new line validation.
 
 ### Migration 98
 
