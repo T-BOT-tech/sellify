@@ -43,8 +43,16 @@ Migration 97 creates both tables, backfills identities for existing Catalog rows
 - A version mismatch returns HTTP 409 with `CATALOG_VERSION_CONFLICT` and the current version.
 - A missing version against an existing Catalog returns HTTP 409 with `CATALOG_VERSION_REQUIRED`.
 - The PWA persists the version alongside its pending offline snapshot and separately under a tenant-scoped durable version key. Startup restores that accepted version before attempting sync, even after a successful sync cleared the pending marker and the device later restarts offline.
-- On a version or stock-revision conflict, pending local edits are retained rather than silently overwritten by a remote snapshot. The client does not clear its pending marker or auto-refresh away unrelated local edits. A user-facing three-way merge/reconciliation experience is still required before production rollout of older or concurrent offline clients.
-- Legacy offline snapshots that have no recorded version therefore fail closed and need reconciliation before retrying.
+- On a version or stock-revision conflict, pending local edits are retained rather than silently overwritten by a remote snapshot. The client does not clear its pending marker or auto-refresh away unrelated local edits.
+- Legacy offline snapshots that have no recorded version fail closed and require reconciliation before retrying.
+
+## Offline reconciliation progress
+
+- Added pure Catalog-domain three-way reconciliation primitives in `app/src/products/catalog-reconciliation.js`. They compare a durable base snapshot, local pending snapshot and current remote snapshot without storage or network side effects.
+- Non-overlapping descriptive edits are merged automatically; same-field concurrent edits, concurrent additions and delete-versus-edit races are surfaced with explicit choices.
+- Inventory-managed fields (`stock`, `stock_revision` and related quantity projections) are never resolved by ordinary Catalog field merge. They remain remote-projected and require a separate Inventory-authority refresh/reconciliation.
+- Added `phase0/catalog-three-way-reconciliation-regression.mjs` and wired it into the Catalog Identity workflow.
+- **Not yet complete:** the PWA does not yet persist the accepted base snapshot, retrieve/store a remote snapshot on 409, render a user-facing conflict-resolution screen, or safely retry after resolution. The pure engine is a tested design/implementation increment, not a completed user-facing reconciliation flow. Do not treat offline three-way reconciliation as production-ready.
 
 ## Explicit non-goals
 
@@ -56,8 +64,9 @@ Migration 97 creates both tables, backfills identities for existing Catalog rows
 
 ## Remaining validation before merge
 
-- Run the focused identity, Marketplace discovery/checkout, seller-organization discovery, Offering freshness, service Catalog HTTP and Golden regressions.
-- Run full Sellify CI, B2B Pricing Regression, Supplier Network regressions and Repository Security Checks.
+- Confirm the new three-way reconciliation regression passes in GitHub Actions.
+- Integrate tenant-scoped base snapshot persistence, remote conflict capture, user-facing resolution and safe retry; preserve pending work across restart and tenant switching.
 - Review every remaining direct Catalog consumer before treating retirement behavior as fully certified; current direct reads used to complete accepted PO receiving, accepted order fulfillment and cancellation are intentionally retained for historical commitment continuity.
 - Validate migration 97 on a representative pre-migration database copy and verify backup/restore before any production migration.
-- Design a user-facing three-way reconciliation experience for offline Catalog conflicts before requiring this protocol in a production rollout of older clients.
+- Run the focused identity, Marketplace discovery/checkout, seller-organization discovery, Offering freshness, service Catalog HTTP and Golden regressions.
+- Run full Sellify CI, B2B Pricing Regression, Supplier Network regressions and Repository Security Checks.
