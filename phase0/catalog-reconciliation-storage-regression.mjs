@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 const memory = new Map();
+globalThis.window = { __APP_CONFIG__: {} };
 globalThis.localStorage = {
   getItem(key) { return memory.has(key) ? memory.get(key) : null; },
   setItem(key, value) { memory.set(String(key), String(value)); },
