@@ -169,6 +169,28 @@ test('GAP-1.12 later UNAVAILABLE receipt observation preserves earlier MATCHED e
   assert.deepEqual(history.map(item => item.status).sort(), ['matched', 'pending']);
 });
 
+
+test('GAP-1.12 later MATCHED receipt observation preserves earlier UNAVAILABLE evidence without finalizing Payment', async () => {
+  const base = await setup();
+  reconciliationObservations.push(
+    { status: 'UNAVAILABLE', matched: null, providerTransactionId: 'TX-UNKNOWN-FIRST-' + base.payment.id, observedAt: '2026-12-20T10:00:00.000Z' },
+    { status: 'MATCHED', matched: true, providerTransactionId: 'TX-MATCH-LATER-' + base.payment.id, observedAt: '2026-12-20T10:05:00.000Z' },
+  );
+  const paymentCore = core();
+  const firstUnavailable = await paymentCore.reconcile({ chatId: base.chatId, paymentId: base.payment.id });
+  const laterMatch = await paymentCore.reconcile({ chatId: base.chatId, paymentId: base.payment.id });
+
+  assert.equal(firstUnavailable.status, 'pending');
+  assert.equal(laterMatch.status, 'matched');
+  assert.equal(laterMatch.ledgerMutated, false);
+  assert.equal((await store.getPayment(base.chatId, base.payment.id)).state, 'UNPAID');
+  assert.equal((await store.listPaymentLedger(base.chatId, base.payment.id)).length, 1);
+  const history = await store.listPaymentReconciliations(base.chatId, base.payment.id);
+  assert.equal(history.length, 2);
+  assert.deepEqual(history.map(item => item.status).sort(), ['matched', 'pending'],
+    'the newer match does not overwrite the earlier unknown observation');
+});
+
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
