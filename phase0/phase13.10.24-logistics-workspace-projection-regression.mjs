@@ -137,8 +137,9 @@ assert.doesNotMatch(applyLogistics, /refreshDeliveryAssignments\(/,
 assert.match(ui, /assignmentRefreshTenant/,
   'opening Logistics must trigger a tenant-scoped initial assignment refresh');
 assert.match(ui, /renderFulfillmentBatchCard/);
-assert.match(ui, /buildFulfillmentBatchProgressProjection/,
-  'the existing Logistics workspace must consume the canonical read-only batch progress projection');
+const workspaceProjection = fs.readFileSync(new URL('../app/src/verticals/logistics/workspace-projection.js', import.meta.url), 'utf8');
+assert.match(workspaceProjection, /buildFulfillmentBatchProgressProjection/,
+  'the existing workspace projection must consume the canonical read-only batch progress projection');
 assert.match(ui, /data-fulfillment-batch-progress="1"/,
   'physical component progress must be visible in the operator workspace');
 assert.match(ui, /does not declare overall Order completion/,
