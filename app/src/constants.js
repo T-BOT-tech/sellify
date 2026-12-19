@@ -26,7 +26,8 @@ export const STORAGE_KEYS = {
   organizationLocations: 'ledger_organization_locations',
   inventoryBalances: 'ledger_inventory_balances',
   outboxEvents: 'ledger_outbox_events',
-  marketplaceCheckoutIntents: 'ledger_marketplace_checkout_intents'
+  marketplaceCheckoutIntents: 'ledger_marketplace_checkout_intents',
+  fulfillmentBatches: 'ledger_fulfillment_batches'
 };
 
 // One-time localStorage -> IndexedDB migration flag key.

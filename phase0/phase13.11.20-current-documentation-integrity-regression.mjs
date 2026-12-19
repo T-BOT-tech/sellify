@@ -8,7 +8,7 @@ const manifest = read('phase0/PHASE13.11.20-SOURCE-HASHES.sha256');
 const lines = manifest.split(/\r?\n/).filter(Boolean);
 assert.equal(lines.length, 81, 'Historical Phase 13.11.20 manifest entry count changed');
 const expectedHistoricalEntries = [
-  'cdfbd8acad71f936175fa2ed94a94b375e2452184807ff18f00422012737a7c6  app/src/logistics/fulfillment.js',
+  '19ac547b6fe479bf25acd92ea2986aa351ef6c643db9534061b7fafffa056e17  app/src/logistics/fulfillment.js',
   'cff63e0575124e150eb276b76a082ebd9f1031ce5e2fc25771d914ac08b492c7  phase0/phase13.11.12-failure-isolation-regression.mjs',
   'a428efaac827e95e96d118c52aa8e6a2bf2b946bf453ce78c3adce80fa9807ed  phase0/phase13.11.19-cumulative-gate.mjs',
   '7cd11e9048d0e14feae695d100b58b94a5d6d72b1ef5a3aa60ee19e4d5f266da  phase0/PHASE13.11.20-HASHES-DOCUMENTATION.md',

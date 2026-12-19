@@ -119,7 +119,7 @@ import {
   listRestaurantRecipes, createRestaurantRecipe, updateRestaurantRecipe,
   createPairingChallenge, consumePairingChallenge,
   createInvite, listInvites, revokeInvite, consumeInvite, changeMembershipRole, assignMembershipContextualRole, revokeMembershipContextualRole,
-  listDevices, revokeDevice, updateMarketplaceOrderStatus, getMarketplaceOrderTracking, listTelegramBuyerOrders, getTelegramBuyerFulfillmentExperience, getOrderFulfillment, getOrderFulfillmentBatches, createFulfillmentBatch, cancelFulfillmentBatch, transitionOrderFulfillment, recordServiceDeliveryAssessment,
+  listDevices, revokeDevice, updateMarketplaceOrderStatus, getMarketplaceOrderTracking, listTelegramBuyerOrders, getTelegramBuyerFulfillmentExperience, getOrderFulfillment, getOrderFulfillmentBatches, listFulfillmentBatches, createFulfillmentBatch, cancelFulfillmentBatch, transitionOrderFulfillment, recordServiceDeliveryAssessment,
   createServiceBooking, transitionServiceBooking, listServiceBookings, getTelegramBuyerServiceBookings,
   assessTelegramBuyerServiceFeasibility, listServiceProviderBookings,
   listServiceResources, createServiceResource, updateServiceResource,
@@ -3956,6 +3956,46 @@ async function handleServiceDeliveryAssessment(req, res, chatId, serverOrderId) 
   }, req);
 }
 
+async function handleTenantFulfillmentBatchesList(req, res, chatId) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, chatId);
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  const requestedLocationId = String(url.searchParams.get('locationId') || '').trim() || null;
+  const locationId = requestedLocationId || session.locationId || null;
+  const logisticsLocationIds = [...new Set((Array.isArray(session.contextualRoles) ? session.contextualRoles : [])
+    .filter(grant => ['logistics_manager', 'logistics_dispatcher', 'logistics_courier', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
+      && String(grant.scopeType || '').toUpperCase() === 'LOCATION')
+    .map(grant => String(grant.scopeId || '').trim()).filter(Boolean))];
+  const authorizationLocationIds = locationId ? [locationId] : logisticsLocationIds;
+  if (authorizationLocationIds.length) {
+    for (const scopedId of authorizationLocationIds) {
+      const scopedLocation = await getOrganizationLocation(chatId, scopedId);
+      if (!scopedLocation) throw Object.assign(new Error('Fulfillment batch location does not belong to this organization'), {
+        statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+      });
+      await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
+        location: scopedLocation,
+        deniedMessage: 'Logistics delivery view permission required',
+      });
+    }
+  } else {
+    await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
+      location: null,
+      deniedMessage: 'Logistics delivery view permission required',
+    });
+  }
+  const batches = await listFulfillmentBatches(chatId, session, {
+    locationId,
+    locationIds: locationId ? [] : logisticsLocationIds,
+    fulfillmentType: 'delivery',
+    executionStatus: url.searchParams.get('executionStatus') || null,
+    courierUserId: url.searchParams.get('courierUserId') || null,
+    limit: url.searchParams.get('limit') || 200,
+  });
+  return sendJSON(res, 200, { batches }, req);
+}
+
 async function handleOrderFulfillmentBatches(req, res, chatId, serverOrderId, batchId = null) {
   const tenant = await getTenant(chatId);
   if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
@@ -4120,6 +4160,7 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/logistics\/scheduling\/([^/]+)\/evaluate$/, handler: (req, res, m) => handleLogisticsScheduling(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'evaluate') },
   { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/logistics\/scheduling\/([^/]+)\/transition$/, handler: (req, res, m) => handleLogisticsScheduling(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'transition') },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/delivery-assignments$/, handler: (req, res, m) => handleDeliveryAssignmentsList(req, res, decodeURIComponent(m[1])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/fulfillment-batches$/, handler: (req, res, m) => handleTenantFulfillmentBatchesList(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/delivery-assignment$/, handler: (req, res, m) => handleDeliveryAssignment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment$/, handler: (req, res, m) => handleOrderFulfillment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'GET', pattern: /^\/catalog\/([^/]+)$/, handler: (req, res, m) => handleCatalogGet(req, res, decodeURIComponent(m[1])) },

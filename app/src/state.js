@@ -66,6 +66,10 @@ if (migrateProductMoney(products)) saveJSON(STORAGE_KEYS.products, products);
 
 export let orders = loadJSON(STORAGE_KEYS.orders, []);
 export function setOrders(next) { orders = next; }
+
+// Phase C2.4 — cached server Fulfillment batch projection for offline Logistics workspaces.
+export let fulfillmentBatches = loadJSON(STORAGE_KEYS.fulfillmentBatches, []);
+export function setFulfillmentBatches(next) { fulfillmentBatches = next; }
 if (migrateOrderMoney(orders)) saveJSON(STORAGE_KEYS.orders, orders);
 
 // orderViewMode has an existing HTML-facing action also named

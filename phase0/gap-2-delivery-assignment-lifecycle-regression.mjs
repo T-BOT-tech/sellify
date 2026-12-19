@@ -480,17 +480,30 @@ assert.ok(assignmentScopeTransitionBody.includes('courierGrants')
 // Workload projection must honor every active courier location grant too.
 // Fixing command authorization alone is insufficient if the courier cannot see
 // their assignments for other valid locations.
+const courierScopeStart = store.indexOf('function getLogisticsCourierScope(');
 const courierListStart = store.indexOf('export async function listDeliveryAssignments(');
 const courierListEnd = store.indexOf('export async function getDeliveryAssignment(', courierListStart + 40);
-assert.ok(courierListStart >= 0 && courierListEnd > courierListStart,
-  'courier assignment listing must remain explicit');
+assert.ok(courierScopeStart >= 0 && courierListStart > courierScopeStart && courierListEnd > courierListStart,
+  'courier scope helper and assignment listing must remain explicit');
+const courierScope = store.slice(courierScopeStart, courierListStart);
 const courierList = store.slice(courierListStart, courierListEnd);
-assert.ok(courierList.includes('SELECT mr.scope_type, mr.scope_id')
-    && courierList.includes('.all(actorUserId, String(chatId))'),
-  'courier workload must load all active role grants');
-assert.ok(courierList.includes("courierMemberships.some(membership => membership.scope_type === 'ORGANIZATION')"),
+// The canonical helper owns the active membership-role query. The workload
+// projection must call that helper and enforce its returned scope; do not
+// duplicate the query inside listDeliveryAssignments().
+assert.ok(courierScope.includes('SELECT mr.scope_type, mr.scope_id')
+    && courierScope.includes("mr.status = 'active'")
+    && courierScope.includes("m.status = 'active'")
+    && courierScope.includes("mr.role_id = 'logistics_courier'")
+    && courierScope.includes('.all(actorUserId, String(chatId))'),
+  'courier scope helper must load all active role grants');
+assert.ok(courierList.includes('getLogisticsCourierScope(chatId, actor)')
+    && courierList.includes('courierScope.scopedLocations')
+    && courierList.includes('courierScope.hasBroadCourierScope'),
+  'courier workload must enforce the canonical helper scope');
+assert.ok(courierScope.includes("courierMemberships.some(membership => membership.scope_type === 'ORGANIZATION')"),
   'only an explicit organization-scoped grant may preserve organization-level workload access');
-assert.ok(courierList.includes('scopedLocations.includes(String(locationId))'),
+assert.ok(courierList.includes('courierScope.scopedLocations')
+    && courierList.includes('scopedLocations.includes(String(locationId))'),
   'requested location filters must be checked against every granted location');
 assert.ok(courierList.includes("if (locationId) {") && courierList.includes("clauses.push('da.location_id = ?')"),
   'an allowed explicit location filter must narrow results to that location');

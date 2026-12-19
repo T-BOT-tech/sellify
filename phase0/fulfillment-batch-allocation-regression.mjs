@@ -16,6 +16,7 @@ const {
   getOrders,
   getOrderFulfillment,
   getOrderFulfillmentBatches,
+  listFulfillmentBatches,
   createFulfillmentBatch,
   cancelFulfillmentBatch,
   transitionOrderFulfillment,
@@ -360,6 +361,20 @@ try {
   });
   assert.equal(third.batch.status, 'OPEN',
     'cancelling an unexecuted batch releases its allocation for a new batch');
+  const workspaceBatches = await listFulfillmentBatches(chatId, null, { fulfillmentType: 'delivery' });
+  assert.equal(workspaceBatches.length, 2, 'tenant-wide workspace projection must include every open delivery batch');
+  assert.deepEqual(workspaceBatches.map(batch => batch.executionStatus), ['UNASSIGNED', 'UNASSIGNED']);
+  assert.equal(workspaceBatches.find(batch => batch.id === third.batch.id).lines[0].itemName, 'Bulk Product',
+    'batch line labels must come from the accepted Order-line snapshot');
+  assert.equal(workspaceBatches.find(batch => batch.id === third.batch.id).lines[0].orderedQuantity, '5.25');
+  assert.equal((await listFulfillmentBatches(chatId, null, { executionStatus: 'UNASSIGNED' })).length, 2);
+  assert.equal((await listFulfillmentBatches(chatId, null, { includeCancelled: true, executionStatus: 'CANCELLED' })).length, 1);
+  assert.equal((await listFulfillmentBatches(chatId, null, { limit: 1 })).length, 1);
+  await assert.rejects(
+    listFulfillmentBatches(chatId, null, { locationId: 'foreign-location' }),
+    error => error.code === 'LOCATION_SCOPE_DENIED',
+    'batch workspace location filters must be tenant-scoped',
+  );
   const batches = await getOrderFulfillmentBatches(chatId, orderId);
   assert.equal(batches.length, 3);
   assert.deepEqual(batches.map(batch => batch.status).sort(), ['CANCELLED', 'OPEN', 'OPEN']);
@@ -485,6 +500,9 @@ try {
   });
   assert.equal(batchAssignment.batch_id, third.batch.id);
   assert.equal(batchAssignment.status, 'ASSIGNED');
+  const courierWorkspaceBatches = await listFulfillmentBatches(chatId, courierActor, { fulfillmentType: 'delivery' });
+  assert.deepEqual(courierWorkspaceBatches.map(batch => batch.id), [third.batch.id],
+    'courier workspace must include only the current courier assignment');
   const assignmentAudit = db.prepare(`
     SELECT metadata_json FROM audit_events
     WHERE action = 'delivery.assignment.created' AND entity_id = ?
@@ -517,6 +535,8 @@ try {
     VALUES (?,?,?,'active','LOCATION',?,'C2_3_BATCH_EXECUTION_REGRESSION',?)
   `).run('c23-recovery-courier-role-' + recoveryCourier.id, recoveryMembership.id, 'logistics_courier',
     String(defaultLocation.id), courierNow);
+  const recoveryCourierSession = await createSession({ userId: recoveryCourier.id, chatId, deviceName: 'C2.4 recovery courier workspace regression' });
+  const recoveryCourierActor = { ...recoveryCourierSession, userId: String(recoveryCourier.id), role: 'logistics_courier', roles: ['logistics_courier'], locationId: String(defaultLocation.id) };
   const recoveryAssignment = await transitionDeliveryAssignment(chatId, orderId, 'REASSIGN_EXCEPTION', dispatcherActor, {
     batchId: second.batch.id, expectedVersion: 2, courierUserId: recoveryCourier.id,
     idempotencyKey: 'c23-recover-second-batch', reason: 'Reassign after failed dispatch',
@@ -524,6 +544,12 @@ try {
   assert.equal(recoveryAssignment.status, 'ASSIGNED');
   assert.equal(recoveryAssignment.batch_id, second.batch.id);
   assert.equal(recoveryAssignment.courier_user_id, String(recoveryCourier.id));
+  assert.equal((await listFulfillmentBatches(chatId, secondCourierActor, { fulfillmentType: 'delivery' }))
+    .some(batch => batch.id === second.batch.id), false,
+    'former courier must not see a batch after reassignment');
+  assert.equal((await listFulfillmentBatches(chatId, recoveryCourierActor, { fulfillmentType: 'delivery' }))
+    .some(batch => batch.id === second.batch.id), true,
+    'new courier must see the current reassigned batch');
   const recoveryAudit = db.prepare(`
     SELECT metadata_json FROM audit_events
     WHERE action = 'delivery.assignment.exception_resolved' AND entity_id = ?
@@ -607,6 +633,9 @@ try {
   });
   assert.equal(deliveredBatch.status, 'DELIVERED');
   assert.ok(deliveredBatch.proof_json);
+  assert.equal((await listFulfillmentBatches(chatId, courierActor, { executionStatus: 'DELIVERED' }))
+    .some(batch => batch.id === third.batch.id), true,
+    'courier workspace must retain its own delivered batch for proof and tracking');
   const deliveredAudit = db.prepare(`
     SELECT metadata_json FROM audit_events
     WHERE action = 'delivery.assignment.batch_delivered' AND entity_id = ?

@@ -174,7 +174,7 @@ export function enqueueEvent(eventType, payload, { aggregateType = '', aggregate
 export function enqueueCommand({ commandType, endpoint, method = 'POST', payload = {}, idempotencyKey, aggregateType = '', aggregateId = null } = {}) {
   if (!commandType || !endpoint || !idempotencyKey || !payload || typeof payload !== 'object') return null;
   const tenantChatId = String(config.chatId || '');
-  const existing = outboxEvents.find(e => e.kind === 'command' && e.tenantChatId === tenantChatId && e.idempotencyKey === String(idempotencyKey));
+  const existing = outboxEvents.find(e => e.kind === 'command' && e.status !== 'dismissed' && e.tenantChatId === tenantChatId && e.idempotencyKey === String(idempotencyKey));
   if (existing) return existing;
   const command = {
     kind: 'command',
@@ -237,10 +237,10 @@ export async function flushCommandOutbox(commandType = '') {
     try {
       await flushCommand(command);
       setOutboxEvents(outboxEvents.filter(event => event.eventId !== command.eventId));
-      persist();
+      await persist();
       processed += 1;
     } catch (error) {
-      const retryable = !error.status || error.status >= 500;
+      const retryable = !error.status || error.status === 408 || error.status === 429 || error.status >= 500;
       setOutboxEvents(outboxEvents.map(event => event.eventId === command.eventId ? {
         ...event,
         status: retryable ? 'pending' : 'failed',
@@ -248,7 +248,7 @@ export async function flushCommandOutbox(commandType = '') {
         lastAttemptAt: Date.now(),
         lastError: error.message,
       } : event));
-      persist();
+      await persist();
       failed += 1;
     }
   }
@@ -259,6 +259,19 @@ export function retryCommand(eventId) {
   const existing = outboxEvents.find(event => event.eventId === String(eventId) && event.kind === 'command');
   if (!existing) return null;
   const next = outboxEvents.map(event => event.eventId === existing.eventId ? { ...event, status: 'pending', lastError: null } : event);
+  setOutboxEvents(next);
+  persist();
+  return next.find(event => event.eventId === existing.eventId);
+}
+
+export function dismissFailedCommand(eventId) {
+  const existing = outboxEvents.find(event =>
+    event.eventId === String(eventId) && event.kind === 'command' && event.status === 'failed'
+  );
+  if (!existing) return null;
+  const next = outboxEvents.map(event => event.eventId === existing.eventId
+    ? { ...event, status: 'dismissed', dismissedAt: new Date().toISOString() }
+    : event);
   setOutboxEvents(next);
   persist();
   return next.find(event => event.eventId === existing.eventId);

@@ -202,6 +202,14 @@ try {
     Authorization: 'Bearer ' + logisticsOwnerSession.token,
     'Content-Type': 'application/json',
   };
+  const workspaceBatchCollectionEndpoint = baseUrl + '/tenants/' + encodeURIComponent(tenant.chatId)
+    + '/fulfillment-batches?locationId=' + encodeURIComponent(executionBatch.locationId);
+  const unassignedWorkspaceResponse = await fetch(workspaceBatchCollectionEndpoint, { headers: logisticsOwnerHeaders });
+  assert.equal(unassignedWorkspaceResponse.status, 200, 'tenant Logistics batch collection must be readable by authorized dispatchers');
+  const unassignedWorkspaceBatch = (await unassignedWorkspaceResponse.json()).batches
+    .find(batch => batch.id === executionBatch.id);
+  assert.equal(unassignedWorkspaceBatch.executionStatus, 'UNASSIGNED',
+    'collection projection must expose allocated but unassigned delivery batches');
   const courierSession = await store.createSession({
     userId: courier.id, chatId: tenant.chatId, deviceName: 'Fulfillment batch HTTP courier',
   });
@@ -219,6 +227,17 @@ try {
   const assignedBody = await assigned.json();
   assert.equal(assignedBody.assignment.batch_id, executionBatch.id);
   assert.equal(assignedBody.assignment.status, 'ASSIGNED');
+  const assignedWorkspaceResponse = await fetch(workspaceBatchCollectionEndpoint, { headers: logisticsOwnerHeaders });
+  assert.equal(assignedWorkspaceResponse.status, 200);
+  const assignedWorkspaceBatch = (await assignedWorkspaceResponse.json()).batches
+    .find(batch => batch.id === executionBatch.id);
+  assert.equal(assignedWorkspaceBatch.executionStatus, 'ASSIGNED');
+  assert.equal(assignedWorkspaceBatch.lines[0].itemName, 'HTTP Batch Product',
+    'workspace line labels must come from the accepted Order-line snapshot');
+  const courierWorkspaceResponse = await fetch(workspaceBatchCollectionEndpoint, { headers: courierHeaders });
+  assert.equal(courierWorkspaceResponse.status, 200);
+  assert.deepEqual((await courierWorkspaceResponse.json()).batches.map(batch => batch.id), [executionBatch.id],
+    'courier collection must be scoped to the current courier assignment');
   const assignedBatchList = await fetch(endpoint, { headers: authHeaders });
   assert.equal(assignedBatchList.status, 200);
   const assignedBatchProjection = (await assignedBatchList.json()).batches
@@ -270,6 +289,26 @@ try {
   assert.equal(deliveredBatchProjection.status, 'OPEN');
   assert.equal(deliveredBatchProjection.logisticsAssignment.status, 'DELIVERED',
     'batch list projects terminal Logistics state without duplicating batch lifecycle');
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements.length, 1,
+    'batch list must attach canonical Inventory ledger evidence to its exact batch line');
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements[0].eventId,
+    'fulfillment-batch-sale:' + executionBatch.id + ':' + deliveredBatchProjection.lines[0].id);
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements[0].quantity, -2);
+  assert.equal(deliveredBatchProjection.lines[0].inventoryMovements[0].metadata.logisticsAssignmentId,
+    assignedBody.assignment.id);
+
+  const workspaceCollectionEndpoint = baseUrl + '/tenants/' + encodeURIComponent(tenant.chatId)
+    + '/fulfillment-batches';
+  const unauthenticatedWorkspaceRead = await fetch(workspaceCollectionEndpoint);
+  assert.equal(unauthenticatedWorkspaceRead.status, 401,
+    'tenant batch workspace collection must require an authenticated tenant session');
+  const workspaceCollectionRead = await fetch(workspaceCollectionEndpoint, { headers: authHeaders });
+  assert.equal(workspaceCollectionRead.status, 200);
+  const workspaceBatches = (await workspaceCollectionRead.json()).batches;
+  const workspaceDeliveredBatch = workspaceBatches.find(batch => batch.id === executionBatch.id);
+  assert.ok(workspaceDeliveredBatch, 'workspace collection must include the delivered batch');
+  assert.equal(workspaceDeliveredBatch.lines[0].inventoryMovements.length, 1,
+    'workspace collection must carry the same canonical Inventory evidence as per-Order reads');
   const batchSale = storeDb.prepare(`
     SELECT COUNT(*) AS count, SUM(quantity) AS quantity
     FROM inventory_movements
