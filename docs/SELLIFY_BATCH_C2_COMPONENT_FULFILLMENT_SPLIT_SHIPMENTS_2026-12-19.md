@@ -1,7 +1,7 @@
 # Batch C2 — Component-aware Fulfillment and Split Shipments
 
 **Date:** 19 December 2026  
-**Status:** C2.1 legacy Order-line identity foundation passed CI; C2.2 batch persistence/allocation implementation is in progress and awaiting current-head CI. C2.3–C2.4 remain planned.  
+**Status:** C2.1 legacy Order-line identity foundation passed CI; C2.2 implementation and targeted store/HTTP regressions are in place, with the current full CI run pending. C2.3–C2.4 remain planned.  
 **Branch:** `batch3/fulfillment-batch-allocation-c22-20261219`  
 **Dependencies:** PR #397 Catalog Identity Foundation and PR #398 Batch C1 Service Component Handoff
 
@@ -15,8 +15,8 @@ This is not a second Fulfillment engine. The current Order-level Fulfillment rem
 
 - `fulfillments.server_order_id` is unique: one Core Fulfillment parent exists per canonical seller Order.
 - There is no canonical `fulfillment_lines`, `fulfillment_items` or shipment-batch persistence model.
-- The current parent terminal transition calls `applyCoreFulfillmentInventoryConsequence`, which aggregates product quantities by Catalog item ID. It cannot distinguish two Order lines that reference the same Catalog product.
-- The current Inventory consequence uses Catalog item type to skip Services but does not exclude `DISPLAY_ONLY` Product components.
+- The parent terminal transition calls `applyCoreFulfillmentInventoryConsequence`, which still aggregates quantities by Catalog item ID and therefore cannot distinguish two Order lines referencing the same Catalog product.
+- C2.2 hardens the legacy parent-only Inventory consequence to honor accepted Order-line type and price-treatment snapshots: Services and `DISPLAY_ONLY` lines are excluded, while `INCLUDED` physical Products still consume stock. Split quantities remain the responsibility of C2.3 batch-specific consequences.
 - Logistics delivery assignments are linked to the parent Fulfillment and the active-assignment uniqueness is scoped to that parent. Multiple simultaneous shipment groups for one Order are therefore not represented.
 - The unified-fulfillment contract and physical-flow module are read projections, not mutation authorities.
 
@@ -137,7 +137,7 @@ C2.3 will add batch transition and batch delivery-assignment commands. Existing 
 ## Implementation sequence
 
 - **C2.1 — implemented:** legacy Order-line identity sidecar and immutable read projection.
-- **C2.2 — implementation in progress:** parent-child batch and batch-line persistence, exact quantity allocation, cancellation, parent bypass protection and idempotent commands.
+- **C2.2 — implemented, CI pending:** parent-child batch and batch-line persistence, exact quantity allocation and unit snapshots, cancellation, parent bypass protection, idempotent commands, authenticated API routes, and safe legacy parent Inventory treatment.
 - **C2.3:** batch-scoped Logistics assignments/proof and per-allocation Inventory consequences.
 - **C2.4:** operator workspace, Order-level progress projection and cross-pack read-model integration.
 
