@@ -13064,7 +13064,7 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
     if (!locationId) throw Object.assign(new Error('Fulfillment batch location is required'), {
       statusCode: 400, code: 'FULFILLMENT_BATCH_LOCATION_REQUIRED',
     });
-    const location = db.prepare('SELECT id FROM locations WHERE id = ? AND organization_id = ?')
+    const location = db.prepare("SELECT id FROM locations WHERE id = ? AND organization_id = ? AND status = 'active'")
       .get(locationId, organizationId);
     if (!location) throw Object.assign(new Error('Fulfillment batch location does not belong to this organization'), {
       statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
@@ -13178,6 +13178,8 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
     for (const line of normalizedLines) {
       insertLine.run(crypto.randomUUID(), batchId, organizationId, line.orderLineId, line.catalogItemId, line.catalogItemType, line.priceTreatment, line.quantityAllocatedScaled, line.quantityScale, line.quantityPrecision, line.unit, now, now);
     }
+    db.prepare('UPDATE fulfillments SET version = version + 1, updated_at = ?, updated_by_user_id = ? WHERE id = ?')
+      .run(now, actorUserId, String(parent.id));
     db.prepare('INSERT INTO fulfillment_commands (organization_id, command_key, server_order_id, command_fingerprint, response_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, json({ batchId }), now);
     audit(key, 'fulfillment.batch_created', 'fulfillment_batch', batchId, {
