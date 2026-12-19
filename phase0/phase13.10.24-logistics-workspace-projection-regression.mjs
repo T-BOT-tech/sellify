@@ -111,6 +111,9 @@ assert.equal(contract.preserves_unmatched_assignments, true);
 assert.equal(contract.duplicate_assignment_authority, false);
 assert.equal(contract.supports_multiple_batches_per_order, true);
 assert.equal(contract.parent_completion_not_inferred, true);
+assert.equal(contract.batch_progress_read_only, true);
+assert.equal(contract.inventory_authority, 'existing Inventory ledger');
+assert.equal(contract.order_completion_authority, 'none');
 assert.equal(contract.version, '1.2');
 
 const ui = fs.readFileSync(new URL('../app/src/logistics/ui.js', import.meta.url), 'utf8');
