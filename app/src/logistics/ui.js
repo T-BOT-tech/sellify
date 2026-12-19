@@ -386,6 +386,20 @@ function renderOperationalWorkspaceSummary(workspace, views) {
     </section>`;
 }
 
+async function refreshLogisticsWorkspaceData(filters = {}) {
+  await Promise.all([
+    refreshDeliveryAssignments({
+      status: filters.status || '',
+      courierUserId: filters.courierUserId || '',
+    }),
+    refreshFulfillmentBatches({
+      locationId: config.locationId || null,
+      executionStatus: filters.status || '',
+      courierUserId: filters.courierUserId || '',
+    }),
+  ]);
+}
+
 export function renderAppointments() {
   const workspace = document.getElementById('appointmentsWorkspace');
   if (!workspace) return;
@@ -403,19 +417,26 @@ export function renderLogistics() {
   if (logisticsTab?.style.display === 'block' && refreshTenantKey
       && list.dataset.assignmentRefreshTenant !== refreshTenantKey) {
     list.dataset.assignmentRefreshTenant = refreshTenantKey;
-    refreshDeliveryAssignments();
+    refreshLogisticsWorkspaceData(logisticsDispatchFilters);
   }
   const canonicalAssignments = Array.isArray(deliveryAssignments) ? deliveryAssignments : [];
+  const canonicalBatches = Array.isArray(fulfillmentBatches) ? fulfillmentBatches : [];
   const workspaceRole = logisticsWorkspaceRole();
   const courierId = currentCourierUserId();
   const courierMode = workspaceRole === 'logistics_courier';
+  const batchManagedOrderIds = new Set(canonicalBatches
+    .filter(batch => String(batch.fulfillmentType || '').toLowerCase() === 'delivery'
+      && String(batch.status || '').toUpperCase() !== 'CANCELLED')
+    .map(batch => String(batch.serverOrderId || '')).filter(Boolean));
   const pending = orders.filter(o => {
+    if (batchManagedOrderIds.has(String(o.server_order_id || ''))) return false;
     if (!o.fulfillment_type || isFulfillmentFinal(o.fulfillment_status)) return false;
     if (!courierMode || o.fulfillment_type !== 'delivery') return true;
     const assignment = canonicalDeliveryAssignment(o);
     return !!assignment && String(assignment.courier_user_id || '') === courierId;
   });
   const done = orders.filter(o => {
+    if (batchManagedOrderIds.has(String(o.server_order_id || ''))) return false;
     if (!o.fulfillment_type || !isFulfillmentFinal(o.fulfillment_status)) return false;
     if (!courierMode || o.fulfillment_type !== 'delivery') return true;
     const assignment = canonicalDeliveryAssignment(o);
@@ -478,14 +499,20 @@ export function renderLogistics() {
         <option value="ASSIGNED">Assigned</option>
         <option value="ACCEPTED">Accepted</option>
         <option value="OUT_FOR_DELIVERY">Out for delivery</option>
+        <option value="UNASSIGNED">Unassigned batches</option>
+        <option value="DELIVERED">Delivered batches</option>
+        <option value="FAILED">Failed batches</option>
       </select>
       <select id="logistics-courier-filter"><option value="">All couriers</option></select>
       <button type="button" class="btn-secondary" id="logistics-filter-apply">Filter</button>
       <button type="button" class="btn-secondary" id="logistics-filter-clear">Clear</button>
     </div>`;
   const visibleAssignments = courierMode
-    ? canonicalAssignments.filter(a => String(a.courier_user_id || '') === courierId)
-    : canonicalAssignments;
+    ? canonicalAssignments.filter(a => a.batch_id == null && String(a.courier_user_id || '') === courierId)
+    : canonicalAssignments.filter(a => a.batch_id == null);
+  const visibleBatches = courierMode
+    ? canonicalBatches.filter(batch => String(batch.logisticsAssignment?.courierUserId || '') === courierId)
+    : canonicalBatches;
   const workspaceOrders = courierMode
     ? orders.filter(order => {
       const assignment = canonicalDeliveryAssignment(order);
@@ -495,7 +522,11 @@ export function renderLogistics() {
   const workspace = buildLogisticsOperationalWorkspaceProjection({
     orders: workspaceOrders,
     assignments: visibleAssignments,
+    batches: visibleBatches,
   });
+  const batchCards = workspace.batch_records
+    .map(record => renderFulfillmentBatchCard(record.batch, workspaceRole, courierId))
+    .join('');
   const composition = getLogisticsWorkspaceComposition(workspaceRole);
   const representedServerOrders = new Set(pending.concat(done).map(order => String(order.server_order_id || '')).filter(Boolean));
   const assignmentOnly = visibleAssignments.filter(assignment =>
@@ -542,12 +573,15 @@ export function renderLogistics() {
       ${courierControls}
     </article>`;
   }).join('');
-  let html = renderWorkspaceModeHeader(workspaceRole, visibleAssignments)
+  let html = renderWorkspaceModeHeader(workspaceRole, visibleAssignments, visibleBatches)
     + (courierMode ? '' : filterBar)
-    + renderDeliveryWorkloadSummary(visibleAssignments);
+    + renderDeliveryWorkloadSummary(visibleAssignments, visibleBatches);
   html += logisticsSchedulingWorkspaceShell();
   if (composition.views.some(view => view.id === 'tracking')) {
     html += renderOperationalWorkspaceSummary(workspace, composition.views.map(view => view.id));
+  }
+  if (batchCards) {
+    html += `<div class="settings-section-label">Delivery batch execution</div>` + batchCards;
   }
   if (pending.length > 0) {
     html += `<div class="settings-section-label">${t('whPendingFulfillment')}</div>` + pending.map(renderCard).join('');
@@ -558,7 +592,7 @@ export function renderLogistics() {
   if (assignmentOnlyCards) {
     html += `<div class="settings-section-label">Delivery assignments</div>` + assignmentOnlyCards;
   }
-  if (pending.length === 0 && done.length === 0 && assignmentOnly.length === 0 && !workspace.tracking.length) {
+  if (pending.length === 0 && done.length === 0 && assignmentOnly.length === 0 && !batchCards && !workspace.tracking.length) {
     html += `<div class="empty">${t('whNoLogisticsOrders')}</div>`;
   }
   list.innerHTML = html;
