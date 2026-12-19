@@ -12848,18 +12848,28 @@ export async function getOrderFulfillment(chatId, serverOrderId) {
   return fulfillmentFromRow(row);
 }
 
-function fulfillmentBatchFromRow(row) {
+function fulfillmentBatchFromRow(row, projectionContext = null) {
   if (!row) return null;
-  const logisticsAssignment = db.prepare(`
-    SELECT id, courier_user_id, status, version, proof_json, updated_at
-    FROM delivery_assignments
-    WHERE batch_id = ? AND organization_id = ?
-    ORDER BY CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
-      updated_at DESC, assigned_at DESC, id DESC
-    LIMIT 1
-  `).get(String(row.id), String(row.organization_id));
+  const batchId = String(row.id);
+  const logisticsAssignment = projectionContext?.assignmentsByBatchId?.has(batchId)
+    ? projectionContext.assignmentsByBatchId.get(batchId)
+    : db.prepare(`
+      SELECT id, courier_user_id, status, version, proof_json, updated_at
+      FROM delivery_assignments
+      WHERE batch_id = ? AND organization_id = ?
+      ORDER BY CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+        updated_at DESC, assigned_at DESC, id DESC
+      LIMIT 1
+    `).get(batchId, String(row.organization_id));
+  const lineRows = projectionContext?.linesByBatchId?.has(batchId)
+    ? projectionContext.linesByBatchId.get(batchId)
+    : db.prepare(`
+      SELECT * FROM fulfillment_batch_lines
+      WHERE batch_id = ?
+      ORDER BY created_at, id
+    `).all(batchId);
   return {
-    id: String(row.id),
+    id: batchId,
     fulfillmentId: String(row.fulfillment_id),
     serverOrderId: String(row.server_order_id),
     organizationId: String(row.organization_id),
@@ -12876,11 +12886,7 @@ function fulfillmentBatchFromRow(row) {
       proof: parseJSON(logisticsAssignment.proof_json, null),
       updatedAt: logisticsAssignment.updated_at,
     } : null,
-    lines: db.prepare(`
-      SELECT * FROM fulfillment_batch_lines
-      WHERE batch_id = ?
-      ORDER BY created_at, id
-    `).all(String(row.id)).map(line => ({
+    lines: lineRows.map(line => ({
       id: String(line.id),
       orderLineId: String(line.order_line_id),
       catalogItemId: String(line.catalog_item_id),
@@ -12978,7 +12984,7 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
         WHERE da2.batch_id = b.id AND da2.organization_id = b.organization_id
         ORDER BY
           CASE WHEN da2.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
-          da2.updated_at DESC, da2.created_at DESC, da2.id DESC
+          da2.updated_at DESC, da2.assigned_at DESC, da2.id DESC
         LIMIT 1
       )
     WHERE ${clauses.join(' AND ')}
@@ -12989,9 +12995,33 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
       b.id ASC
     LIMIT ?
   `).all(String(chatId), ...params, limit);
+  if (!rows.length) return [];
+  const batchIds = [...new Set(rows.map(row => String(row.id)))];
+  const batchPlaceholders = batchIds.map(() => '?').join(', ');
+  const linesByBatchId = new Map(batchIds.map(id => [id, []]));
+  const lineRows = db.prepare(`
+    SELECT * FROM fulfillment_batch_lines
+    WHERE batch_id IN (${batchPlaceholders})
+    ORDER BY batch_id, created_at, id
+  `).all(...batchIds);
+  for (const line of lineRows) linesByBatchId.get(String(line.batch_id))?.push(line);
+  const assignmentsByBatchId = new Map(batchIds.map(id => [id, null]));
+  const assignmentRows = db.prepare(`
+    SELECT id, batch_id, courier_user_id, status, version, proof_json, updated_at
+    FROM delivery_assignments
+    WHERE organization_id = ? AND batch_id IN (${batchPlaceholders})
+    ORDER BY batch_id,
+      CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+      updated_at DESC, assigned_at DESC, id DESC
+  `).all(organizationId, ...batchIds);
+  for (const assignment of assignmentRows) {
+    const id = String(assignment.batch_id);
+    if (assignmentsByBatchId.get(id) === null) assignmentsByBatchId.set(id, assignment);
+  }
+  const projectionContext = { linesByBatchId, assignmentsByBatchId };
 
   const projected = rows.map(row => {
-    const batch = fulfillmentBatchFromRow(row);
+    const batch = fulfillmentBatchFromRow(row, projectionContext);
     const order = orderFromRow(row);
     const orderLines = Array.isArray(order?.items) ? order.items : [];
     const lineById = new Map(orderLines.map(line => [String(line?.order_line_id || ''), line]));
