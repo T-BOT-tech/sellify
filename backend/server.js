@@ -3934,8 +3934,9 @@ async function handleOrderFulfillmentBatches(req, res, chatId, serverOrderId, ba
   const session = await requireSession(req, chatId);
 
   if (req.method === 'GET' && !batchId) {
+    const parent = await getOrderFulfillment(chatId, serverOrderId);
     await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:view', {
-      location: session.locationId || null,
+      location: parent?.locationId || session.locationId || null,
       deniedMessage: 'Fulfillment view permission required',
     });
     const batches = await getOrderFulfillmentBatches(chatId, serverOrderId);
@@ -3943,8 +3944,9 @@ async function handleOrderFulfillmentBatches(req, res, chatId, serverOrderId, ba
   }
 
   if (req.method === 'POST') {
-    const body = batchId ? await readBody(req) : await readBody(req);
-    const locationId = body.locationId || body.location_id || session.locationId || null;
+    const body = await readBody(req);
+    const parent = await getOrderFulfillment(chatId, serverOrderId);
+    const locationId = parent?.locationId || body.locationId || body.location_id || session.locationId || null;
     await requireAuthorization(session, tenant, 'fulfillment', 'fulfillment:update', {
       location: locationId,
       deniedMessage: 'Fulfillment update permission required',
