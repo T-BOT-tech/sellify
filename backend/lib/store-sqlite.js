@@ -14736,6 +14736,13 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
       }
       const serverOrderId = crypto.randomUUID();
       const pricingReview = assessQueuedOrderPricing(key, order, items, expectedCurrency, customerId);
+      // Assign immutable line identities only after the existing local-order
+      // idempotency lookup. A retry returns the persisted IDs instead of
+      // generating a second set; client-supplied IDs are never authoritative.
+      const canonicalOrderItems = items.map(item => ({
+        ...item,
+        order_line_id: crypto.randomUUID(),
+      }));
       const stored = {
         ...order,
         ...(customerId ? { customer_id: customerId } : {}),
@@ -14746,7 +14753,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
         pricing_review: pricingReview,
         is_marketplace: false,
         marketplace_order_id: null,
-        items,
+        items: canonicalOrderItems,
         total,
         currency: expectedCurrency,
         server_order_id: serverOrderId,
