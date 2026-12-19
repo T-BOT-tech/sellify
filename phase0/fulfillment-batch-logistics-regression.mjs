@@ -266,6 +266,23 @@ try {
   });
   assert.equal(parentAssignmentReplay.id, parentAssignment.id,
     'legacy parent assignment command fingerprint must remain byte-compatible after batch support');
+  const parentAcceptKey = 'c23-legacy-parent-accept';
+  const parentAccepted = await store.transitionDeliveryAssignment(
+    tenant.chatId, parentOnlyOrderId, 'ACCEPTED', courier, { idempotencyKey: parentAcceptKey },
+  );
+  const legacyParentTransitionFingerprint = crypto.createHash('sha256').update(JSON.stringify({
+    action: 'ACCEPTED',
+    target_courier_id: null,
+    reason: null,
+    proof: null,
+  })).digest('hex');
+  db.prepare('UPDATE delivery_assignment_commands SET command_fingerprint = ? WHERE organization_id = ? AND command_key = ?')
+    .run(legacyParentTransitionFingerprint, tenant.organizationId, parentAcceptKey);
+  const parentAcceptedReplay = await store.transitionDeliveryAssignment(
+    tenant.chatId, parentOnlyOrderId, 'ACCEPTED', courier, { idempotencyKey: parentAcceptKey },
+  );
+  assert.equal(parentAcceptedReplay.id, parentAccepted.id,
+    'legacy parent assignment-transition fingerprint must remain byte-compatible after batch support');
 
   console.log('C2.3 batch-scoped Logistics assignments, per-batch proof/tracking, exact Inventory SALE, split progress and legacy replay regression: PASS');
 } finally {
