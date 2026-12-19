@@ -497,6 +497,33 @@ assert.ok(courierList.includes("if (locationId) {") && courierList.includes("cla
 assert.ok(courierList.includes("da.location_id IN (${scopedLocations.map(() => '?').join(', ')})"),
   'courier workload must include all granted locations without exposing other branches');
 
+assert.match(store, /if \(!applied\.includes\(102\)\)[\s\S]*?fulfillment_batch_id TEXT REFERENCES fulfillment_batches\(id\)[\s\S]*?idx_delivery_assignments_active_parent_fulfillment[\s\S]*?idx_delivery_assignments_active_batch/,
+  'migration 102 must add batch-scoped Logistics assignment uniqueness without replacing the canonical assignment table');
+assert.match(store, /destination_json TEXT[\s\S]*?proof_json TEXT/,
+  'Fulfillment batches must retain independent dispatch destination and proof snapshots');
+assert.ok(assignCourierBody.includes('const batchId = String(input.fulfillmentBatchId')
+    && assignCourierBody.includes('fulfillment_batch_id = ?')
+    && assignCourierBody.includes('FULFILLMENT_BATCH_LOGISTICS_HANDOFF_REQUIRED'),
+  'initial Logistics assignment must scope to a batch and reject parent-level bypass');
+assert.ok(assignmentScopeTransitionBody.includes('fulfillment_batch_id')
+    && assignmentScopeTransitionBody.includes('applyFulfillmentBatchInventoryConsequence')
+    && assignmentScopeTransitionBody.includes('markParentFulfillmentDeliveredIfComplete'),
+  'batch delivery must use the canonical Logistics lifecycle and per-batch Inventory consequence');
+assert.ok(assignmentScopeTransitionBody.includes('batchProof')
+    && assignmentScopeTransitionBody.includes('FULFILLMENT_BATCH_PROOF_TRANSITION_INVALID'),
+  'batch delivery proof must be stored independently and captured only at delivery');
+assert.ok(store.includes('fulfillment-batch-sale:')
+    && store.includes("reference_type = 'fulfillment_batch'")
+    && store.includes('FULFILLMENT_BATCH_INVENTORY_REPLAY_CONFLICT'),
+  'batch Inventory SALE events must be idempotent and linked to exact batch lines');
+assert.ok(assignCourierBody.includes('assignmentFingerprintIntent')
+    && assignCourierBody.includes('if (batchId) assignmentFingerprintIntent.fulfillment_batch_id = batchId'),
+  'legacy parent assignment fingerprints must remain byte-compatible while batch IDs scope new commands');
+assert.ok(deliveryHandler.includes('fulfillmentBatchId')
+    && deliveryHandler.includes('getDeliveryAssignment(chatId, serverOrderId, session, { fulfillmentBatchId: batchId })')
+    && deliveryHandler.includes('assertCourierOwnsDelivery(chatId, serverOrderId, session, { fulfillmentBatchId: batchId })'),
+  'HTTP delivery assignment routes must read and authorize the requested batch assignment');
+
 console.log('GAP-2 Delivery Assignment Lifecycle Regression: PASS');
 console.log('Assignment history + active-assignment uniqueness: PASS');
 console.log('Courier accept/start/deliver authorization boundary: PASS');
