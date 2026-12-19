@@ -345,11 +345,13 @@ export function renderLogistics() {
   const workspaceRole = logisticsWorkspaceRole();
   const courierId = currentCourierUserId();
   const courierMode = workspaceRole === 'logistics_courier';
+  const batchOnlyFilter = ['UNASSIGNED', 'DELIVERED', 'FAILED'].includes(String(logisticsDispatchFilters.status || '').toUpperCase());
   const batchManagedOrderIds = new Set(canonicalBatches
     .filter(batch => String(batch.fulfillmentType || '').toLowerCase() === 'delivery'
       && String(batch.status || '').toUpperCase() !== 'CANCELLED')
     .map(batch => String(batch.serverOrderId || '')).filter(Boolean));
   const pending = orders.filter(o => {
+    if (batchOnlyFilter) return false;
     if (batchManagedOrderIds.has(String(o.server_order_id || ''))) return false;
     if (!o.fulfillment_type || isFulfillmentFinal(o.fulfillment_status)) return false;
     if (!courierMode || o.fulfillment_type !== 'delivery') return true;
@@ -357,6 +359,7 @@ export function renderLogistics() {
     return !!assignment && String(assignment.courier_user_id || '') === courierId;
   });
   const done = orders.filter(o => {
+    if (batchOnlyFilter) return false;
     if (batchManagedOrderIds.has(String(o.server_order_id || ''))) return false;
     if (!o.fulfillment_type || !isFulfillmentFinal(o.fulfillment_status)) return false;
     if (!courierMode || o.fulfillment_type !== 'delivery') return true;
@@ -514,6 +517,8 @@ export function renderLogistics() {
   }
   if (batchCards) {
     html += `<div class="settings-section-label">Delivery batch execution</div>` + batchCards;
+  } else if (batchOnlyFilter) {
+    html += `<div class="logistics-empty">No delivery batches match the selected status.</div>`;
   }
   if (pending.length > 0) {
     html += `<div class="settings-section-label">${t('whPendingFulfillment')}</div>` + pending.map(renderCard).join('');
