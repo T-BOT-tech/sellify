@@ -12918,7 +12918,7 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
 
   const clauses = ['b.organization_id = ?'];
   const params = [organizationId];
-  if (!includeCancelled) clauses.push("b.status <> 'CANCELLED'");
+  if (!includeCancelled && executionStatus !== 'CANCELLED') clauses.push("b.status <> 'CANCELLED'");
   if (fulfillmentType) {
     clauses.push('f.fulfillment_type = ?');
     params.push(fulfillmentType);
