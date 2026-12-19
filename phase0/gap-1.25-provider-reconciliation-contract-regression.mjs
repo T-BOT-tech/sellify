@@ -166,7 +166,7 @@ test('GAP-1.25 UNKNOWN and UNAVAILABLE status observations preserve Payment stat
   );
   const paymentCore = core();
 
-  for (const [index, label] of ['UNKNOWN', 'UNAVAILABLE'].entries()) {
+  for (const label of ['UNKNOWN', 'UNAVAILABLE']) {
     const result = await paymentCore.queryStatus({
       chatId: base.chatId,
       paymentId: base.payment.id,
