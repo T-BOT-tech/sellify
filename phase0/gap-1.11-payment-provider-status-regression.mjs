@@ -45,6 +45,7 @@ function core(storeOverrides = {}) {
       insertPaymentEvidence: store.insertPaymentEvidence,
       insertPaymentVerification: store.insertPaymentVerification,
       insertPaymentDecision: store.insertPaymentDecision,
+      createPaymentOperationalAction: store.createPaymentOperationalAction,
       commitPaymentDecision: store.commitPaymentDecision,
       beginPaymentStatusQuery: store.beginPaymentStatusQuery,
       markPaymentStatusQueryProviderStarted: store.markPaymentStatusQueryProviderStarted,
@@ -507,6 +508,57 @@ test('GAP-1.25 contradictory terminal FAILED observation cannot downgrade an alr
     contradictory.status === 'MISMATCH',
     'the observation must remain visible as a non-authoritative conflict/exception');
   forcedProviderStatus = null;
+});
+
+
+test('GAP-1.26 contradictory terminal observation is appended and routed to manual review', async () => {
+  const base = await setup('COMPLETED');
+  const paymentCore = core();
+  const verified = await paymentCore.queryStatus({chatId:base.chatId,paymentId:base.payment.id,actor:null,idempotencyKey:'gap1-26-v-'+crypto.randomUUID()});
+  assert.equal(verified.payment.state,'VERIFIED');
+  const evidenceBefore=await store.listPaymentEvidence(base.chatId,base.payment.id);
+  const verificationsBefore=await store.listPaymentVerifications(base.chatId,base.payment.id);
+  const ledgerBefore=await store.listPaymentLedger(base.chatId,base.payment.id);
+  forcedProviderStatus='FAILED';
+  const conflict=await paymentCore.queryStatus({chatId:base.chatId,paymentId:base.payment.id,actor:null,idempotencyKey:'gap1-26-c-'+crypto.randomUUID()});
+  forcedProviderStatus=null;
+  assert.equal(conflict.status,'CONFLICT');
+  assert.equal((await store.getPayment(base.chatId,base.payment.id)).state,'VERIFIED');
+  assert.equal((await store.listPaymentEvidence(base.chatId,base.payment.id)).length,evidenceBefore.length+1);
+  assert.equal((await store.listPaymentVerifications(base.chatId,base.payment.id)).length,verificationsBefore.length+1);
+  assert.deepEqual(await store.listPaymentLedger(base.chatId,base.payment.id),ledgerBefore);
+  const actions=await store.listPaymentOperationalActions(base.chatId,base.payment.id,{actionType:'MANUAL_REVIEW'});
+  assert.ok(actions.some(a=>a.operation==='PROVIDER_STATUS_CONFLICT'&&a.status==='REQUESTED'));
+});
+
+test('GAP-1.27 exact provider status evidence replay remains idempotent', async () => {
+  const base=await setup('COMPLETED');
+  const result=await core().queryStatus({chatId:base.chatId,paymentId:base.payment.id,actor:null,idempotencyKey:'gap1-27-'+crypto.randomUUID()});
+  const e=result.evidence;
+  const replay=await store.insertPaymentEvidence(base.chatId,{
+    paymentId:e.paymentId,paymentIntentId:e.paymentIntentId,providerId:e.providerId,channel:e.channel,
+    evidenceType:e.evidenceType,externalReference:e.externalReference,providerTransactionId:e.providerTransactionId,
+    observedAt:e.observedAt,rawPayload:e.rawPayload,normalizedPayload:e.normalizedPayload,
+    fingerprint:e.fingerprint,source:e.source
+  });
+  assert.equal(replay.duplicate,true);
+  assert.equal(replay.evidence.id,e.id);
+  assert.equal((await store.listPaymentEvidence(base.chatId,base.payment.id)).length,1);
+});
+
+test('GAP-1.28 provider transaction identity cannot be rebound to another Payment', async () => {
+  const base=await setup('COMPLETED'),paymentCore=core();
+  await paymentCore.queryStatus({chatId:base.chatId,paymentId:base.payment.id,actor:null,idempotencyKey:'gap1-28-owner-'+crypto.randomUUID()});
+  const second=await store.createPaymentWithIntent(base.chatId,{
+    paymentAccountId:base.payment.paymentAccountId,providerId:'telebirr',channel:'api',
+    amountMinor:150000,currency:'ETB',metadata:{status:'COMPLETED',transactionId:`TX-${base.payment.id}`},
+    idempotencyKey:'gap1-28-second-'+crypto.randomUUID()
+  });
+  await assert.rejects(()=>paymentCore.queryStatus({
+    chatId:base.chatId,paymentId:second.payment.id,actor:null,idempotencyKey:'gap1-28-rebind-'+crypto.randomUUID()
+  }),error=>error.code==='PROVIDER_TRANSACTION_DUPLICATE');
+  assert.equal((await store.getPayment(base.chatId,base.payment.id)).state,'VERIFIED');
+  assert.equal((await store.getPayment(base.chatId,second.payment.id)).state,'UNPAID');
 });
 
 test.after(async () => {

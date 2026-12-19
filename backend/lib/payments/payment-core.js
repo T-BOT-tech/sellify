@@ -989,6 +989,35 @@ export class PaymentCore {
     };
     const evidenceResult = await this.store.insertPaymentEvidence(chatId, evidencePayload, command.actor || null);
     const evidence = evidenceResult.evidence;
+    // Contradictory terminal observations are append-only review evidence, not financial decisions.
+    if (['VERIFIED','RECONCILED'].includes(String(payment.state||'').toUpperCase()) &&
+        verification.result==='MISMATCH' && verification.observedTransactionId) {
+      const priorVerifications=await this.store.listPaymentVerifications(chatId,paymentId);
+      const priorMatch=Array.isArray(priorVerifications)&&priorVerifications.find(item=>
+        String(item.observedTransactionId||'')===String(verification.observedTransactionId) &&
+        String(item.result||'').toUpperCase()==='MATCH');
+      if(priorMatch){
+        const savedResult=await this.store.insertPaymentVerification(chatId,{
+          paymentId,paymentIntentId:intent.id,evidenceId:evidence.id,providerId:payment.providerId,
+          ...verification,result:verification.result,
+          reasonCodes:[...new Set([...(verification.reasonCodes||[]),'CONTRADICTORY_TERMINAL_PROVIDER_OBSERVATION'])],
+          verifier:'payment-core.provider-status',verifierVersion:'1'
+        },command.actor||null);
+        const savedVerification=savedResult.verification||savedResult;
+        const review=await this.store.createPaymentOperationalAction(chatId,{
+          paymentId,actionType:'MANUAL_REVIEW',operation:'PROVIDER_STATUS_CONFLICT',
+          reason:`Contradictory terminal provider observation; evidence ${evidence.id}, verification ${savedVerification.id}; committed Payment state preserved pending explicit review.`,
+          idempotencyKey:`provider-status-conflict:${paymentId}:${evidence.id}`
+        },command.actor||null);
+        const currentPayment=await this.store.getPayment(chatId,paymentId);
+        return {
+          payment:currentPayment||payment,status:'CONFLICT',supported:true,evidence,verification:savedVerification,
+          conflict:{code:'CONTRADICTORY_TERMINAL_PROVIDER_OBSERVATION',priorVerificationId:priorMatch.id,
+            observedTransactionId:verification.observedTransactionId},
+          reviewAction:review?.action||review||null
+        };
+      }
+    }
 
     const boundVerification = {
       ...verification,

@@ -40,7 +40,7 @@ The test is deliberately provider-neutral and uses the existing deterministic lo
 
 ## Explicit non-goals and gates
 
-- No schema or migration.
+- The parent contract-only PR contains no schema migration. This stacked persistence follow-up adds migration 97: it backfills existing provider transaction identities and replaces per-observation uniqueness with a canonical ownership table, without rewriting historical evidence.
 - No provider-specific adapter, signature scheme, status precedence, or live call.
 - No sandbox or production certification.
 - No settlement-finality behavior.
