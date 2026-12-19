@@ -10,7 +10,7 @@ import { t } from '../ui/i18n.js';
 import { renderAll } from '../ui/render.js';
 import { isCatalogDirty, markCatalogSynced, getCatalogVersion, setCatalogVersion, persistCatalogVersionForTenant } from '../products/catalog.js';
 import { authHeaders as tenantAuthHeaders } from '../auth/tenant.js';
-import { captureCatalogConflict, persistAcceptedCatalogBase } from '../products/catalog-reconciliation-storage.js';
+import { captureCatalogConflict, persistAcceptedCatalogBase, loadCatalogBaseSnapshotForTenant, restoreCatalogBaseSnapshotForTenant } from '../products/catalog-reconciliation-storage.js';
 import { openCatalogReconciliationForTenant } from '../products/catalog-reconciliation-ui.js';
 
 export function sanitizeId(raw) {
@@ -42,6 +42,17 @@ export function sanitizeRemoteListings(rawList) {
   });
 }
 
+async function restoreCatalogAcceptanceState(tenantId, previousProducts, previousVersion, previousBase) {
+  setProducts(previousProducts);
+  let productsRestored = false, versionRestored = false, baseRestored = false;
+  try { productsRestored = await saveJSONAsync(STORAGE_KEYS.products, previousProducts); } catch (error) { console.error('Catalog product rollback failed.', error); }
+  try { versionRestored = await persistCatalogVersionForTenant(tenantId, previousVersion); } catch (error) { console.error('Catalog version rollback failed.', error); }
+  try { baseRestored = await restoreCatalogBaseSnapshotForTenant(tenantId, previousBase); } catch (error) { console.error('Catalog accepted-base rollback failed.', error); }
+  setCatalogVersion(previousVersion);
+  if (!productsRestored || !versionRestored || !baseRestored) console.error('Catalog acceptance rollback was incomplete; pending state must remain for recovery.');
+  return productsRestored && versionRestored && baseRestored;
+}
+
 async function fetchCurrentRemoteCatalog() {
   const response = await fetch(`${config.syncUrl.replace(/\/$/, '')}/catalog/${config.chatId}`);
   if (!response.ok) throw new Error(`Could not retrieve current Catalog (${response.status})`);
@@ -63,17 +74,20 @@ export async function fetchRemoteCatalogAndBranding() {
       if (!Number.isInteger(data.catalogVersion) || data.catalogVersion < 0) return;
       const previousProducts = products;
       const previousVersion = getCatalogVersion();
+      const previousBase = await loadCatalogBaseSnapshotForTenant(config.chatId);
       const remoteProducts = sanitizeRemoteProducts(data.products);
       setProducts(remoteProducts);
       if (!await saveJSONAsync(STORAGE_KEYS.products, remoteProducts)) { setProducts(previousProducts); return; }
       if (!await persistCatalogVersionForTenant(config.chatId, data.catalogVersion)) {
-        setProducts(previousProducts); await saveJSONAsync(STORAGE_KEYS.products, previousProducts); setCatalogVersion(previousVersion); return;
+        await restoreCatalogAcceptanceState(config.chatId, previousProducts, previousVersion, previousBase); return;
       }
       if (!await persistAcceptedCatalogBase(config.chatId, remoteProducts, data.catalogVersion)) {
-        setProducts(previousProducts); await saveJSONAsync(STORAGE_KEYS.products, previousProducts); setCatalogVersion(previousVersion); return;
+        await restoreCatalogAcceptanceState(config.chatId, previousProducts, previousVersion, previousBase); return;
       }
       setCatalogVersion(data.catalogVersion);
-      if (!await markCatalogSynced()) { setProducts(previousProducts); return; }
+      if (!await markCatalogSynced()) {
+        await restoreCatalogAcceptanceState(config.chatId, previousProducts, previousVersion, previousBase); return;
+      }
       renderAll();
     }
     if (data.branding) applyStoreBranding(data.branding);
@@ -123,20 +137,22 @@ export async function syncCatalog() {
     const confirmedProducts = data.products ? sanitizeRemoteProducts(data.products) : products;
     const confirmedVersion = data.catalogVersion;
     const previousProducts = products;
+    const previousVersion = getCatalogVersion();
+    const previousBase = await loadCatalogBaseSnapshotForTenant(config.chatId);
     setProducts(confirmedProducts);
     if (!await saveJSONAsync(STORAGE_KEYS.products, products)) {
-      setProducts(previousProducts);
+      await restoreCatalogAcceptanceState(config.chatId, previousProducts, previousVersion, previousBase);
       throw new Error('Could not persist the server-confirmed catalog locally; pending sync state was retained.');
     }
     if (!Number.isInteger(confirmedVersion) || confirmedVersion < 0 ||
         !await persistCatalogVersionForTenant(config.chatId, confirmedVersion) ||
         !await persistAcceptedCatalogBase(config.chatId, confirmedProducts, confirmedVersion)) {
-      setProducts(previousProducts);
-      await saveJSONAsync(STORAGE_KEYS.products, previousProducts);
+      await restoreCatalogAcceptanceState(config.chatId, previousProducts, previousVersion, previousBase);
       throw new Error('Could not persist the server-confirmed Catalog version and base snapshot; pending sync state was retained.');
     }
     setCatalogVersion(confirmedVersion);
     if (!(await markCatalogSynced())) {
+      await restoreCatalogAcceptanceState(config.chatId, previousProducts, previousVersion, previousBase);
       throw new Error('Could not clear the pending catalog snapshot; pending sync state was retained.');
     }
     renderAll();
