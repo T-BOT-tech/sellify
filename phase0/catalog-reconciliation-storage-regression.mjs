@@ -11,7 +11,7 @@ globalThis.localStorage = {
 
 const { config } = await import('../app/src/state.js');
 const storage = await import('../app/src/storage/json.js');
-const reconciliation = await import('../app/src/products/catalog-reconciliation-ui.js');
+const reconciliation = await import('../app/src/products/catalog-reconciliation-storage.js');
 
 config.chatId = 'tenant-a';
 const baseProducts = [{ id: 'p1', name: 'Original', price: 100 }];
