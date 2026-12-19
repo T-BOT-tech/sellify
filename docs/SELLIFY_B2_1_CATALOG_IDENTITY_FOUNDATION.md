@@ -52,7 +52,10 @@ Migration 97 creates both tables, backfills identities for existing Catalog rows
 - Non-overlapping descriptive edits are merged automatically; same-field concurrent edits, concurrent additions and delete-versus-edit races are surfaced with explicit choices.
 - Inventory-managed fields (`stock`, `stock_revision` and related quantity projections) are never resolved by ordinary Catalog field merge. They remain remote-projected and require a separate Inventory-authority refresh/reconciliation.
 - Added `phase0/catalog-three-way-reconciliation-regression.mjs` and wired it into the Catalog Identity workflow.
-- **Not yet complete:** the PWA does not yet persist the accepted base snapshot, retrieve/store a remote snapshot on 409, render a user-facing conflict-resolution screen, or safely retry after resolution. The pure engine is a tested design/implementation increment, not a completed user-facing reconciliation flow. Do not treat offline three-way reconciliation as production-ready.
+- The PWA now persists an accepted base snapshot per tenant after a server-confirmed pull or push. On Catalog version/retirement/stock conflict it fetches the current remote snapshot, durably stores base/local/remote plus remote version, and opens an explicit resolution dialog. Non-overlapping changes appear in the merged preview; users must choose local/server/delete for each supported conflict. Applying a resolution saves the merged local snapshot, updates its expected remote version and retains it as pending work for a separate sync.
+- Reconciliation sessions and base snapshots are tenant-keyed in the same durable storage layer. A failed remote fetch or session write leaves local edits untouched. If a user closes/restarts the dialog, retrying Catalog sync re-captures the current remote state and reopens reconciliation.
+- Inventory conflicts are deliberately blocked from Catalog resolution; they require an Inventory-authority refresh. The current dialog explains this boundary and disables submission while such a conflict remains.
+- **Still not production-complete:** the user-facing flow needs browser-level restart/tenant-switch verification, explicit Inventory refresh integration, stronger UI/accessibility coverage, and idempotent retry verification. It must not be treated as production-ready until those checks pass.
 
 ## Explicit non-goals
 
@@ -65,7 +68,7 @@ Migration 97 creates both tables, backfills identities for existing Catalog rows
 ## Remaining validation before merge
 
 - Confirm the new three-way reconciliation regression passes in GitHub Actions.
-- Integrate tenant-scoped base snapshot persistence, remote conflict capture, user-facing resolution and safe retry; preserve pending work across restart and tenant switching.
+- Browser-test tenant-scoped base snapshot persistence, remote conflict capture, dialog choices, restart/tenant switching, Inventory refresh handoff and safe retry. Confirm a resolved local snapshot is not silently submitted until the user initiates sync.
 - Review every remaining direct Catalog consumer before treating retirement behavior as fully certified; current direct reads used to complete accepted PO receiving, accepted order fulfillment and cancellation are intentionally retained for historical commitment continuity.
 - Validate migration 97 on a representative pre-migration database copy and verify backup/restore before any production migration.
 - Run the focused identity, Marketplace discovery/checkout, seller-organization discovery, Offering freshness, service Catalog HTTP and Golden regressions.
