@@ -366,6 +366,17 @@ try {
   assert.equal(readBody.products.find(item => item.id === 'parcel-instant-http')?.delivery_model, 'instant');
   assert.equal(readBody.products.find(item => item.id === 'parcel-request-http')?.delivery_model, 'request');
   assert.equal(readBody.products.find(item => item.id === 'soap-http')?.item_type, 'product');
+  const missingProductsWrite = await fetch(baseUrl + '/catalog/' + encodeURIComponent(tenant.chatId), {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ catalogVersion: readBody.catalogVersion }),
+  });
+  assert.equal(missingProductsWrite.status, 400,
+    'an omitted products array must not be interpreted as an intentional empty Catalog snapshot');
+  assert.equal((await missingProductsWrite.json()).error?.code, 'CATALOG_PRODUCTS_REQUIRED');
+  const afterMissingProductsWrite = await store.getCatalog(tenant.chatId);
+  assert.equal(afterMissingProductsWrite.products.length, readBody.products.length,
+    'a malformed Catalog write must not retire existing Catalog identities');
 
   // Marketplace response-loss recovery: the first request commits, but the
   // caller deliberately discards its response. An exact retry with the same
