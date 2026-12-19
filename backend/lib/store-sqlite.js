@@ -12901,14 +12901,42 @@ function fulfillmentBatchFromRow(row, projectionContext = null) {
   };
 }
 
+function attachFulfillmentBatchInventoryEvidence(batches, organizationId) {
+  const lines = batches.flatMap(batch => batch.lines.map(line => ({
+    batchId: String(batch.id), lineId: String(line.id),
+  })));
+  const eventIds = lines.map(line => 'fulfillment-batch-sale:' + line.batchId + ':' + line.lineId);
+  const evidence = new Map(eventIds.map(eventId => [eventId, []]));
+  for (let offset = 0; offset < eventIds.length; offset += 300) {
+    const chunk = eventIds.slice(offset, offset + 300);
+    if (!chunk.length) continue;
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = db.prepare(
+      'SELECT * FROM inventory_movements WHERE organization_id = ? AND event_id IN (' + placeholders + ') ORDER BY event_id, created_at, id'
+    ).all(String(organizationId), ...chunk);
+    for (const row of rows) {
+      const eventId = String(row.event_id);
+      evidence.get(eventId)?.push(inventoryMovementFromRow(row));
+    }
+  }
+  return batches.map(batch => ({
+    ...batch,
+    lines: batch.lines.map(line => ({
+      ...line,
+      inventoryMovements: evidence.get('fulfillment-batch-sale:' + String(batch.id) + ':' + String(line.id)) || [],
+    })),
+  }));
+}
+
 export async function getOrderFulfillmentBatches(chatId, serverOrderId) {
   ensureDatabase();
   const order = await getCoreFulfillmentOrder(chatId, serverOrderId);
-  return db.prepare(`
+  const batches = db.prepare(`
     SELECT * FROM fulfillment_batches
     WHERE server_order_id = ? AND organization_id = ?
     ORDER BY created_at, id
   `).all(String(serverOrderId), String(order.tenant_organization_id)).map(fulfillmentBatchFromRow);
+  return attachFulfillmentBatchInventoryEvidence(batches, order.tenant_organization_id);
 }
 
 export async function listFulfillmentBatches(chatId, actor = null, filters = {}) {
