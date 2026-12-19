@@ -251,9 +251,57 @@ try {
       contextualRoles: [{ role: 'logistics_manager', scopeType: 'LOCATION', scopeId: 'loc-browser-1' }],
       authRoles: [],
     });
+    state.setOrders([{
+      server_order_id: 'server-order-progress-1',
+      fulfillment_type: 'delivery',
+      fulfillment_status: 'pending',
+      items: [
+        { order_line_id: 'order-line-progress-1', item_id: 'product-progress-1', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '4', quantity_precision: 0, unit: 'each' },
+        { order_line_id: 'order-line-progress-2', item_id: 'product-progress-2', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '3', quantity_precision: 0, unit: 'each' },
+      ],
+    }]);
+    state.setFulfillmentBatches([{
+      id: 'batch-progress-1',
+      serverOrderId: 'server-order-progress-1',
+      fulfillmentType: 'delivery',
+      status: 'OPEN',
+      executionStatus: 'DELIVERED',
+      locationId: 'loc-browser-1',
+      logisticsAssignment: { assignmentId: 'assignment-progress-1', courierUserId: 'courier-browser-1', status: 'DELIVERED' },
+      lines: [{
+        id: 'batch-line-progress-1',
+        orderLineId: 'order-line-progress-1',
+        catalogItemId: 'product-progress-1',
+        unitCode: 'each',
+        allocatedQuantity: '2',
+        quantityPrecision: 0,
+        inventoryMovements: [{
+          eventId: 'fulfillment-batch-sale:batch-progress-1:batch-line-progress-1',
+          productId: 'product-progress-1',
+          locationId: 'loc-browser-1',
+          movementType: 'SALE',
+          quantity: -2,
+          metadata: {
+            batchId: 'batch-progress-1',
+            batchLineId: 'batch-line-progress-1',
+            orderLineId: 'order-line-progress-1',
+            logisticsAssignmentId: 'assignment-progress-1',
+          },
+        }],
+      }],
+    }]);
     const logistics = await import('/src/logistics/ui.js');
     logistics.renderLogistics();
   });
+  await page.locator('[data-fulfillment-batch-progress="1"]').waitFor();
+  const progressText = await page.locator('[data-fulfillment-batch-progress="1"]').innerText();
+  assert.match(progressText, /Partially delivered: 1/,
+    'verified batch delivery must contribute to physical Order-line progress');
+  assert.match(progressText, /Not allocated: 1/,
+    'accepted physical Order lines without a batch must remain visible');
+  assert.match(progressText, /does not declare overall Order completion/,
+    'component progress must not claim overall Order completion');
+  assert.equal(await page.locator('[data-progress-status="UNKNOWN_OR_INCONSISTENT"]').count(), 1);
   const schedulingForm = page.locator('#logisticsSchedulingRequestForm');
   await schedulingForm.waitFor();
   await schedulingForm.locator('[name="referenceId"]').fill('fulfillment-browser-1');
