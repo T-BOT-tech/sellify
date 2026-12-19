@@ -500,9 +500,11 @@ assert.ok(courierList.includes('getLogisticsCourierScope(chatId, actor)')
     && courierList.includes('courierScope.scopedLocations')
     && courierList.includes('courierScope.hasBroadCourierScope'),
   'courier workload must enforce the canonical helper scope');
-assert.ok(courierList.includes("courierMemberships.some(membership => membership.scope_type === 'ORGANIZATION')"),
+assert.ok(courierScope.includes("courierMemberships.some(membership => membership.scope_type === 'ORGANIZATION')")
+    && courierScope.includes("courierScopePlaceholder") === false,
   'only an explicit organization-scoped grant may preserve organization-level workload access');
-assert.ok(courierList.includes('scopedLocations.includes(String(locationId))'),
+assert.ok(courierList.includes('courierScope.scopedLocations')
+    && courierList.includes('scopedLocations.includes(String(locationId))'),
   'requested location filters must be checked against every granted location');
 assert.ok(courierList.includes("if (locationId) {") && courierList.includes("clauses.push('da.location_id = ?')"),
   'an allowed explicit location filter must narrow results to that location');
