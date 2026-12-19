@@ -321,6 +321,32 @@ try {
     'component progress must not claim overall Order completion');
   assert.match(progressText, /Unknown or inconsistent evidence: 1/,
     'delivered Logistics state without exact Inventory evidence must remain unknown');
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    state.setConfig({
+      ...state.config,
+      currentStaffRole: 'logistics_courier',
+      contextualRoles: [{ role: 'logistics_courier', scopeType: 'LOCATION', scopeId: 'loc-browser-1' }],
+      authRoles: [],
+    });
+    const logistics = await import('/src/logistics/ui.js');
+    logistics.renderLogistics();
+  });
+  const courierProgressText = await page.locator('[data-fulfillment-batch-progress="1"]').innerText();
+  assert.match(courierProgressText, /Assigned batch line evidence · 2 lines/,
+    'courier progress must be limited to assigned batch lines, not tenant-wide Order totals');
+  assert.match(courierProgressText, /Unknown or inconsistent evidence: 1/);
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    state.setConfig({
+      ...state.config,
+      currentStaffRole: 'logistics_manager',
+      contextualRoles: [{ role: 'logistics_manager', scopeType: 'LOCATION', scopeId: 'loc-browser-1' }],
+      authRoles: [],
+    });
+    const logistics = await import('/src/logistics/ui.js');
+    logistics.renderLogistics();
+  });
   const schedulingForm = page.locator('#logisticsSchedulingRequestForm');
   await schedulingForm.waitFor();
   await schedulingForm.locator('[name="referenceId"]').fill('fulfillment-browser-1');
