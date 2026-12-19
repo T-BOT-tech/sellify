@@ -32,12 +32,20 @@ function movementMatches(batch, line, movement) {
   const units = decimalUnits(line.allocatedQuantity, precision);
   const metadata = movement.metadata && typeof movement.metadata === 'object' ? movement.metadata : {};
   const expectedEventId = `fulfillment-batch-sale:${batch.id}:${line.id}`;
-  const movementUnits = decimalUnits(String(Math.abs(Number(movement.quantity))), precision);
+  const allocatedQuantity = text(metadata.allocatedQuantity);
+  const movementUnits = decimalUnits(allocatedQuantity, precision);
+  const numericQuantity = Number(movement.quantity);
+  const expectedSignedQuantity = precision === null ? '' : (-Number(allocatedQuantity)).toFixed(precision);
   return movement.eventId === expectedEventId
+    && String(movement.organizationId) === String(batch.organizationId)
     && String(movement.productId) === String(line.catalogItemId)
     && String(movement.locationId) === String(batch.locationId)
     && String(movement.movementType).toUpperCase() === 'SALE'
-    && Number(movement.quantity) < 0
+    && String(movement.referenceType || '') === 'fulfillment_batch'
+    && String(movement.referenceId || '') === String(batch.id)
+    && Number.isFinite(numericQuantity) && numericQuantity < 0
+    && numericQuantity.toFixed(precision) === expectedSignedQuantity
+    && precisionOf(metadata.quantityPrecision) === precision
     && movementUnits === units
     && String(metadata.batchId || '') === String(batch.id)
     && String(metadata.batchLineId || '') === String(line.id)
@@ -45,6 +53,7 @@ function movementMatches(batch, line, movement) {
     && String(metadata.logisticsAssignmentId || '') === String(batch.logisticsAssignment?.assignmentId || '');
 }
 function batchLineState(batch, line) {
+  if (text(batch.status).toUpperCase() === 'CANCELLED') return 'CANCELLED';
   const status = text(batch.logisticsAssignment?.status).toUpperCase();
   const movements = Array.isArray(line.inventoryMovements) ? line.inventoryMovements : [];
   const expectedEventId = `fulfillment-batch-sale:${batch.id}:${line.id}`;
@@ -60,7 +69,7 @@ function batchLineState(batch, line) {
 }
 function normalizeBatchLine(batch, line) {
   return {
-    batchId: text(batch.id), batchStatus: text(batch.status).toUpperCase(),
+    batchId: text(batch.id), batchLineId: text(line.id), batchStatus: text(batch.status).toUpperCase(),
     orderLineId: text(line.orderLineId), catalogItemId: text(line.catalogItemId),
     unitCode: text(line.unitCode), allocatedQuantity: text(line.allocatedQuantity),
     quantityPrecision: precisionOf(line.quantityPrecision),
@@ -93,6 +102,28 @@ export function buildFulfillmentBatchProgressProjection({ orders = [], batches =
     }
   }
 
+  // When a courier receives only assigned batch work, the server still
+  // supplies the immutable accepted quantity/unit snapshot for each allocated
+  // line. Use it to verify that batch without exposing unrelated Order lines.
+  for (const batch of batchList) {
+    if (text(batch?.status).toUpperCase() === 'CANCELLED') continue;
+    for (const line of Array.isArray(batch?.lines) ? batch.lines : []) {
+      const orderId = text(batch?.serverOrderId);
+      const lineId = text(line?.orderLineId);
+      const key = groupKey(orderId, lineId);
+      if (!orderId || !lineId || groups.has(key)) continue;
+      const precision = precisionOf(line.quantityPrecision);
+      const acceptedUnits = decimalUnits(line.orderedQuantity, precision);
+      groups.set(key, {
+        orderId, orderLineId: lineId,
+        catalogItemId: text(line.catalogItemId),
+        unitCode: text(line.orderedUnit || line.unitCode),
+        precision, acceptedUnits, allocatedUnits: 0, deliveredUnits: 0,
+        states: [], inconsistent: precision === null || acceptedUnits === null || !text(line.catalogItemId),
+      });
+    }
+  }
+
   const batchRows = [];
   for (const batch of batchList) {
     const lines = Array.isArray(batch.lines) ? batch.lines : [];
@@ -116,8 +147,14 @@ export function buildFulfillmentBatchProgressProjection({ orders = [], batches =
       const group = groups.get(key);
       if (!group) { inconsistentCount++; continue; }
       const allocatedUnits = decimalUnits(line.allocatedQuantity, group.precision);
-      if (allocatedUnits === null || group.catalogItemId !== text(line.catalogItemId)
-        || (group.unitCode && text(line.unitCode).toLowerCase() !== group.unitCode.toLowerCase())
+      const snapshotAcceptedUnits = line.orderedQuantity == null
+        ? group.acceptedUnits
+        : decimalUnits(line.orderedQuantity, group.precision);
+      const snapshotUnit = text(line.orderedUnit || line.unitCode);
+      if (allocatedUnits === null || snapshotAcceptedUnits !== group.acceptedUnits
+        || group.catalogItemId !== text(line.catalogItemId)
+        || (group.unitCode && snapshotUnit && snapshotUnit.toLowerCase() !== group.unitCode.toLowerCase())
+        || (group.unitCode && text(line.unitCode) && text(line.unitCode).toLowerCase() !== group.unitCode.toLowerCase())
         || (precisionOf(line.quantityPrecision) !== group.precision)) {
         group.inconsistent = true;
         inconsistentCount++;
@@ -135,9 +172,11 @@ export function buildFulfillmentBatchProgressProjection({ orders = [], batches =
     const invalid = group.inconsistent || remaining < 0 || group.deliveredUnits > group.allocatedUnits;
     const status = invalid ? 'UNKNOWN_OR_INCONSISTENT'
       : group.deliveredUnits >= group.acceptedUnits && group.acceptedUnits > 0 ? 'DELIVERED_VERIFIED'
-        : group.deliveredUnits > 0 ? 'PARTIALLY_DELIVERED'
-          : group.states.some(state => ACTIVE.has(state)) ? 'IN_PROGRESS'
-            : group.allocatedUnits > 0 ? 'ALLOCATED' : 'NOT_ALLOCATED';
+        : group.deliveredUnits > 0 && group.states.some(state => state === 'EXCEPTION') ? 'PARTIALLY_DELIVERED_WITH_EXCEPTION'
+          : group.deliveredUnits > 0 ? 'PARTIALLY_DELIVERED'
+            : group.states.some(state => state === 'EXCEPTION') ? 'EXCEPTION'
+              : group.states.some(state => ACTIVE.has(state)) ? 'IN_PROGRESS'
+                : group.allocatedUnits > 0 ? 'ALLOCATED' : 'NOT_ALLOCATED';
     return Object.freeze({
       orderId: group.orderId, orderLineId: group.orderLineId,
       catalogItemId: group.catalogItemId, unitCode: group.unitCode,
