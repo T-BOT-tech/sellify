@@ -345,6 +345,60 @@ try {
   assert.equal(writeBody.products.find(item => item.id === 'consultation-http')?.item_type, 'service');
   assert.equal(writeBody.products.find(item => item.id === 'soap-http')?.item_type, 'product');
 
+  // Exercise the real authenticated Catalog persistence boundary when the
+  // server commits a write but the client loses the successful response.
+  const catalogRetryProducts = writeBody.products.map(item => item.id === 'consultation-http'
+    ? { ...item, name: 'Consultation — committed once' }
+    : item);
+  const catalogRetryRequest = {
+    products: catalogRetryProducts,
+    catalogVersion: writeBody.catalogVersion,
+  };
+  const identitiesBeforeLostResponse = store.getDatabaseForTests().prepare(
+    'SELECT COUNT(*) AS count FROM catalog_product_identities WHERE chat_id = ?'
+  ).get(String(tenant.chatId)).count;
+  let simulatedResponseLoss = false;
+  try {
+    const committedButUnobserved = await fetch(baseUrl + '/catalog/' + encodeURIComponent(tenant.chatId), {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify(catalogRetryRequest),
+    });
+    assert.equal(committedButUnobserved.status, 200,
+      'the first versioned Catalog mutation must commit before its response is discarded');
+    await committedButUnobserved.arrayBuffer();
+    throw new Error('SIMULATED_CATALOG_RESPONSE_LOSS_AFTER_COMMIT');
+  } catch (error) {
+    if (error.message !== 'SIMULATED_CATALOG_RESPONSE_LOSS_AFTER_COMMIT') throw error;
+    simulatedResponseLoss = true;
+  }
+  assert.equal(simulatedResponseLoss, true, 'the client-side response-loss condition must be exercised');
+  const catalogAfterLostResponse = await store.getCatalog(tenant.chatId);
+  assert.equal(catalogAfterLostResponse.catalogVersion, writeBody.catalogVersion + 1,
+    'the first Catalog write must commit exactly one new server revision');
+  assert.equal(catalogAfterLostResponse.products.find(item => item.id === 'consultation-http')?.name,
+    'Consultation — committed once');
+  const staleRetry = await fetch(baseUrl + '/catalog/' + encodeURIComponent(tenant.chatId), {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify(catalogRetryRequest),
+  });
+  assert.equal(staleRetry.status, 409,
+    'retrying the committed request with its original version must fail closed instead of applying twice');
+  const staleRetryBody = await staleRetry.json();
+  assert.equal(staleRetryBody.error?.code, 'CATALOG_VERSION_CONFLICT');
+  assert.equal(staleRetryBody.catalogVersion, catalogAfterLostResponse.catalogVersion);
+  const catalogAfterStaleRetry = await store.getCatalog(tenant.chatId);
+  assert.equal(catalogAfterStaleRetry.catalogVersion, catalogAfterLostResponse.catalogVersion,
+    'the stale retry must not increment the Catalog version');
+  assert.deepEqual(catalogAfterStaleRetry.products, catalogAfterLostResponse.products,
+    'the stale retry must not change any persisted Catalog product');
+  const identitiesAfterStaleRetry = store.getDatabaseForTests().prepare(
+    'SELECT COUNT(*) AS count FROM catalog_product_identities WHERE chat_id = ?'
+  ).get(String(tenant.chatId)).count;
+  assert.equal(identitiesAfterStaleRetry, identitiesBeforeLostResponse,
+    'the stale retry must not create or duplicate Catalog identities');
+
   const lockedCurrencyWrite = await fetch(baseUrl + tenantPath, {
     method: 'PATCH',
     headers: authHeaders,
