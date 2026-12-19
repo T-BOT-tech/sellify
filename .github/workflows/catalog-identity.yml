@@ -18,6 +18,7 @@ on:
       - 'phase0/catalog-reconciliation-storage-regression.mjs'
       - 'phase0/catalog-reconciliation-browser-regression.mjs'
       - 'phase0/gap-2-production-readiness-regression.mjs'
+      - 'phase0/first-experience-service-catalog-http-regression.mjs'
       - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
       - 'phase0/first-experience-service-catalog-frontend-sync-regression.mjs'
       - '.github/workflows/catalog-identity.yml'
