@@ -82,9 +82,8 @@ export function applyCatalogConflictResolutions(result, resolutions = {}) {
     const choice = resolutions[item.conflictId];
     if (!choice || !item.allowedResolutions.includes(choice) || choice === 'refresh-inventory') { unresolved.push(item); continue; }
     if (item.field === '$product') {
-      if (choice === 'local' && item.local) products.set(item.productId, clone(item.local));
-      else if (choice === 'remote' && item.remote) products.set(item.productId, clone(item.remote));
-      else if (choice === 'delete') products.delete(item.productId);
+      if (choice === 'delete') products.delete(item.productId);
+      else { const selected = choice === 'local' ? item.local : item.remote; if (selected) products.set(item.productId, clone(selected)); else products.delete(item.productId); }
       continue;
     }
     const product = products.get(item.productId);
