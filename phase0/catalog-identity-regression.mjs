@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { marketplaceOrganizationDiscoveryProvider } from '../backend/lib/discovery/marketplace-organization-provider.js';
 
 const tempDir = await mkdtemp(path.join(os.tmpdir(), 'sellify-catalog-identity-'));
 process.env.SELLIFY_DATA_DIR = tempDir;
@@ -40,6 +41,9 @@ try {
   }], initial.catalogVersion);
   assert.equal(first.length, 1);
   assert.equal((await store.getCatalog(seller.chatId)).catalogVersion, 1);
+  const visibleSeller = await marketplaceOrganizationDiscoveryProvider.search({ search: 'Catalog Identity seller-a' });
+  assert.ok(visibleSeller.some(row => row.id === seller.organizationId),
+    'a seller with an active Marketplace listing must be discoverable');
 
   await assert.rejects(
     store.saveCatalog(seller.chatId, [
@@ -106,6 +110,9 @@ try {
   const publicListings = await store.searchMarketplaceListings();
   assert.ok(!publicListings.some(row => row.seller_id === seller.chatId && row.item_id === 'legacy-coffee-001'),
     'retired Catalog identities must disappear from public Marketplace discovery');
+  const retiredSeller = await marketplaceOrganizationDiscoveryProvider.search({ search: 'Catalog Identity seller-a' });
+  assert.ok(!retiredSeller.some(row => row.id === seller.organizationId),
+    'a seller whose only Marketplace Catalog identity is retired must disappear from seller discovery');
   await assert.rejects(
     store.createMarketplaceOrder({
       buyer_id: 'catalog-identity-retirement-buyer',
