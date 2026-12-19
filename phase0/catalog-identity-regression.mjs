@@ -103,6 +103,18 @@ try {
   const retainedRow = db.prepare('SELECT marketplace_listed FROM catalog_products WHERE chat_id = ? AND product_id = ?')
     .get(seller.chatId, 'legacy-coffee-001');
   assert.equal(retainedRow.marketplace_listed, 0, 'retirement must unpublish but retain the historical Catalog row');
+  const publicListings = await store.searchMarketplaceListings();
+  assert.ok(!publicListings.some(row => row.seller_id === seller.chatId && row.item_id === 'legacy-coffee-001'),
+    'retired Catalog identities must disappear from public Marketplace discovery');
+  await assert.rejects(
+    store.createMarketplaceOrder({
+      buyer_id: 'catalog-identity-retirement-buyer',
+      items: [{ seller_id: seller.chatId, item_id: 'legacy-coffee-001', qty: 1 }],
+      idempotency_key: 'catalog-identity-retired-checkout',
+    }),
+    error => error?.statusCode === 409,
+    'retired Catalog identities must not be accepted by new Marketplace checkout',
+  );
   const retirementAudit = db.prepare(`
     SELECT metadata_json FROM audit_events
     WHERE chat_id = ? AND action = 'catalog.replaced' AND entity_type = 'catalog'
