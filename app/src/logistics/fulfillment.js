@@ -244,15 +244,14 @@ async function submitDeliveryAssignmentCommand({ order = null, batch = null, met
     throw new Error('Refresh the batch assignment before submitting this action.');
   }
   const scope = batchId ? `:batch:${batchId}` : '';
-  const currentAssignmentId = String(
-    batch?.logisticsAssignment?.assignmentId ||
-    deliveryAssignments.find(item => String(item.server_order_id) === serverOrderId && item.batch_id == null)?.id ||
-    ''
-  );
+  const currentAssignment = batch?.logisticsAssignment ||
+    deliveryAssignments.find(item => String(item.server_order_id) === serverOrderId && item.batch_id == null) || null;
+  const currentAssignmentId = String(currentAssignment?.assignmentId || currentAssignment?.id || '');
+  const currentAssignmentVersion = Number(currentAssignment?.version || input.expectedVersion || 1);
   const idempotencyKey = String(input.idempotencyKey || (
     method === 'POST'
-      ? `delivery-assignment:${serverOrderId}${scope}:${currentAssignmentId || 'none'}:${courierUserId || 'auto'}:${crypto.randomUUID()}`
-      : `delivery:${serverOrderId}${scope}:${currentAssignmentId || 'unknown'}:${normalizedAction}:${expectedVersion ?? 'v1'}`
+      ? `delivery-assignment:${serverOrderId}${scope}:${currentAssignmentId || 'none'}:v${currentAssignmentVersion}:${courierUserId || 'auto'}:${crypto.randomUUID()}`
+      : `delivery:${serverOrderId}${scope}:${currentAssignmentId || 'unknown'}:${normalizedAction}:v${expectedVersion ?? currentAssignmentVersion}`
   ));
   const endpoint = assignmentEndpoint(serverOrderId, batchId);
   const payload = method === 'POST'
