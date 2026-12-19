@@ -233,6 +233,7 @@ try {
     const storage = await import('/src/products/catalog-reconciliation-storage.js');
     const ui = await import('/src/products/catalog-reconciliation-ui.js');
     const tenantId = 'browser-reconcile-tenant-a';
+    state.setConfig({ ...state.config, chatId: tenantId, organizationId: 'org-a', locationId: 'location-a', sessionToken: 'session-a', syncUrl: 'http://inventory.test' });
     const base = [{ id: 'p-1', name: 'Coffee', price: 100, stock: 9 }];
     state.setProducts([{ ...base[0], stock: 8 }]);
     await storage.persistAcceptedCatalogBase(tenantId, base, 6);
