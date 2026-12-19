@@ -3585,8 +3585,13 @@ async function handleDeliveryAssignmentsList(req, res, chatId) {
   const session = await requireSession(req, chatId);
   const url = new URL(req.url, `http://${req.headers.host}`);
   const locationId = String(url.searchParams.get('locationId') || '').trim() || null;
+  const scopedLocationId = locationId || session.locationId || null;
+  const scopedLocation = scopedLocationId ? await getOrganizationLocation(chatId, scopedLocationId) : null;
+  if (scopedLocationId && !scopedLocation) throw Object.assign(new Error('Logistics location is outside the tenant organization'), {
+    statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+  });
   await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
-    location: locationId || session.locationId || null,
+    location: scopedLocation,
     deniedMessage: 'Logistics delivery view permission required',
   });
   const assignments = await listDeliveryAssignments(chatId, session, {
@@ -3597,40 +3602,63 @@ async function handleDeliveryAssignmentsList(req, res, chatId) {
   return sendJSON(res, 200, { assignments }, req);
 }
 
-async function handleDeliveryAssignment(req, res, chatId, serverOrderId) {
+async function handleDeliveryAssignment(req, res, chatId, serverOrderId, batchId = null) {
   const tenant = await getTenant(chatId);
   if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
   const session = await requireSession(req, chatId);
+  const batch = batchId
+    ? (await getOrderFulfillmentBatches(chatId, serverOrderId)).find(item => String(item.id) === String(batchId))
+    : null;
+  if (batchId && !batch) return sendJSON(res, 404, { error: { message: 'Fulfillment batch not found', status: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND' } }, req);
+  const batchLocationId = batch?.locationId || null;
+  const parentFulfillment = !batchId ? await getOrderFulfillment(chatId, serverOrderId) : null;
+  const parentLocationId = parentFulfillment?.locationId || null;
   if (req.method === 'GET') {
-    await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
-      location: session.locationId || null, deniedMessage: 'Logistics delivery view permission required',
+    const readLocationId = batchLocationId || parentLocationId || session.locationId || null;
+    const readLocation = readLocationId ? await getOrganizationLocation(chatId, readLocationId) : null;
+    if (readLocationId && !readLocation) throw Object.assign(new Error('Logistics location is outside the tenant organization'), {
+      statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
     });
-    const assignment = await getDeliveryAssignment(chatId, serverOrderId, session);
+    await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
+      location: readLocation, deniedMessage: 'Logistics delivery view permission required',
+    });
+    const assignment = await getDeliveryAssignment(chatId, serverOrderId, session, { batchId, includeTerminal: Boolean(batchId) });
     return sendJSON(res, 200, { assignment }, req);
   }
 
   const body = await readBody(req);
-  const location = body.locationId || body.location_id || session.locationId || null;
+  const location = batchLocationId || parentLocationId || body.locationId || body.location_id || session.locationId || null;
+  const locationRecord = location ? await getOrganizationLocation(chatId, location) : null;
+  if (location && !locationRecord) throw Object.assign(new Error('Logistics location is outside the tenant organization'), {
+    statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+  });
+  if (batchLocationId && (body.locationId || body.location_id)
+    && String(body.locationId || body.location_id) !== String(batchLocationId)) {
+    throw Object.assign(new Error('Delivery assignment location must match the Fulfillment batch'), {
+      statusCode: 403, code: 'FULFILLMENT_BATCH_LOCATION_MISMATCH',
+    });
+  }
   if (req.method === 'PATCH') {
     const action = String(body.action || body.status || '').trim().toUpperCase();
     const courierActor = Array.isArray(session.roles) && session.roles.includes('logistics_courier') || session.role === 'logistics_courier';
     const courierActions = new Set(['ACCEPTED','OUT_FOR_DELIVERY','DELIVERED']);
     if (courierActor && courierActions.has(action)) {
       await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:update_assigned', {
-        location, deniedMessage: 'Assigned delivery update permission required',
+        location: locationRecord, deniedMessage: 'Assigned delivery update permission required',
       });
-      await assertCourierOwnsDelivery(chatId, serverOrderId, session);
+      if (batchId) await assertCourierOwnsDelivery(chatId, serverOrderId, session, { batchId });
+      else await assertCourierOwnsDelivery(chatId, serverOrderId, session);
     } else {
       const permission = action === 'REASSIGNED' || action === 'REASSIGN_EXCEPTION' || action === 'CANCELLED' || action === 'FAILED'
         ? 'logistics:deliveries:reassign'
         : 'logistics:deliveries:update_assigned';
       await requireAuthorization(session, tenant, 'logistics', permission, {
-        location, deniedMessage: 'Delivery lifecycle permission required',
+        location: locationRecord, deniedMessage: 'Delivery lifecycle permission required',
       });
     }
     const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
     if (!idempotencyKey) return sendJSON(res, 400, { error: { message: 'Idempotency-Key is required', status: 400, code: 'IDEMPOTENCY_KEY_REQUIRED' } }, req);
-    const assignment = await transitionDeliveryAssignment(chatId, serverOrderId, action, session, { ...body, locationId: location, idempotencyKey });
+    const assignment = await transitionDeliveryAssignment(chatId, serverOrderId, action, session, { ...body, batchId, locationId: location, idempotencyKey });
     return sendJSON(res, 200, { assignment }, req);
   }
 
@@ -3640,7 +3668,7 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId) {
   // retried without selecting a different courier. Tenant authentication is
   // still required above, and new commands are authorization-checked inside
   // assignDeliveryCourier's transaction for logistics:deliveries:assign.
-  const assignment = await assignDeliveryCourier(chatId, serverOrderId, body.courierUserId || body.courier_user_id, session, body);
+  const assignment = await assignDeliveryCourier(chatId, serverOrderId, body.courierUserId || body.courier_user_id, session, { ...body, batchId });
   return sendJSON(res, 200, { assignment }, req);
 }
 
@@ -4079,6 +4107,9 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/service-delivery-assessment$/, handler: (req, res, m) => handleServiceDeliveryAssessment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches$/, handler: (req, res, m) => handleOrderFulfillmentBatches(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches$/, handler: (req, res, m) => handleOrderFulfillmentBatches(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches\/([^/]+)\/delivery-assignment$/, handler: (req, res, m) => handleDeliveryAssignment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), decodeURIComponent(m[3])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches\/([^/]+)\/delivery-assignment$/, handler: (req, res, m) => handleDeliveryAssignment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), decodeURIComponent(m[3])) },
+  { method: 'PATCH', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches\/([^/]+)\/delivery-assignment$/, handler: (req, res, m) => handleDeliveryAssignment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), decodeURIComponent(m[3])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment\/batches\/([^/]+)\/cancel$/, handler: (req, res, m) => handleOrderFulfillmentBatches(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), decodeURIComponent(m[3])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/fulfillment$/, handler: (req, res, m) => handleOrderFulfillment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/orders\/([^/]+)\/delivery-assignment$/, handler: (req, res, m) => handleDeliveryAssignment(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },

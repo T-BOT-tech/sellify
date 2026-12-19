@@ -373,6 +373,118 @@ function audit(chatId, action, entityType, entityId, metadata = {}, context = {}
   return { id: Number(info.lastInsertRowid), eventHash, previousHash };
 }
 
+
+function normalizeMigrationIndexSql(sql) {
+  return String(sql || '')
+    .replace(/["`]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .trim()
+    .toLowerCase();
+}
+
+function ensureMigrationIndex(db, name, createSql) {
+  let existing = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+  ).get(name);
+  if (!existing) {
+    db.exec(createSql);
+    existing = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+    ).get(name);
+  }
+  if (!existing || normalizeMigrationIndexSql(existing.sql) !== normalizeMigrationIndexSql(createSql)) {
+    throw new Error(`Migration 102 found an incompatible index definition: ${name}`);
+  }
+}
+
+// Exported only so the isolated SQLite migration regression can exercise
+// interrupted/partially-applied legacy states without touching a real database.
+export function applyDeliveryAssignmentBatchMigration(db, appliedAt = new Date().toISOString()) {
+  if (db.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get()) return false;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare('SELECT 1 FROM schema_migrations WHERE version = 102').get()) {
+      db.exec('COMMIT');
+      return false;
+    }
+
+    const columns = new Map(
+      db.prepare('PRAGMA table_info(delivery_assignments)').all()
+        .map(column => [String(column.name), String(column.type || '').toUpperCase()])
+    );
+    if (!columns.size) {
+      throw new Error('Migration 102 requires the canonical delivery_assignments table');
+    }
+
+    if (!columns.has('batch_id')) {
+      db.exec(`
+        ALTER TABLE delivery_assignments
+          ADD COLUMN batch_id TEXT REFERENCES fulfillment_batches(id) ON DELETE CASCADE
+      `);
+    } else if (columns.get('batch_id') !== 'TEXT') {
+      throw new Error('Migration 102 found an incompatible delivery_assignments.batch_id column type');
+    }
+
+    const batchForeignKeys = db.prepare("PRAGMA foreign_key_list('delivery_assignments')").all()
+      .filter(key => String(key.from) === 'batch_id');
+    if (batchForeignKeys.length !== 1
+      || String(batchForeignKeys[0].table) !== 'fulfillment_batches'
+      || String(batchForeignKeys[0].to) !== 'id'
+      || String(batchForeignKeys[0].on_delete).toUpperCase() !== 'CASCADE') {
+      throw new Error('Migration 102 requires batch_id to reference fulfillment_batches(id) ON DELETE CASCADE');
+    }
+
+    const refreshedColumns = new Map(
+      db.prepare('PRAGMA table_info(delivery_assignments)').all()
+        .map(column => [String(column.name), String(column.type || '').toUpperCase()])
+    );
+    if (!refreshedColumns.has('proof_json')) {
+      db.exec('ALTER TABLE delivery_assignments ADD COLUMN proof_json TEXT');
+    } else if (refreshedColumns.get('proof_json') !== 'TEXT') {
+      throw new Error('Migration 102 found an incompatible delivery_assignments.proof_json column type');
+    }
+
+    const legacyActiveIndex = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+    ).get('idx_delivery_assignments_active_fulfillment');
+    const expectedLegacyActiveIndex = `
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_fulfillment
+        ON delivery_assignments(fulfillment_id)
+        WHERE status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `;
+    if (legacyActiveIndex
+      && normalizeMigrationIndexSql(legacyActiveIndex.sql) !== normalizeMigrationIndexSql(expectedLegacyActiveIndex)) {
+      throw new Error('Migration 102 found an incompatible legacy active assignment index definition');
+    }
+    db.exec('DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment');
+
+    ensureMigrationIndex(db, 'idx_delivery_assignments_active_parent', `
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_parent
+        ON delivery_assignments(fulfillment_id)
+        WHERE batch_id IS NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `);
+    ensureMigrationIndex(db, 'idx_delivery_assignments_active_batch', `
+      CREATE UNIQUE INDEX idx_delivery_assignments_active_batch
+        ON delivery_assignments(batch_id)
+        WHERE batch_id IS NOT NULL AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+    `);
+    ensureMigrationIndex(db, 'idx_delivery_assignments_batch', `
+      CREATE INDEX idx_delivery_assignments_batch
+        ON delivery_assignments(organization_id, batch_id, status, updated_at DESC)
+    `);
+
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)')
+      .run(102, String(appliedAt));
+    db.exec('COMMIT');
+    return true;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
+
 function runMigrations() {
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -4302,6 +4414,11 @@ if (!applied.includes(39)) {
         ON fulfillment_batch_commands (organization_id, server_order_id, created_at DESC);
     `);
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(101, nowIso());
+  }
+
+  // C2.3 — transactional, retry-safe extension of canonical Logistics assignment scope.
+  if (!applied.includes(102)) {
+    applyDeliveryAssignmentBatchMigration(db, nowIso());
   }
 
 }
@@ -12830,6 +12947,14 @@ export async function getOrderFulfillment(chatId, serverOrderId) {
 
 function fulfillmentBatchFromRow(row) {
   if (!row) return null;
+  const logisticsAssignment = db.prepare(`
+    SELECT id, courier_user_id, status, version, proof_json, updated_at
+    FROM delivery_assignments
+    WHERE batch_id = ? AND organization_id = ?
+    ORDER BY CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+      updated_at DESC, assigned_at DESC, id DESC
+    LIMIT 1
+  `).get(String(row.id), String(row.organization_id));
   return {
     id: String(row.id),
     fulfillmentId: String(row.fulfillment_id),
@@ -12840,6 +12965,14 @@ function fulfillmentBatchFromRow(row) {
     version: Number(row.version || 1),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    logisticsAssignment: logisticsAssignment ? {
+      assignmentId: String(logisticsAssignment.id),
+      courierUserId: String(logisticsAssignment.courier_user_id),
+      status: String(logisticsAssignment.status),
+      version: Number(logisticsAssignment.version || 1),
+      proof: parseJSON(logisticsAssignment.proof_json, null),
+      updatedAt: logisticsAssignment.updated_at,
+    } : null,
     lines: db.prepare(`
       SELECT * FROM fulfillment_batch_lines
       WHERE batch_id = ?
@@ -12979,7 +13112,7 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
         });
       }
       const existingAssignments = Number(db.prepare(
-        'SELECT COUNT(*) AS count FROM delivery_assignments WHERE fulfillment_id = ? AND organization_id = ?',
+        'SELECT COUNT(*) AS count FROM delivery_assignments WHERE fulfillment_id = ? AND organization_id = ? AND batch_id IS NULL',
       ).get(String(fulfillment.id), organizationId)?.count || 0);
       if (existingAssignments > 0) {
         throw Object.assign(new Error('A parent-level delivery assignment already exists for this Fulfillment'), {
@@ -13216,6 +13349,11 @@ export async function cancelFulfillmentBatch(chatId, serverOrderId, batchId, inp
     if (!batch) throw Object.assign(new Error('Fulfillment batch not found'), {
       statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
     });
+    const logisticsCommitment = Number(db.prepare('SELECT COUNT(*) AS count FROM delivery_assignments WHERE batch_id = ? AND organization_id = ?')
+      .get(String(batch.id), organizationId)?.count || 0);
+    if (logisticsCommitment > 0) throw Object.assign(new Error('A Fulfillment batch cannot be cancelled after Logistics has accepted responsibility'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_COMMITTED',
+    });
     const parent = db.prepare('SELECT status FROM fulfillments WHERE id = ? AND organization_id = ?')
       .get(String(batch.fulfillment_id), organizationId);
     if (String(parent?.status || '').toLowerCase() !== 'pending') {
@@ -13383,6 +13521,133 @@ export async function selectDeliveryCourier(chatId, organizationId, locationId) 
   return candidate;
 }
 
+
+function applyFulfillmentBatchInventoryConsequence(chatId, batch, orderJson, assignment, commandKey, actor = null) {
+  if (!db.isTransaction) throw Object.assign(new Error('Batch Inventory consequence requires the Logistics write transaction'), {
+    statusCode: 500, code: 'INVENTORY_TRANSACTION_CONTEXT_REQUIRED',
+  });
+  const orderLines = Array.isArray(orderJson?.items) ? orderJson.items : [];
+  const orderLinesById = new Map(orderLines.map(line => [String(line?.order_line_id || ''), line]));
+  const batchLines = db.prepare(`
+    SELECT * FROM fulfillment_batch_lines
+    WHERE batch_id = ? AND fulfillment_id = ? AND server_order_id = ? AND organization_id = ?
+    ORDER BY created_at, id
+  `).all(String(batch.id), String(batch.fulfillment_id), String(batch.server_order_id), String(batch.organization_id));
+  if (!batchLines.length) throw Object.assign(new Error('Fulfillment batch has no immutable allocation lines'), {
+    statusCode: 409, code: 'FULFILLMENT_BATCH_LINES_MISSING',
+  });
+  const movements = [];
+  const requiredByProduct = new Map();
+  for (const line of batchLines) {
+    const orderLine = orderLinesById.get(String(line.order_line_id));
+    if (!orderLine) throw Object.assign(new Error('Batch allocation no longer maps to its accepted Order line'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_ORDER_LINE_MISSING', orderLineId: line.order_line_id,
+    });
+    const priceTreatment = String(orderLine.price_treatment ?? orderLine.priceTreatment ?? 'CHARGEABLE').trim().toUpperCase();
+    const itemType = String(orderLine.catalog_item_type ?? '').trim().toLowerCase();
+    const productId = String(orderLine.product_id ?? orderLine.item_id ?? orderLine.itemId ?? '').trim();
+    if (priceTreatment === 'DISPLAY_ONLY' || !['CHARGEABLE', 'INCLUDED'].includes(priceTreatment)
+      || itemType !== 'product' || productId !== String(line.catalog_item_id)) {
+      throw Object.assign(new Error('Batch allocation no longer matches an accepted physical Product line'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_LINE_SNAPSHOT_MISMATCH', orderLineId: line.order_line_id,
+      });
+    }
+    const units = Number(line.allocated_quantity_units);
+    const precision = Number(line.quantity_precision);
+    if (!Number.isSafeInteger(units) || units <= 0 || !Number.isInteger(precision) || precision < 0 || precision > 6) {
+      throw Object.assign(new Error('Batch allocation quantity cannot be represented safely'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_UNSAFE', batchLineId: line.id,
+      });
+    }
+    const scale = 10 ** precision;
+    const whole = Math.floor(units / scale);
+    const fraction = precision ? String(units % scale).padStart(precision, '0') : '';
+    const quantityText = precision ? `${whole}.${fraction}` : String(whole);
+    const quantity = Number(quantityText);
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity.toFixed(precision) !== quantityText
+      || Math.round(quantity * scale) !== units) {
+      throw Object.assign(new Error('Batch allocation quantity failed exact decimal round-trip validation'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_PRECISION_UNSUPPORTED', batchLineId: line.id,
+      });
+    }
+    const catalogProduct = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?')
+      .get(String(chatId), productId);
+    if (!catalogProduct) throw Object.assign(new Error('Allocated Catalog Product no longer exists'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_CATALOG_PRODUCT_MISSING', productId,
+    });
+    const catalogPayload = parseJSON(catalogProduct.product_json, {});
+    const catalogUnit = String(catalogPayload.unit || '').trim();
+    const acceptedUnit = String(line.unit_code || orderLine.unit || '').trim();
+    if ((precision > 0 && (!catalogUnit || !acceptedUnit))
+      || (acceptedUnit && !catalogUnit)
+      || (acceptedUnit && catalogUnit && acceptedUnit.toLowerCase() !== catalogUnit.toLowerCase())) {
+      throw Object.assign(new Error('Accepted batch unit does not match the Catalog Product inventory unit'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_UNIT_MISMATCH', productId,
+        acceptedUnit: acceptedUnit || null, catalogUnit: catalogUnit || null,
+      });
+    }
+    const unitCode = catalogUnit || acceptedUnit;
+    const prior = requiredByProduct.get(productId);
+    if (prior && (prior.precision !== precision || prior.unitCode.toLowerCase() !== unitCode.toLowerCase())) {
+      throw Object.assign(new Error('Batch lines for one Product use inconsistent inventory units or precision'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_PRODUCT_PRECISION_MISMATCH', productId,
+      });
+    }
+    const totalUnits = (prior?.units || 0) + units;
+    if (!Number.isSafeInteger(totalUnits)) throw Object.assign(new Error('Aggregate batch Product quantity exceeds safe integer precision'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_UNSAFE', productId,
+    });
+    requiredByProduct.set(productId, { precision, unitCode, units: totalUnits });
+    movements.push({ line, productId, quantity, quantityText, unitCode });
+  }
+  const locationId = String(batch.location_id || '');
+  const location = db.prepare("SELECT id FROM locations WHERE id = ? AND organization_id = ? AND status = 'active'")
+    .get(locationId, String(batch.organization_id));
+  if (!location) throw Object.assign(new Error('Batch Inventory location is missing or inactive'), {
+    statusCode: 409, code: 'FULFILLMENT_BATCH_INVENTORY_LOCATION_INVALID',
+  });
+  for (const [productId, required] of requiredByProduct) {
+    const balance = Number(db.prepare(`
+      SELECT ROUND(COALESCE(SUM(quantity), 0), 6) AS quantity
+      FROM inventory_movements
+      WHERE organization_id = ? AND location_id = ? AND product_id = ?
+    `).get(String(batch.organization_id), locationId, productId)?.quantity || 0);
+    const scaledBalance = balance * (10 ** required.precision);
+    if (!Number.isFinite(balance) || !Number.isSafeInteger(Math.round(scaledBalance))
+      || Math.abs(scaledBalance - Math.round(scaledBalance)) > 1e-7) {
+      throw Object.assign(new Error('Inventory balance cannot be reconciled at the accepted Product precision'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_INVENTORY_PRECISION_UNSUPPORTED', productId,
+      });
+    }
+    if (Math.round(scaledBalance) < required.units) throw Object.assign(new Error('Insufficient available Inventory for this Fulfillment batch'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_INVENTORY_INSUFFICIENT',
+      productId, requiredQuantityUnits: required.units,
+      availableQuantityUnits: Math.round(scaledBalance), quantityPrecision: required.precision,
+    });
+  }
+  for (const item of movements) {
+    appendInventoryMovementInTransaction(String(chatId), String(batch.organization_id), {
+      eventId: `fulfillment-batch-sale:${batch.id}:${item.line.id}`,
+      productId: item.productId, quantity: -item.quantity, movementType: 'SALE',
+      locationId, referenceType: 'fulfillment_batch', referenceId: String(batch.id),
+      reason: 'Fulfillment batch delivered',
+      metadata: {
+        orderId: String(batch.server_order_id), fulfillmentId: String(batch.fulfillment_id),
+        batchId: String(batch.id), batchLineId: String(item.line.id),
+        orderLineId: String(item.line.order_line_id), logisticsAssignmentId: String(assignment.id),
+        logisticsCommandKey: String(commandKey), allocatedQuantity: item.quantityText,
+        quantityPrecision: Number(item.line.quantity_precision),
+        unitCode: item.unitCode || null,
+      },
+    }, actor);
+  }
+  return movements.map(item => ({
+    batchLineId: String(item.line.id), orderLineId: String(item.line.order_line_id),
+    productId: item.productId, quantity: item.quantityText,
+    eventId: `fulfillment-batch-sale:${batch.id}:${item.line.id}`,
+  }));
+}
+
 export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId, actor = null, input = {}) {
   ensureDatabase();
   const tenant = await getTenant(chatId);
@@ -13390,16 +13655,20 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
   const order = await getCoreFulfillmentOrder(String(chatId), String(serverOrderId));
   const organizationId = String(order.tenant_organization_id || '');
   if (organizationId !== String(tenant.organization_id)) throw Object.assign(new Error('Order organization mismatch'), { statusCode: 403 });
+  const batchId = String(input.batchId || input.batch_id || '').trim() || null;
   const requestedLocationId = input.locationId || input.location_id || null;
   const canonicalOrderLocationId = order.location_id ? String(order.location_id) : null;
   let locationId = canonicalOrderLocationId || requestedLocationId || actor?.locationId || null;
   const actorUserId = actor?.userId ? String(actor.userId) : null;
   let selectedCourierUserId = String(courierUserId || '').trim();
-  const key = String(input.assignmentKey || input.assignment_key || `courier:auto:${serverOrderId}`).trim();
+  const key = String(input.assignmentKey || input.assignment_key || (batchId
+    ? `courier:auto:${serverOrderId}:${batchId}`
+    : `courier:auto:${serverOrderId}`)).trim();
   let fulfillment = db.prepare('SELECT * FROM fulfillments WHERE server_order_id = ? AND organization_id = ?').get(String(serverOrderId), organizationId);
   if (!key) throw Object.assign(new Error('Assignment key is required'), { statusCode: 400 });
   let assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify({
     action: 'ASSIGN',
+    ...(batchId ? { batch_id: batchId } : {}),
     requested_courier_user_id: selectedCourierUserId || null,
   })).digest('hex');
   db.exec('BEGIN IMMEDIATE');
@@ -13416,9 +13685,43 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
     }
     const freshOrder = orderFromRow(freshOrderRow);
     const freshCanonicalLocationId = freshOrderRow.location_id ? String(freshOrderRow.location_id) : null;
-    locationId = freshCanonicalLocationId || requestedLocationId || actor?.locationId || null;
+    let batch = null;
+    if (batchId) {
+      batch = db.prepare(`
+        SELECT b.* FROM fulfillment_batches b
+        JOIN fulfillments f ON f.id = b.fulfillment_id AND f.organization_id = b.organization_id
+        JOIN orders o ON o.server_order_id = b.server_order_id AND o.chat_id = ?
+        WHERE b.id = ? AND b.server_order_id = ? AND b.organization_id = ?
+      `).get(String(chatId), batchId, String(serverOrderId), organizationId);
+      if (!batch) throw Object.assign(new Error('Fulfillment batch not found'), {
+        statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
+      });
+      if (String(batch.status) !== 'OPEN') throw Object.assign(new Error('Only an open Fulfillment batch can be assigned'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_NOT_OPEN',
+      });
+      if (!batch.location_id) throw Object.assign(new Error('Fulfillment batch requires a canonical Inventory location before Logistics assignment'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_LOCATION_REQUIRED',
+      });
+      if (freshCanonicalLocationId && String(batch.location_id || '') !== freshCanonicalLocationId) {
+        throw Object.assign(new Error('Batch location conflicts with the canonical Order location'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_LOCATION_MISMATCH',
+        });
+      }
+      if (requestedLocationId && String(requestedLocationId) !== String(batch.location_id || '')) {
+        throw Object.assign(new Error('Assignment location must match the Fulfillment batch location'), {
+          statusCode: 403, code: 'FULFILLMENT_BATCH_LOCATION_MISMATCH',
+        });
+      }
+      fulfillment = db.prepare('SELECT * FROM fulfillments WHERE id = ? AND organization_id = ?')
+        .get(String(batch.fulfillment_id), organizationId);
+      if (!fulfillment) throw Object.assign(new Error('Batch parent Fulfillment not found'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_PARENT_MISSING',
+      });
+    }
+    locationId = batch?.location_id || freshCanonicalLocationId || requestedLocationId || actor?.locationId || null;
     assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify({
       action: 'ASSIGN',
+      ...(batchId ? { batch_id: batchId } : {}),
       requested_courier_user_id: selectedCourierUserId || null,
     })).digest('hex');
 
@@ -13444,7 +13747,29 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
       return replay;
     }
 
-    const openBatchCount = Number(db.prepare(`
+    if (batchId) {
+      const activeBatchAssignment = db.prepare(`
+        SELECT id FROM delivery_assignments
+        WHERE batch_id = ? AND organization_id = ?
+          AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+        LIMIT 1
+      `).get(batchId, organizationId);
+      if (!activeBatchAssignment) {
+        const latestBatchAssignment = db.prepare(`
+          SELECT status FROM delivery_assignments
+          WHERE batch_id = ? AND organization_id = ?
+          ORDER BY updated_at DESC, assigned_at DESC, id DESC LIMIT 1
+        `).get(batchId, organizationId);
+        if (latestBatchAssignment?.status === 'DELIVERED') throw Object.assign(new Error('Fulfillment batch has already been delivered'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_ALREADY_DELIVERED',
+        });
+        if (latestBatchAssignment) throw Object.assign(new Error('A prior batch delivery exception must be resolved through Logistics reassignment'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_EXCEPTION_REASSIGN_REQUIRED',
+        });
+      }
+    }
+
+    const openBatchCount = batchId ? 0 : Number(db.prepare(`
       SELECT COUNT(*) AS count FROM fulfillment_batches
       WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
     `).get(String(serverOrderId), organizationId)?.count || 0);
@@ -13527,7 +13852,10 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
       );
       fulfillment = db.prepare('SELECT * FROM fulfillments WHERE id = ?').get(fulfillmentId);
     }
-    const existing = db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ?').get(fulfillment.id);
+    const existing = batchId
+      ? db.prepare(`SELECT * FROM delivery_assignments WHERE fulfillment_id = ? AND batch_id = ?
+          AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') ORDER BY updated_at DESC LIMIT 1`).get(fulfillment.id, batchId)
+      : db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ? AND batch_id IS NULL').get(fulfillment.id);
     if (existing) {
       if (existing.courier_user_id !== selectedCourierUserId) throw Object.assign(new Error('Delivery is already assigned to another courier'), { statusCode: 409, code: 'ASSIGNMENT_CONFLICT' });
       db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -13539,12 +13867,12 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
     const id = crypto.randomUUID();
     db.prepare(`
       INSERT INTO delivery_assignments
-        (id,fulfillment_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key)
-      VALUES (?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)
-    `).run(id, fulfillment.id, organizationId, locationId ? String(locationId) : null, selectedCourierUserId, key, actorUserId, now, now, key);
+        (id,fulfillment_id,batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key)
+      VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)
+    `).run(id, fulfillment.id, batchId, organizationId, locationId ? String(locationId) : null, selectedCourierUserId, key, actorUserId, now, now, key);
     const row = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(id);
     audit(String(chatId), 'delivery.assignment.created', 'delivery_assignment', id, {
-      orderId: String(serverOrderId), courierUserId: selectedCourierUserId, locationId: locationId ? String(locationId) : null,
+      orderId: String(serverOrderId), batchId: batchId || null, courierUserId: selectedCourierUserId, locationId: locationId ? String(locationId) : null,
     }, { organizationId, locationId: locationId ? String(locationId) : null, actorId: actorUserId });
     db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, key, String(serverOrderId), assignmentFingerprint, id, now);
@@ -13573,6 +13901,19 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
   ];
   const params = [organizationId];
 
+  if (filters.batchId || filters.batch_id) {
+    clauses.push('da.batch_id = ?');
+    clauses.push(`EXISTS (
+      SELECT 1 FROM fulfillment_batches scoped_batch
+      WHERE scoped_batch.id = da.batch_id
+        AND scoped_batch.fulfillment_id = da.fulfillment_id
+        AND scoped_batch.server_order_id = (SELECT server_order_id FROM fulfillments WHERE id = da.fulfillment_id)
+        AND scoped_batch.organization_id = da.organization_id
+    )`);
+    params.push(String(filters.batchId || filters.batch_id));
+  } else {
+    clauses.push('da.batch_id IS NULL');
+  }
   if (locationId) {
     const location = db.prepare('SELECT id FROM locations WHERE id = ? AND organization_id = ?').get(locationId, organizationId);
     if (!location) throw Object.assign(new Error('Location does not belong to this organization'), { statusCode: 403, code: 'LOCATION_SCOPE_DENIED' });
@@ -13627,7 +13968,7 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
   }
 
   return db.prepare(`
-    SELECT da.id, da.fulfillment_id, da.organization_id, da.location_id,
+    SELECT da.id, da.fulfillment_id, da.organization_id, da.location_id, da.batch_id,
            da.courier_user_id, u.display_name AS courier_name, da.status,
            da.assignment_key, da.assigned_by_user_id, da.assigned_at,
            da.updated_at, da.version, f.server_order_id,
@@ -13657,7 +13998,7 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
   }));
 }
 
-export async function getDeliveryAssignment(chatId, serverOrderId, actor = null) {
+export async function getDeliveryAssignment(chatId, serverOrderId, actor = null, options = {}) {
   ensureDatabase();
   const tenant = await getTenant(chatId);
   if (!tenant?.organization_id) return null;
@@ -13673,10 +14014,23 @@ export async function getDeliveryAssignment(chatId, serverOrderId, actor = null)
     JOIN fulfillments f ON f.id = da.fulfillment_id
     LEFT JOIN locations l ON l.id = da.location_id AND l.organization_id = da.organization_id
     WHERE f.server_order_id = ? AND da.organization_id = ?
-      AND da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
-    ORDER BY da.updated_at DESC
+      AND da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY','DELIVERED','CANCELLED','FAILED','REASSIGNED')
+      AND da.batch_id IS ?
+      AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM fulfillment_batches scoped_batch
+        WHERE scoped_batch.id = da.batch_id
+          AND scoped_batch.fulfillment_id = da.fulfillment_id
+          AND scoped_batch.server_order_id = f.server_order_id
+          AND scoped_batch.organization_id = da.organization_id
+      ))
+      AND (? = 1 OR da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY'))
+    ORDER BY CASE WHEN da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+      da.updated_at DESC, da.assigned_at DESC, da.id DESC
     LIMIT 1
-  `).get(String(serverOrderId), String(tenant.organization_id));
+  `).get(String(serverOrderId), String(tenant.organization_id),
+    String(options.batchId || options.batch_id || '') || null,
+    String(options.batchId || options.batch_id || '') || null,
+    options.includeTerminal === true ? 1 : 0);
   if (!row) return null;
   const isCourier = (Array.isArray(actor?.roles) && actor.roles.includes('logistics_courier'))
     || actor?.role === 'logistics_courier';
@@ -13719,7 +14073,7 @@ export async function getDeliveryAssignment(chatId, serverOrderId, actor = null)
   };
 }
 
-export async function assertCourierOwnsDelivery(chatId, serverOrderId, actor) {
+export async function assertCourierOwnsDelivery(chatId, serverOrderId, actor, options = {}) {
   ensureDatabase();
   const tenant = await getTenant(chatId);
   const actorUserId = String(actor?.userId || '').trim();
@@ -13736,7 +14090,7 @@ export async function assertCourierOwnsDelivery(chatId, serverOrderId, actor) {
   if (!memberships.length) {
     throw Object.assign(new Error('Active logistics courier role is required'), { statusCode: 403, code: 'COURIER_ROLE_REQUIRED' });
   }
-  const assignment = await getDeliveryAssignment(chatId, serverOrderId, actor);
+  const assignment = await getDeliveryAssignment(chatId, serverOrderId, actor, options);
   if (!assignment || String(assignment.courier_user_id) !== actorUserId) {
     throw Object.assign(new Error('Courier is not assigned to this delivery'), { statusCode: 403, code: 'COURIER_ASSIGNMENT_REQUIRED' });
   }
@@ -14531,6 +14885,8 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
   const organizationId = String(order.tenant_organization_id || '');
   if (organizationId !== String(tenant.organization_id)) throw Object.assign(new Error('Order organization mismatch'), { statusCode: 403 });
   const normalizedAction = String(action || '').trim().toUpperCase();
+  const batchId = String(input.batchId || input.batch_id || '').trim() || null;
+  const expectedVersion = Number(input.expectedVersion ?? input.expected_version);
   const targetCourierId = String(input.courierUserId || input.courier_user_id || '').trim();
   const exceptionReason = String(input.reason || input.exceptionReason || input.exception_reason || '').trim().slice(0, 500);
   const commandKey = String(input.idempotencyKey || input.idempotency_key || '').trim();
@@ -14540,10 +14896,16 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
   // would make a committed retry depend on stale pre-transaction order data.
   const commandFingerprint = crypto.createHash('sha256').update(JSON.stringify({
     action: normalizedAction,
+    ...(batchId ? { batch_id: batchId, expected_version: expectedVersion } : {}),
     target_courier_id: targetCourierId || null,
     reason: exceptionReason || null,
     proof: input.proof === undefined ? null : input.proof,
   })).digest('hex');
+  if (batchId && (!Number.isInteger(expectedVersion) || expectedVersion < 1)) {
+    throw Object.assign(new Error('A positive expected assignment version is required for batch transitions'), {
+      statusCode: 400, code: 'DELIVERY_ASSIGNMENT_VERSION_REQUIRED',
+    });
+  }
   if (normalizedAction === 'REASSIGN_EXCEPTION') {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -14560,7 +14922,20 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
           statusCode: 409, code: 'ORDER_ORGANIZATION_MISMATCH',
         });
       }
-      const canonicalLocationId = freshOrderRow.location_id ? String(freshOrderRow.location_id) : null;
+      const batch = batchId ? db.prepare(`
+         SELECT b.* FROM fulfillment_batches b
+         JOIN fulfillments f ON f.id = b.fulfillment_id AND f.organization_id = b.organization_id
+         JOIN orders o ON o.server_order_id = b.server_order_id AND o.chat_id = ?
+         WHERE b.id = ? AND b.server_order_id = ? AND b.organization_id = ?
+       `).get(String(chatId), batchId, String(serverOrderId), organizationId) : null;
+       if (batchId && !batch) throw Object.assign(new Error('Fulfillment batch not found'), {
+         statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
+       });
+       if (batchId && (String(batch.status) !== 'OPEN' || !batch.location_id)) throw Object.assign(new Error('Fulfillment batch is not ready for reassignment'), {
+         statusCode: 409, code: 'FULFILLMENT_BATCH_NOT_OPEN',
+       });
+       const canonicalLocationId = batch?.location_id ? String(batch.location_id)
+         : (freshOrderRow.location_id ? String(freshOrderRow.location_id) : null);
       // Replay an already-committed command before checking mutable courier
       // membership. A role revoked after the original success must not turn a
       // safe retry into a different outcome. Tenant/order scope and fingerprint
@@ -14602,8 +14977,15 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       if (!freshCourierGrants.length) throw Object.assign(new Error('Target courier does not have an active logistics courier role'), {
         statusCode: 403, code: 'COURIER_ROLE_REQUIRED',
       });
-      const exception = db.prepare(`SELECT da.* FROM delivery_assignments da JOIN fulfillments f ON f.id = da.fulfillment_id WHERE f.server_order_id = ? AND da.organization_id = ? AND da.status IN ('CANCELLED','FAILED') ORDER BY da.updated_at DESC LIMIT 1`).get(String(serverOrderId), organizationId);
+      const exception = db.prepare(`SELECT da.* FROM delivery_assignments da JOIN fulfillments f ON f.id = da.fulfillment_id WHERE f.server_order_id = ? AND da.organization_id = ? AND da.batch_id IS ? AND da.status IN ('CANCELLED','FAILED') ORDER BY da.updated_at DESC LIMIT 1`).get(String(serverOrderId), organizationId, batchId);
       if (!exception) throw Object.assign(new Error('No unresolved delivery exception exists'), { statusCode: 409, code: 'EXCEPTION_NOT_FOUND' });
+      if (batchId && (String(exception.fulfillment_id) !== String(batch.fulfillment_id)
+        || String(exception.organization_id) !== String(batch.organization_id))) throw Object.assign(new Error('Delivery exception does not belong to the requested batch parent and tenant'), {
+        statusCode: 409, code: 'DELIVERY_ASSIGNMENT_BATCH_MISMATCH',
+      });
+      if (batchId && Number(exception.version) !== expectedVersion) throw Object.assign(new Error('Delivery assignment version is stale'), {
+        statusCode: 409, code: 'DELIVERY_ASSIGNMENT_VERSION_CONFLICT', currentVersion: Number(exception.version),
+      });
       const exceptionFulfillment = db.prepare('SELECT location_id FROM fulfillments WHERE id = ? AND organization_id = ?').get(exception.fulfillment_id, organizationId);
       if (canonicalLocationId && (String(exception.location_id || '') !== canonicalLocationId || String(exceptionFulfillment?.location_id || '') !== canonicalLocationId)) {
         throw Object.assign(new Error('Delivery exception location does not match the canonical order location'), { statusCode: 409, code: 'DELIVERY_ASSIGNMENT_LOCATION_MISMATCH' });
@@ -14618,9 +15000,9 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       db.prepare('UPDATE delivery_assignments SET status = \'REASSIGNED\', last_command_key = ?, updated_at = ?, version = version + 1 WHERE id = ?').run(commandKey, now, exception.id);
       const assignmentKey = String(input.assignmentKey || input.assignment_key || ('exception-reassign:' + serverOrderId + ':' + targetCourierId + ':' + commandKey)).trim();
       const newId = crypto.randomUUID();
-      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(newId, exception.fulfillment_id, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
+      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(newId, exception.fulfillment_id, batchId, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
       const result = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(newId);
-      audit(String(chatId), 'delivery.assignment.exception_resolved', 'delivery_assignment', newId, { orderId: String(serverOrderId), previousAssignmentId: exception.id, previousStatus: exception.status, previousCourierUserId: String(exception.courier_user_id), courierUserId: targetCourierId, commandKey, resolutionReason: exceptionReason }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      audit(String(chatId), 'delivery.assignment.exception_resolved', 'delivery_assignment', newId, { orderId: String(serverOrderId), batchId: batchId || null, previousAssignmentId: exception.id, previousStatus: exception.status, previousCourierUserId: String(exception.courier_user_id), courierUserId: targetCourierId, commandKey, resolutionReason: exceptionReason }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
       db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, newId, now);
       db.exec('COMMIT');
@@ -14651,7 +15033,20 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
         statusCode: 409, code: 'ORDER_ORGANIZATION_MISMATCH',
       });
     }
-    const canonicalLocationId = freshOrderRow.location_id ? String(freshOrderRow.location_id) : null;
+    const batch = batchId ? db.prepare(`
+      SELECT b.* FROM fulfillment_batches b
+      JOIN fulfillments f ON f.id = b.fulfillment_id AND f.organization_id = b.organization_id
+      JOIN orders o ON o.server_order_id = b.server_order_id AND o.chat_id = ?
+      WHERE b.id = ? AND b.server_order_id = ? AND b.organization_id = ?
+    `).get(String(chatId), batchId, String(serverOrderId), organizationId) : null;
+    if (batchId && !batch) throw Object.assign(new Error('Fulfillment batch not found'), {
+      statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
+    });
+    if (batchId && String(batch.status) !== 'OPEN') throw Object.assign(new Error('Only an open Fulfillment batch can transition'), {
+      statusCode: 409, code: 'FULFILLMENT_BATCH_NOT_OPEN',
+    });
+    const canonicalLocationId = batch?.location_id ? String(batch.location_id)
+      : (freshOrderRow.location_id ? String(freshOrderRow.location_id) : null);
     const existingCommand = db.prepare(`
     SELECT * FROM delivery_assignment_commands
     WHERE organization_id = ? AND command_key = ?
@@ -14677,8 +15072,16 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
     if (normalizedAction === 'DELIVERED' && proofInput !== undefined && typeof proofInput !== 'string' && (typeof proofInput !== 'object' || proofInput === null)) {
       throw Object.assign(new Error('Delivery proof must be a non-empty string or a proof object'), { statusCode: 400, code: 'DELIVERY_PROOF_INVALID' });
     }
-    const active = db.prepare(`SELECT da.* FROM delivery_assignments da JOIN fulfillments f ON f.id = da.fulfillment_id WHERE f.server_order_id = ? AND da.organization_id = ? AND da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') ORDER BY da.updated_at DESC LIMIT 1`).get(String(serverOrderId), organizationId);
-    if (!active) throw Object.assign(new Error('No active courier assignment exists'), { statusCode: 409, code: 'ASSIGNMENT_REQUIRED' });
+    const active = db.prepare(`SELECT da.* FROM delivery_assignments da JOIN fulfillments f ON f.id = da.fulfillment_id WHERE f.server_order_id = ? AND da.organization_id = ? AND da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') AND da.batch_id IS ? ORDER BY da.updated_at DESC LIMIT 1`).get(String(serverOrderId), organizationId, batchId);
+    if (!active) throw Object.assign(new Error('No active courier assignment exists for this delivery scope'), { statusCode: 409, code: 'ASSIGNMENT_REQUIRED' });
+    if (batchId && Number(active.version) !== expectedVersion) throw Object.assign(new Error('Delivery assignment version is stale'), {
+      statusCode: 409, code: 'DELIVERY_ASSIGNMENT_VERSION_CONFLICT', currentVersion: Number(active.version),
+    });
+    if (batchId && (String(active.batch_id || '') !== batchId
+      || String(active.fulfillment_id || '') !== String(batch.fulfillment_id)
+      || String(active.organization_id || '') !== String(batch.organization_id))) throw Object.assign(new Error('Assignment batch scope mismatch'), {
+      statusCode: 409, code: 'DELIVERY_ASSIGNMENT_BATCH_MISMATCH',
+    });
     // Courier ownership is revalidated under the same write lock as the
     // lifecycle mutation. The HTTP handler performs an earlier authorization
     // check, but that check alone is vulnerable to assignment/role changes
@@ -14727,14 +15130,17 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
     if (canonicalLocationId && !db.prepare('SELECT id FROM locations WHERE id = ? AND organization_id = ?').get(canonicalLocationId, organizationId)) {
       throw Object.assign(new Error('Canonical order location is outside the organization scope'), { statusCode: 409, code: 'LOCATION_SCOPE_DENIED' });
     }
-    const fulfillmentTarget = normalizedAction === 'OUT_FOR_DELIVERY' ? 'out_for_delivery' : normalizedAction === 'DELIVERED' ? 'delivered' : null;
+    const fulfillmentTarget = !batchId
+      ? (normalizedAction === 'OUT_FOR_DELIVERY' ? 'out_for_delivery' : normalizedAction === 'DELIVERED' ? 'delivered' : null)
+      : null;
     const legacyOrderProof = orderFromRow(freshOrderRow).fulfillment_proof ?? null;
     const canonicalFulfillmentProof = fulfillment.proof_json
       ? parseJSON(fulfillment.proof_json, fulfillment.proof_json)
       : null;
     // Proof may be supplied on any lifecycle transition. Once captured in
     // either the fulfillment row or legacy order metadata, it cannot be replaced.
-    const existingProofForImmutability = canonicalFulfillmentProof ?? legacyOrderProof;
+    const batchProof = batchId && active.proof_json ? parseJSON(active.proof_json, active.proof_json) : null;
+    const existingProofForImmutability = batchId ? batchProof : (canonicalFulfillmentProof ?? legacyOrderProof);
     if (existingProofForImmutability != null && proofInput !== undefined
       && JSON.stringify(existingProofForImmutability) !== JSON.stringify(proofInput)) {
       throw Object.assign(new Error('Delivery proof cannot be changed after capture'), {
@@ -14743,9 +15149,9 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
     }
     // Legacy order metadata may inform the immutable comparison above, but it
     // does not silently satisfy a fresh courier completion command.
-    const existingProof = canonicalFulfillmentProof;
+    const existingProof = batchId ? batchProof : canonicalFulfillmentProof;
     const effectiveProof = normalizedAction === 'DELIVERED'
-      ? resolveDeliveryProof(existingProof || (proofInput !== undefined ? legacyOrderProof : null), proofInput)
+      ? resolveDeliveryProof(existingProof || (!batchId && proofInput !== undefined ? legacyOrderProof : null), proofInput)
       : proofInput;
     if (normalizedAction === 'DELIVERED') {
       if (effectiveProof == null || (typeof effectiveProof === 'string' && !effectiveProof.trim())) {
@@ -14768,21 +15174,40 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       if (!CORE_FULFILLMENT_TRANSITIONS.delivery[currentFulfillment]?.has(fulfillmentTarget)) throw Object.assign(new Error('Cannot move fulfillment from ' + currentFulfillment + ' to ' + fulfillmentTarget), { statusCode: 409, code: 'INVALID_FULFILLMENT_TRANSITION' });
       db.prepare(`UPDATE fulfillments SET status = ?, last_command_key = ?, updated_by_user_id = ?, updated_at = ?, version = version + 1, proof_json = CASE WHEN ? IS NULL THEN proof_json ELSE ? END WHERE id = ?`).run(fulfillmentTarget, commandKey, actor?.userId || null, now, effectiveProof == null ? null : json(effectiveProof), effectiveProof == null ? null : json(effectiveProof), fulfillment.id);
     }
-    db.prepare('UPDATE delivery_assignments SET status = ?, last_command_key = ?, updated_at = ?, version = version + 1 WHERE id = ?').run(normalizedAction, commandKey, now, active.id);
+    if (batchId) {
+      db.prepare('UPDATE delivery_assignments SET status = ?, proof_json = CASE WHEN ? IS NULL THEN proof_json ELSE ? END, last_command_key = ?, updated_at = ?, version = version + 1 WHERE id = ?')
+        .run(normalizedAction, effectiveProof == null ? null : json(effectiveProof), effectiveProof == null ? null : json(effectiveProof), commandKey, now, active.id);
+    } else {
+      db.prepare('UPDATE delivery_assignments SET status = ?, last_command_key = ?, updated_at = ?, version = version + 1 WHERE id = ?')
+        .run(normalizedAction, commandKey, now, active.id);
+    }
 
     let result = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(active.id);
     if (normalizedAction === 'REASSIGNED') {
       const locationId = canonicalLocationId || active.location_id || order.location_id || null;
       const assignmentKey = String(input.assignmentKey || input.assignment_key || ('reassign:' + serverOrderId + ':' + targetCourierId + ':' + commandKey)).trim();
-      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(crypto.randomUUID(), active.fulfillment_id, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
-      result = db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ? AND status = \'ASSIGNED\' ORDER BY updated_at DESC LIMIT 1').get(active.fulfillment_id);
-      audit(String(chatId), 'delivery.assignment.reassigned', 'delivery_assignment', result.id, { orderId: String(serverOrderId), previousCourierUserId: String(active.courier_user_id), courierUserId: targetCourierId, commandKey }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(crypto.randomUUID(), active.fulfillment_id, batchId, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
+      result = db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ? AND batch_id IS ? AND status = \'ASSIGNED\' ORDER BY updated_at DESC LIMIT 1').get(active.fulfillment_id, batchId);
+      audit(String(chatId), 'delivery.assignment.reassigned', 'delivery_assignment', result.id, { orderId: String(serverOrderId), batchId: batchId || null, previousCourierUserId: String(active.courier_user_id), courierUserId: targetCourierId, commandKey }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
     } else if (normalizedAction === 'DELIVERED') {
-      const updatedFulfillment = db.prepare('SELECT * FROM fulfillments WHERE id = ?').get(fulfillment.id);
-      const inventoryMovements = applyCoreFulfillmentInventoryConsequence(String(chatId), updatedFulfillment, orderFromRow(freshOrderRow), actor, isCanonicalMarketplaceOrderRow(freshOrderRow));
-      audit(String(chatId), 'delivery.assignment.delivered', 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, proofAttached: true, inventoryMovementIds: inventoryMovements.map(item => item.id) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      if (batchId) {
+        const freshBatch = db.prepare("SELECT * FROM fulfillment_batches WHERE id = ? AND server_order_id = ? AND organization_id = ? AND status = 'OPEN'")
+          .get(batchId, String(serverOrderId), organizationId);
+        if (!freshBatch) throw Object.assign(new Error('Fulfillment batch is not available for delivery completion'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_NOT_OPEN',
+        });
+        const inventoryMovements = applyFulfillmentBatchInventoryConsequence(String(chatId), freshBatch, orderFromRow(freshOrderRow), active, commandKey, actor);
+        audit(String(chatId), 'delivery.assignment.batch_delivered', 'delivery_assignment', active.id, {
+          orderId: String(serverOrderId), batchId, from: current, to: normalizedAction, commandKey,
+          proofAttached: true, inventoryMovements,
+        }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      } else {
+        const updatedFulfillment = db.prepare('SELECT * FROM fulfillments WHERE id = ?').get(fulfillment.id);
+        const inventoryMovements = applyCoreFulfillmentInventoryConsequence(String(chatId), updatedFulfillment, orderFromRow(freshOrderRow), actor, isCanonicalMarketplaceOrderRow(freshOrderRow));
+        audit(String(chatId), 'delivery.assignment.delivered', 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, proofAttached: true, inventoryMovementIds: inventoryMovements.map(item => item.id) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      }
     } else {
-      audit(String(chatId), 'delivery.assignment.' + normalizedAction.toLowerCase(), 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, ...(exceptionReason ? { exceptionReason } : {}) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      audit(String(chatId), 'delivery.assignment.' + normalizedAction.toLowerCase(), 'delivery_assignment', active.id, { orderId: String(serverOrderId), batchId: batchId || null, from: current, to: normalizedAction, commandKey, ...(exceptionReason ? { exceptionReason } : {}) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
     }
     db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, result.id, now);
@@ -14972,7 +15397,7 @@ export async function transitionOrderFulfillment(chatId, serverOrderId, nextStat
     if (type === 'delivery' && ['out_for_delivery', 'delivered'].includes(target)) {
       const activeAssignment = db.prepare(`
         SELECT id, status FROM delivery_assignments
-        WHERE fulfillment_id = ? AND organization_id = ?
+        WHERE fulfillment_id = ? AND organization_id = ? AND batch_id IS NULL
           AND status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
         ORDER BY updated_at DESC LIMIT 1
       `).get(row.id, organizationId);
