@@ -187,13 +187,13 @@ try {
   assert.equal(retryAccepted.dirty, true, 'accepted replay remains pending until a separately initiated sync');
   assert.equal(retryJourney.postCount, 2, 'accepting reconciliation must not silently resubmit the Catalog');
 
-  // A separate Inventory conflict must remain blocked by the Catalog dialog.
+  // Inventory conflicts require a fresh, correctly scoped Inventory response.
   await page.evaluate(async () => {
     const state = await import('/src/state.js');
-    const storage = await import('/src/storage/json.js');
     const reconciliationStorage = await import('/src/products/catalog-reconciliation-storage.js');
     const ui = await import('/src/products/catalog-reconciliation-ui.js');
     const tenantId = 'browser-reconcile-tenant-a';
+    state.setConfig({ ...state.config, chatId: tenantId, organizationId: 'org-a', locationId: 'location-a', sessionToken: 'session-a', syncUrl: 'http://inventory.test' });
     const base = [{ id: 'p-1', name: 'Coffee', category: 'Beans', price: 100, stock: 10 }];
     const local = [{ ...base[0], stock: 8 }];
     const remote = [{ ...base[0], stock: 9 }];
@@ -201,11 +201,85 @@ try {
     await reconciliationStorage.persistAcceptedCatalogBase(tenantId, base, 5);
     await reconciliationStorage.captureCatalogConflict(tenantId, local, remote, 6);
     await ui.openCatalogReconciliationForTenant(tenantId);
+    window.inventoryPostCount = 0;
+    window.fetch = async (url, options = {}) => {
+      if (options.method === 'POST') window.inventoryPostCount += 1;
+      return new Response(JSON.stringify({ balances: [{ productId: 'p-1', locationId: 'location-a', quantity: 7 }] }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    };
   });
   await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).waitFor({ state: 'visible' });
-  await page.getByText(/Inventory-managed value: this requires an Inventory-authority refresh/).waitFor();
+  await page.getByText(/Inventory-managed value\. Refresh the active business and location/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
-    'Catalog must not resolve Inventory-authority stock conflicts');
+    'Catalog must not resolve Inventory-authority stock conflicts before refresh');
+  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByText(/Inventory refresh confirmed for this business and location/).waitFor();
+  assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), false,
+    'a fresh scoped Inventory response enables explicit acceptance of the server Catalog revision');
+  await page.getByRole('button', { name: 'Apply resolved changes' }).click();
+  const inventoryAccepted = await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const catalog = await import('/src/products/catalog.js');
+    return { stock: state.products[0].stock, dirty: catalog.isCatalogDirty(), postCount: window.inventoryPostCount };
+  });
+  assert.equal(inventoryAccepted.stock, 9, 'Catalog accepts the current server Catalog compatibility projection');
+  assert.equal(inventoryAccepted.dirty, true, 'Inventory refresh does not sync or clear pending Catalog work');
+  assert.equal(inventoryAccepted.postCount, 0, 'Inventory refresh must not issue a Catalog write');
+
+  // Failed and malformed refreshes cannot authorize resolution.
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/products/catalog-reconciliation-storage.js');
+    const ui = await import('/src/products/catalog-reconciliation-ui.js');
+    const tenantId = 'browser-reconcile-tenant-a';
+    const base = [{ id: 'p-1', name: 'Coffee', price: 100, stock: 9 }];
+    state.setProducts([{ ...base[0], stock: 8 }]);
+    await storage.persistAcceptedCatalogBase(tenantId, base, 6);
+    await storage.captureCatalogConflict(tenantId, [{ ...base[0], stock: 8 }], [{ ...base[0], stock: 10 }], 7);
+    await ui.openCatalogReconciliationForTenant(tenantId);
+    window.fetch = async () => new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 });
+  });
+  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByText(/did not confirm a fresh balance response/).waitFor();
+  assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
+    'failed Inventory refresh must keep Catalog reconciliation blocked');
+  await page.evaluate(() => {
+    window.fetch = async () => new Response(JSON.stringify({ balances: 'malformed' }), { status: 200 });
+  });
+  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByText(/did not confirm a fresh balance response/).waitFor();
+  assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
+    'malformed Inventory response must not be treated as fresh');
+
+  // A late response after a tenant switch must not authorize the old tenant.
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/products/catalog-reconciliation-storage.js');
+    const ui = await import('/src/products/catalog-reconciliation-ui.js');
+    const tenantId = 'browser-reconcile-tenant-a';
+    const base = [{ id: 'p-1', name: 'Coffee', price: 100, stock: 9 }];
+    const local = [{ ...base[0], stock: 8 }];
+    state.setConfig({ ...state.config, chatId: tenantId, organizationId: 'org-a', locationId: 'location-a', sessionToken: 'session-a', syncUrl: 'http://inventory.test' });
+    state.setProducts(local);
+    await storage.persistAcceptedCatalogBase(tenantId, base, 7);
+    await storage.captureCatalogConflict(tenantId, local, [{ ...base[0], stock: 11 }], 8);
+    await ui.openCatalogReconciliationForTenant(tenantId);
+    window.resolveInventoryRefresh = null;
+    window.fetch = async () => new Promise(resolve => { window.resolveInventoryRefresh = resolve; });
+  });
+  await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByText('Refreshing Inventory balances…').waitFor();
+  await page.evaluate(() => {
+    const statePromise = import('/src/state.js');
+    statePromise.then(state => state.setConfig({ ...state.config, chatId: 'browser-reconcile-tenant-b', organizationId: 'org-b', locationId: 'location-b', sessionToken: 'session-b' }));
+    window.resolveInventoryRefresh?.(new Response(JSON.stringify({ balances: [{ productId: 'p-1', locationId: 'location-a', quantity: 12 }] }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+  });
+  await page.getByText(/Business, location or session changed during refresh/).waitFor();
+  assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
+    'a late response from a prior tenant must not authorize reconciliation');
 
   const isolation = await page.evaluate(async () => {
     const state = await import('/src/state.js');
