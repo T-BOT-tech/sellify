@@ -15,7 +15,7 @@ import {
   nextFulfillmentStatus, isFulfillmentFinal, fulfillmentStatusLabel, canonicalDeliveryAssignment,
   refreshDeliveryAssignments, refreshFulfillmentBatches, transitionDeliveryAssignmentForOrder,
   assignDeliveryCourierForOrder, transitionDeliveryAssignmentForBatch, assignDeliveryCourierForBatch,
-  getDeliveryAssignmentCommandState, listLogisticsStaff
+  getDeliveryAssignmentCommandState, dismissDeliveryAssignmentCommandFailure, listLogisticsStaff
 } from './fulfillment.js';
 // Phase 8 fix (see modularization plan §5, Phase 8): these used to come
 // from '../main.js', which only re-exported them from their real owning
@@ -264,6 +264,9 @@ function renderFulfillmentBatchCard(batch, workspaceRole, courierId) {
       : syncStatus === 'failed'
         ? `Sync failed: ${escapeHtml(batch.syncError || 'Refresh and resolve before retrying')}`
         : '';
+  const syncDismiss = syncStatus === 'failed' && batch.syncCommandId
+    ? `<button type="button" class="btn-secondary delivery-sync-dismiss-btn" data-command-id="${escapeAttr(batch.syncCommandId)}">Dismiss failure notice</button>`
+    : '';
   const dispatchControls = canDispatch && status !== 'DELIVERED' && !syncPending
     ? `<div class="logistics-meta" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         <select class="delivery-courier-select" data-order-id="${escapeAttr(batch.serverOrderId)}" data-batch-id="${escapeAttr(batch.id)}"><option value="">Choose courier…</option></select>
@@ -294,6 +297,7 @@ function renderFulfillmentBatchCard(batch, workspaceRole, courierId) {
       ${batch.trackingReference ? `<div class="logistics-meta">Tracking: ${escapeHtml(batch.trackingReference)}</div>` : ''}
       ${proofLabel ? `<div class="logistics-meta">Proof: ${escapeHtml(proofLabel)}</div>` : ''}
       ${syncLabel ? `<div class="logistics-meta" role="status">${syncLabel}</div>` : ''}
+      ${syncDismiss}
       ${dispatchControls}
       ${courierControls}
     </article>`;
@@ -367,7 +371,7 @@ export function renderLogistics() {
     const syncLine = commandState?.syncStatus === 'queued'
       ? `<div class="logistics-meta" role="status">Queued locally — ${escapeHtml(commandState.syncTarget || 'delivery action')} not yet accepted by server</div>`
       : commandState?.syncStatus === 'failed'
-        ? `<div class="logistics-meta" role="status">Sync failed: ${escapeHtml(commandState.syncError || 'Refresh and resolve before retrying')}</div>`
+        ? `<div class="logistics-meta" role="status">Sync failed: ${escapeHtml(commandState.syncError || 'Refresh and resolve before retrying')} <button type="button" class="btn-secondary delivery-sync-dismiss-btn" data-command-id="${escapeAttr(commandState.syncCommandId)}">Dismiss failure notice</button></div>`
         : '';
     const authRoles = new Set([
       ...(Array.isArray(config.authRoles) ? config.authRoles : []),
@@ -550,9 +554,15 @@ export function renderLogistics() {
   if (list.dataset.deliveryHandlersBound !== '1') {
     list.dataset.deliveryHandlersBound = '1';
     list.addEventListener('click', async (event) => {
+      const dismissBtn = event.target.closest('.delivery-sync-dismiss-btn');
       const assignBtn = event.target.closest('.delivery-assign-btn');
       const actionBtn = event.target.closest('.delivery-action-btn');
       try {
+        if (dismissBtn) {
+          dismissDeliveryAssignmentCommandFailure(dismissBtn.dataset.commandId);
+          renderLogistics();
+          return;
+        }
         if (assignBtn) {
           assignBtn.disabled = true;
           const batchId = assignBtn.dataset.batchId || '';
