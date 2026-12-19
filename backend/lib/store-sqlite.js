@@ -12865,6 +12865,12 @@ export async function getOrderFulfillment(chatId, serverOrderId) {
 
 function fulfillmentBatchFromRow(row) {
   if (!row) return null;
+  const latestAssignment = db.prepare(`
+    SELECT * FROM delivery_assignments
+    WHERE fulfillment_batch_id = ?
+    ORDER BY updated_at DESC, assigned_at DESC, id DESC
+    LIMIT 1
+  `).get(String(row.id));
   return {
     id: String(row.id),
     fulfillmentId: String(row.fulfillment_id),
@@ -12873,6 +12879,19 @@ function fulfillmentBatchFromRow(row) {
     locationId: row.location_id == null ? null : String(row.location_id),
     status: String(row.status),
     version: Number(row.version || 1),
+    destination: parseJSON(row.destination_json, null),
+    scheduledAt: row.scheduled_at || null,
+    trackingReference: row.tracking_reference || null,
+    proof: parseJSON(row.proof_json, null),
+    executionStatus: latestAssignment ? String(latestAssignment.status) : 'PENDING',
+    latestAssignment: latestAssignment ? {
+      id: String(latestAssignment.id),
+      courierUserId: String(latestAssignment.courier_user_id),
+      status: String(latestAssignment.status),
+      version: Number(latestAssignment.version || 1),
+      assignedAt: latestAssignment.assigned_at,
+      updatedAt: latestAssignment.updated_at,
+    } : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lines: db.prepare(`
@@ -12932,6 +12951,9 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
     action: 'CREATE_BATCH',
     location_id: input.locationId ?? input.location_id ?? null,
     fulfillment_type: input.fulfillmentType ?? input.fulfillment_type ?? null,
+    destination: input.destination ?? null,
+    scheduled_at: input.scheduledAt ?? input.scheduled_at ?? null,
+    tracking_reference: input.trackingReference ?? input.tracking_reference ?? null,
     allocations: normalizedAllocations,
   })).digest('hex');
   const actorUserId = actor?.userId && db.prepare('SELECT id FROM users WHERE id = ?').get(String(actor.userId))
@@ -13151,13 +13173,19 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
 
     const now = nowIso();
     const batchId = crypto.randomUUID();
+    const destination = input.destination ?? (fulfillmentType === 'delivery'
+      ? freshOrderJson.delivery_address : freshOrderJson.pickup_location) ?? null;
+    const scheduledAt = input.scheduledAt || input.scheduled_at || freshOrderJson.scheduled_time || null;
+    const trackingReference = input.trackingReference || input.tracking_reference || null;
     db.prepare(`
       INSERT INTO fulfillment_batches
         (id, fulfillment_id, server_order_id, organization_id, location_id, status, version,
-         created_by_user_id, updated_by_user_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'OPEN', 1, ?, ?, ?, ?)
+         created_by_user_id, updated_by_user_id, created_at, updated_at,
+         destination_json, scheduled_at, tracking_reference, proof_json)
+      VALUES (?, ?, ?, ?, ?, 'OPEN', 1, ?, ?, ?, ?, ?, ?, ?, NULL)
     `).run(batchId, String(fulfillment.id), String(serverOrderId), organizationId,
-      locationId ? String(locationId) : null, actorUserId, actorUserId, now, now);
+      locationId ? String(locationId) : null, actorUserId, actorUserId, now, now,
+      json(destination), scheduledAt, trackingReference);
     const insertLine = db.prepare(`
       INSERT INTO fulfillment_batch_lines
         (id, batch_id, fulfillment_id, server_order_id, organization_id, order_line_id,
