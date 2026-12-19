@@ -240,7 +240,7 @@ export async function flushCommandOutbox(commandType = '') {
       persist();
       processed += 1;
     } catch (error) {
-      const retryable = !error.status || error.status >= 500;
+      const retryable = !error.status || error.status === 408 || error.status === 429 || error.status >= 500;
       setOutboxEvents(outboxEvents.map(event => event.eventId === command.eventId ? {
         ...event,
         status: retryable ? 'pending' : 'failed',
