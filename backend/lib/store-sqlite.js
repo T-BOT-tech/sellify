@@ -12795,6 +12795,101 @@ function fulfillmentFromRow(row) {
   };
 }
 
+function fulfillmentBatchLineFromRow(row) {
+  const scale = Math.max(1, Number(row.quantity_scale || 1));
+  const allocatedScaled = Number(row.quantity_allocated_scaled || 0);
+  const fulfilledScaled = Number(row.quantity_fulfilled_scaled || 0);
+  const allocated = allocatedScaled / scale;
+  const fulfilled = fulfilledScaled / scale;
+  return {
+    id: row.id,
+    batchId: row.batch_id,
+    organizationId: row.organization_id,
+    orderLineId: row.order_line_id,
+    catalogItemId: row.catalog_item_id,
+    catalogItemType: row.catalog_item_type,
+    priceTreatment: row.price_treatment,
+    quantityAllocated: allocated,
+    quantityFulfilled: fulfilled,
+    quantityRemaining: Math.max(0, allocated - fulfilled),
+    quantityScale: scale,
+    quantityPrecision: Number(row.quantity_precision || 0),
+    unit: row.unit || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function fulfillmentBatchFromRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    fulfillmentId: row.fulfillment_id,
+    organizationId: row.organization_id,
+    batchNumber: Number(row.batch_number),
+    fulfillmentType: row.fulfillment_type,
+    locationId: row.location_id,
+    status: row.status,
+    destination: parseJSON(row.destination_json, null),
+    scheduledAt: row.scheduled_at || null,
+    trackingReference: row.tracking_reference || null,
+    proof: parseJSON(row.proof_json, null),
+    version: Number(row.version || 1),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function fulfillmentProgressFromBatches(orderJson, batches) {
+  const items = Array.isArray(orderJson?.items) ? orderJson.items : [];
+  const batchLines = batches.flatMap(batch => batch.lines || []);
+  const byOrderLine = new Map();
+  for (const line of batchLines) {
+    const key = String(line.orderLineId || '');
+    if (!key) continue;
+    const current = byOrderLine.get(key) || { allocated: 0, fulfilled: 0 };
+    current.allocated += Number(line.quantityAllocated || 0);
+    current.fulfilled += Number(line.quantityFulfilled || 0);
+    byOrderLine.set(key, current);
+  }
+  const lines = items.map(item => {
+    const orderLineId = String(item?.order_line_id || '');
+    const itemId = String(item?.item_id ?? item?.product_id ?? item?.id ?? '');
+    const ordered = Number(item?.qty ?? item?.quantity ?? 0);
+    const totals = byOrderLine.get(orderLineId) || { allocated: 0, fulfilled: 0 };
+    const remaining = Math.max(0, ordered - totals.allocated);
+    const status = totals.fulfilled >= ordered && ordered > 0
+      ? 'fulfilled'
+      : totals.fulfilled > 0
+        ? 'partially_fulfilled'
+        : totals.allocated > 0
+          ? 'allocated'
+          : 'pending';
+    return {
+      orderLineId: orderLineId || null,
+      catalogItemId: itemId || null,
+      name: item?.name || item?.title || itemId || 'Order line',
+      catalogItemType: item?.catalog_item_type || null,
+      priceTreatment: item?.price_treatment || 'CHARGEABLE',
+      orderedQuantity: Number.isFinite(ordered) ? ordered : 0,
+      allocatedQuantity: totals.allocated,
+      fulfilledQuantity: totals.fulfilled,
+      remainingQuantity: remaining,
+      status,
+    };
+  });
+  const physicalLines = lines.filter(line => line.catalogItemType === 'product' && line.priceTreatment !== 'DISPLAY_ONLY');
+  return {
+    batchCount: batches.length,
+    physicalLineCount: physicalLines.length,
+    allocatedLineCount: physicalLines.filter(line => line.allocatedQuantity > 0).length,
+    fulfilledLineCount: physicalLines.filter(line => line.status === 'fulfilled').length,
+    partiallyFulfilledLineCount: physicalLines.filter(line => line.status === 'partially_fulfilled').length,
+    remainingLineCount: physicalLines.filter(line => line.remainingQuantity > 0).length,
+    lines,
+  };
+}
+
 function normalizeCoreFulfillmentType(value) {
   const type = String(value || '').trim().toLowerCase();
   if (!Object.hasOwn(CORE_FULFILLMENT_TRANSITIONS, type)) {
@@ -12819,7 +12914,40 @@ export async function getOrderFulfillment(chatId, serverOrderId) {
   ensureDatabase();
   const order = await getCoreFulfillmentOrder(chatId, serverOrderId);
   const row = db.prepare('SELECT * FROM fulfillments WHERE server_order_id = ? AND organization_id = ?').get(String(serverOrderId), String(order.tenant_organization_id));
-  return fulfillmentFromRow(row);
+  const fulfillment = fulfillmentFromRow(row);
+  if (!fulfillment) return null;
+  const orderJson = orderFromRow(order);
+  const batchRows = db.prepare(`
+    SELECT * FROM fulfillment_batches
+    WHERE fulfillment_id = ? AND organization_id = ?
+    ORDER BY batch_number ASC
+  `).all(String(row.id), String(order.tenant_organization_id));
+  const lineById = new Map((Array.isArray(orderJson?.items) ? orderJson.items : [])
+    .filter(item => String(item?.order_line_id || '').trim())
+    .map(item => [String(item.order_line_id), item]));
+  const batches = batchRows.map(batchRow => {
+    const batch = fulfillmentBatchFromRow(batchRow);
+    batch.lines = db.prepare(`
+      SELECT * FROM fulfillment_batch_lines
+      WHERE batch_id = ? AND organization_id = ?
+      ORDER BY created_at ASC, id ASC
+    `).all(String(batch.id), String(order.tenant_organization_id)).map(lineRow => {
+      const line = fulfillmentBatchLineFromRow(lineRow);
+      const orderLine = lineById.get(String(line.orderLineId));
+      return {
+        ...line,
+        name: orderLine?.name || orderLine?.title || line.catalogItemId,
+      };
+    });
+    return batch;
+  });
+  const types = [...new Set(batches.map(batch => batch.fulfillmentType))];
+  return {
+    ...fulfillment,
+    batches,
+    fulfillmentModeSummary: types.length > 1 ? 'mixed' : (types[0] || fulfillment.fulfillmentType),
+    progress: fulfillmentProgressFromBatches(orderJson, batches),
+  };
 }
 
 function isCanonicalMarketplaceOrderRow(orderRow) {
