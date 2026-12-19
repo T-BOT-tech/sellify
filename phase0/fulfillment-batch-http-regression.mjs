@@ -259,7 +259,7 @@ try {
   });
   assert.equal(delivered.status, 200);
   assert.equal((await delivered.json()).assignment.status, 'DELIVERED');
-  const terminalRead = await fetch(assignmentEndpoint, { headers: logisticsOwnerHeaders });
+  const terminalRead = await fetch(assignmentEndpoint, { headers: courierHeaders });
   assert.equal(terminalRead.status, 200);
   assert.equal((await terminalRead.json()).assignment.status, 'DELIVERED',
     'batch assignment GET must retain terminal Logistics state');
