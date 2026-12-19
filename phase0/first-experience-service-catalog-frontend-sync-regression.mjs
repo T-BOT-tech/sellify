@@ -713,8 +713,8 @@ assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?p
 assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?throw new Error\('Could not clear the pending catalog snapshot; pending sync state was retained\.'\);/,
   'a failed pending-marker clearance must remain a failed sync and preserve the durable pending state');
 
-assert.match(catalogSource, /if \(isCatalogDirty\(\)\) return;/,
-  'background catalog pull must not replace locally dirty catalog state');
+assert.match(catalogSource, /isCatalogDirty[\\s\\S]*?openCatalogReconciliationForTenant\\(config\\.chatId\\)/,
+  'startup must reopen a persisted Catalog conflict session instead of silently leaving dirty state unresolved');
 assert.match(catalogSource, /if \(Array\.isArray\(data\.products\)\) \{[\s\S]*?const remoteProducts = sanitizeRemoteProducts\(data\.products\);[\s\S]*?setProducts\(remoteProducts\)/,
   'remote catalog pull must apply an empty canonical catalog instead of retaining stale local products');
 assert.match(catalogSource, /const previousProducts = products;[\s\S]*?const remoteProducts = sanitizeRemoteProducts\(data\.products\);[\s\S]*?setProducts\(remoteProducts\);[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, remoteProducts\)/,
@@ -737,6 +737,16 @@ assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?r
   'failed successful-sync marker clearance must restore the prior durable acceptance state');
 assert.match(catalogSource, /if \(res\.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT'\) \{[\s\S]*?Your local edits remain saved; reconcile before retrying/,
   'stock conflicts must preserve the complete local pending snapshot instead of overwriting unrelated offline edits');
+
+const reconciliationUiSource = await readFile(new URL('../app/src/products/catalog-reconciliation-ui.js', import.meta.url), 'utf8');
+assert.match(reconciliationUiSource, /const previousProducts = structuredClone\\(products\\);[\\s\\S]*?const previousVersion = getCatalogVersion\\(\\);/,
+  'Catalog resolution must snapshot the previous local products and version before applying choices');
+assert.match(reconciliationUiSource, /persistCatalogVersionForTenant\\(tenantId, activeSession\\.remoteVersion\\)/,
+  'resolved Catalog must durably adopt the server version before remaining pending for sync');
+assert.match(reconciliationUiSource, /if \\(!await markCatalogDirty\\(\\)\\) \\{[\\s\\S]*?setProducts\\(previousProducts\\);[\\s\\S]*?saveJSONAsync\\(STORAGE_KEYS\\.products, previousProducts\\)/,
+  'failed pending-journal persistence must roll back the resolved Catalog instead of leaving divergent local state');
+assert.match(reconciliationUiSource, /if \\(!await clearCatalogConflictSessionForTenant\\(tenantId\\)\\) \\{[\\s\\S]*?Resolved changes are saved locally and pending sync/,
+  'a failed conflict-session cleanup must not imply that a resolved Catalog was remotely accepted');
 
 // Both the Telegram order payload and the local queued checkout derive their
 // line-item type from the local catalog. This is presentation/transport
