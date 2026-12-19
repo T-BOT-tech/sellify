@@ -12859,8 +12859,8 @@ function fulfillmentBatchFromRow(row, projectionContext = null) {
       FROM delivery_assignments da
       LEFT JOIN users u ON u.id = da.courier_user_id
       WHERE da.batch_id = ? AND da.organization_id = ?
-      ORDER BY CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
-        updated_at DESC, assigned_at DESC, id DESC
+      ORDER BY CASE WHEN da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+        da.updated_at DESC, da.assigned_at DESC, da.id DESC
       LIMIT 1
     `).get(batchId, String(row.organization_id));
   const lineRows = projectionContext?.linesByBatchId?.has(batchId)
