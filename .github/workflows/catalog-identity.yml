@@ -51,6 +51,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Install Node dependencies for browser and regression tests
+        run: npm ci
+      - name: Install Chromium for browser regression
+        run: npx playwright install --with-deps chromium
       - name: Verify Catalog identity migration backfill and partial retry
         run: node phase0/catalog-identity-migration-regression.mjs
       - name: Verify Catalog identity, retirement, tenant isolation and sync concurrency
