@@ -216,6 +216,7 @@ try {
   });
   await transitionOrderFulfillment(chatId, parentOnlyOrderId, 'delivered', null, {
     idempotencyKey: 'c22-parent-only-delivered',
+    proof: { type: 'photo', reference: 'test-proof://c22-parent-only-delivery' },
   });
   const parentOnlyFulfillment = await getOrderFulfillment(chatId, parentOnlyOrderId);
   const parentMovements = db.prepare(`
