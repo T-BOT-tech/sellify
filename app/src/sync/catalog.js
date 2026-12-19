@@ -110,12 +110,12 @@ export async function syncCatalog() {
     if (res.status === 409 && ['CATALOG_VERSION_REQUIRED', 'CATALOG_VERSION_CONFLICT', 'CATALOG_PRODUCT_ID_RETIRED'].includes(conflictCode)) {
       const captured = await captureAndOpenCatalogConflict(localSnapshot);
       if (!captured) showToastFallback();
-      throw new Error('Catalog changed elsewhere. Your local edits remain saved; review the reconciliation before retrying.');
+      throw new Error('Catalog changed elsewhere. Your local edits remain saved; reconcile before retrying.');
     }
     if (res.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT') {
       const captured = await captureAndOpenCatalogConflict(localSnapshot);
       if (!captured) showToastFallback();
-      throw new Error('Catalog stock changed elsewhere. Your local edits remain saved; stock must be reconciled through Inventory.');
+      throw new Error('Catalog stock changed elsewhere. Your local edits remain saved; reconcile before retrying through Inventory.');
     }
     if (!res.ok) throw new Error(`Server responded ${res.status}`);
     if (data.branding) applyStoreBranding(data.branding);
