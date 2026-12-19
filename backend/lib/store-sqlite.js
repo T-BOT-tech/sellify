@@ -13736,8 +13736,15 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
           statusCode: 403, code: 'FULFILLMENT_BATCH_LOCATION_MISMATCH',
         });
       }
+      if (freshCanonicalLocationId && String(batch.location_id) !== freshCanonicalLocationId) {
+        throw Object.assign(new Error('Batch origin location must match the canonical Order location'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_LOCATION_MISMATCH',
+        });
+      }
       locationId = String(batch.location_id);
     } else {
+      fulfillment = db.prepare('SELECT * FROM fulfillments WHERE server_order_id = ? AND organization_id = ?')
+        .get(String(serverOrderId), organizationId);
       const nonCancelledBatchCount = Number(db.prepare(`
         SELECT COUNT(*) AS count FROM fulfillment_batches
         WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
