@@ -10,7 +10,8 @@ import { t } from '../ui/i18n.js';
 import { renderAll } from '../ui/render.js';
 import { isCatalogDirty, markCatalogSynced, getCatalogVersion, setCatalogVersion, persistCatalogVersionForTenant } from '../products/catalog.js';
 import { authHeaders as tenantAuthHeaders } from '../auth/tenant.js';
-import { captureCatalogConflict, openCatalogReconciliationForTenant, persistAcceptedCatalogBase } from '../products/catalog-reconciliation-ui.js';
+import { captureCatalogConflict, persistAcceptedCatalogBase } from '../products/catalog-reconciliation-storage.js';
+import { openCatalogReconciliationForTenant } from '../products/catalog-reconciliation-ui.js';
 
 export function sanitizeId(raw) {
   const cleaned = String(raw == null ? '' : raw).replace(/[^a-zA-Z0-9_\-.]/g, '').slice(0, 128);
