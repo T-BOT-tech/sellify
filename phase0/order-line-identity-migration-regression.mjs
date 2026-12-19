@@ -58,6 +58,7 @@ try {
   inspectDb = null;
 
   const firstPass = await import('../backend/lib/store-sqlite.js?order-line-identity-first-pass');
+  inspectDb = firstPass.getDatabaseForTests();
   const firstOrders = await firstPass.getOrders(tenant.chatId);
   const firstOrder = firstOrders.find(order => order.server_order_id === synced.order_id || order.order_id === synced.order_id || order.id === 'legacy-order-local');
   assert.ok(firstOrder, 'legacy Order must remain readable after sidecar migration');
@@ -66,7 +67,6 @@ try {
   assert.ok(firstIds.every(Boolean), 'every legacy line must receive a read-time identity');
   assert.equal(new Set(firstIds).size, 2, 'identical Catalog lines must receive distinct Order-line IDs');
 
-  inspectDb = firstPass.getDatabaseForTests();
   const firstMappings = inspectDb.prepare(`
     SELECT line_index, order_line_id, item_signature
     FROM order_line_identity_map
@@ -91,13 +91,13 @@ try {
   inspectDb = null;
 
   const retried = await import('../backend/lib/store-sqlite.js?order-line-identity-retry');
+  inspectDb = retried.getDatabaseForTests();
   const retriedOrder = (await retried.getOrders(tenant.chatId))
     .find(order => order.server_order_id === synced.order_id || order.order_id === synced.order_id || order.id === 'legacy-order-local');
   const retriedIds = retriedOrder.items.map(item => item.order_line_id);
   assert.equal(retriedIds[0], firstIds[0], 'backfill retry must preserve identities already committed');
   assert.ok(retriedIds[1] && retriedIds[1] !== firstIds[0], 'backfill retry must generate a distinct identity for the missing sidecar row');
   assert.equal(new Set(retriedIds).size, 2, 'retry must leave all legacy Order lines with distinct identities');
-  inspectDb = retried.getDatabaseForTests();
   assert.equal(inspectDb.prepare('SELECT COUNT(*) AS count FROM order_line_identity_map WHERE chat_id = ? AND server_order_id = ?')
     .get(tenant.chatId, synced.order_id).count, 2);
   assert.equal(inspectDb.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 100').get().count, 1);
