@@ -39,7 +39,7 @@ Migration 97 creates both tables, backfills identities for existing Catalog rows
 ## Sync contract
 
 - Public `GET /catalog/:chatId` remains public and returns the current `catalogVersion`; it does not expose internal identity IDs.
-- Authenticated owner `POST /catalog/:chatId` submits `{ products, catalogVersion }`.
+- Authenticated owner `POST /catalog/:chatId` submits `{ products, catalogVersion }`; `products` must be an explicit array. An omitted/non-array `products` field is rejected so a malformed request cannot accidentally retire every item. An explicit empty array is the intentional retire-all operation.
 - A version mismatch returns HTTP 409 with `CATALOG_VERSION_CONFLICT` and the current version.
 - A missing version against an existing Catalog returns HTTP 409 with `CATALOG_VERSION_REQUIRED`.
 - The PWA persists the version alongside its pending offline snapshot and separately under a tenant-scoped durable version key. Startup restores that accepted version before attempting sync, even after a successful sync cleared the pending marker and the device later restarts offline.
