@@ -112,7 +112,7 @@ try {
   assert.equal(unauthenticatedRead.status, 401,
     'Fulfillment batch reads must require an authenticated tenant session');
 
-  const emptyRead = await fetch(endpoint, { headers: authHeaders });
+  const emptyRead = await fetch(endpoint, { headers: logisticsOwnerHeaders });
   assert.equal(emptyRead.status, 200);
   assert.deepEqual((await emptyRead.json()).batches, []);
 
@@ -195,6 +195,13 @@ try {
     scopeType: 'LOCATION',
     scopeId: String(executionBatch.locationId),
   });
+  const logisticsOwnerSession = await store.createSession({
+    userId: user.id, chatId: tenant.chatId, deviceName: 'Fulfillment batch HTTP Logistics owner',
+  });
+  const logisticsOwnerHeaders = {
+    Authorization: 'Bearer ' + logisticsOwnerSession.token,
+    'Content-Type': 'application/json',
+  };
   const courierSession = await store.createSession({
     userId: courier.id, chatId: tenant.chatId, deviceName: 'Fulfillment batch HTTP courier',
   });
@@ -205,7 +212,7 @@ try {
   const assignmentEndpoint = endpoint + '/' + encodeURIComponent(executionBatch.id) + '/delivery-assignment';
   const assigned = await fetch(assignmentEndpoint, {
     method: 'POST',
-    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    headers: logisticsOwnerHeaders,
     body: JSON.stringify({ courierUserId: courier.id }),
   });
   assert.equal(assigned.status, 200, 'batch-specific courier assignment route must create a scoped Logistics assignment');
@@ -218,11 +225,11 @@ try {
     .find(batch => batch.id === executionBatch.id);
   assert.equal(assignedBatchProjection.logisticsAssignment.status, 'ASSIGNED');
 
-  const scopedAssignmentRead = await fetch(assignmentEndpoint, { headers: authHeaders });
+  const scopedAssignmentRead = await fetch(assignmentEndpoint, { headers: logisticsOwnerHeaders });
   assert.equal(scopedAssignmentRead.status, 200);
   assert.equal((await scopedAssignmentRead.json()).assignment.batch_id, executionBatch.id);
   const parentAssignmentRead = await fetch(baseUrl + '/tenants/' + encodeURIComponent(tenant.chatId)
-    + '/orders/' + encodeURIComponent(orderId) + '/delivery-assignment', { headers: authHeaders });
+    + '/orders/' + encodeURIComponent(orderId) + '/delivery-assignment', { headers: logisticsOwnerHeaders });
   assert.equal(parentAssignmentRead.status, 200);
   assert.equal((await parentAssignmentRead.json()).assignment, null,
     'legacy parent assignment read must not leak a batch-scoped courier');
@@ -279,7 +286,7 @@ try {
 
   const blockedCancel = await fetch(endpoint + '/' + encodeURIComponent(executionBatch.id) + '/cancel', {
     method: 'POST',
-    headers: { ...authHeaders, 'Idempotency-Key': 'http-c23-cancel-after-assignment' },
+    headers: { ...logisticsOwnerHeaders, 'Idempotency-Key': 'http-c23-cancel-after-assignment' },
     body: JSON.stringify({ expectedVersion: 1 }),
   });
   assert.equal(blockedCancel.status, 409);
