@@ -164,7 +164,10 @@ export function createOfferingStore(dependencies) {
 
       const catalogItemId = requiredText(item.catalogItemId ?? item.catalog_item_id, 'Catalog item id', 128);
       const catalogRow = getDb().prepare(
-        'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
+        `SELECT cp.product_json FROM catalog_products cp
+         LEFT JOIN catalog_product_identities cpi
+           ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+         WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')`
       ).get(String(chatId), catalogItemId);
       if (!catalogRow) {
         throw offeringError('Offering component Catalog item was not found in this tenant', 404, 'CATALOG_COMPONENT_NOT_FOUND', { componentKey, catalogItemId });
@@ -377,7 +380,10 @@ export function createOfferingStore(dependencies) {
     const reasonCodes = [];
     for (const component of componentRows) {
       const row = getDb().prepare(
-        'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
+        `SELECT cp.product_json FROM catalog_products cp
+         LEFT JOIN catalog_product_identities cpi
+           ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+         WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')`
       ).get(String(chatId), String(component.catalog_item_id));
       if (!row) {
         reasonCodes.push({ componentKey: component.component_key, code: 'CATALOG_COMPONENT_NOT_FOUND' });

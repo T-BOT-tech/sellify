@@ -1,0 +1,82 @@
+name: Catalog Identity Foundation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/lib/store-sqlite.js'
+      - 'backend/server.js'
+      - 'backend/lib/discovery/marketplace-organization-provider.js'
+      - 'app/src/products/catalog.js'
+      - 'app/src/products/catalog-reconciliation.js'
+      - 'app/src/products/catalog-reconciliation-ui.js'
+      - 'app/src/products/catalog-reconciliation-storage.js'
+      - 'app/src/sync/catalog.js'
+      - 'phase0/catalog-identity-regression.mjs'
+      - 'phase0/catalog-identity-migration-regression.mjs'
+      - 'phase0/catalog-three-way-reconciliation-regression.mjs'
+      - 'phase0/catalog-reconciliation-storage-regression.mjs'
+      - 'phase0/catalog-reconciliation-browser-regression.mjs'
+      - 'phase0/gap-2-production-readiness-regression.mjs'
+      - 'phase0/first-experience-service-catalog-http-regression.mjs'
+      - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
+      - 'phase0/first-experience-service-catalog-frontend-sync-regression.mjs'
+      - '.github/workflows/catalog-identity.yml'
+  push:
+    branches:
+      - 'batch2/catalog-identity-foundation-20261218'
+    paths:
+      - 'backend/lib/store-sqlite.js'
+      - 'backend/server.js'
+      - 'backend/lib/discovery/marketplace-organization-provider.js'
+      - 'app/src/products/catalog.js'
+      - 'app/src/products/catalog-reconciliation.js'
+      - 'app/src/products/catalog-reconciliation-ui.js'
+      - 'app/src/products/catalog-reconciliation-storage.js'
+      - 'app/src/sync/catalog.js'
+      - 'phase0/catalog-identity-regression.mjs'
+      - 'phase0/catalog-identity-migration-regression.mjs'
+      - 'phase0/catalog-three-way-reconciliation-regression.mjs'
+      - 'phase0/catalog-reconciliation-storage-regression.mjs'
+      - 'phase0/catalog-reconciliation-browser-regression.mjs'
+      - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
+      - 'phase0/first-experience-service-catalog-frontend-sync-regression.mjs'
+      - '.github/workflows/catalog-identity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  catalog-identity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Node dependencies for browser and regression tests
+        run: npm ci
+      - name: Install Chromium for browser regression
+        run: npx playwright install --with-deps chromium
+      - name: Verify Catalog identity migration backfill and partial retry
+        run: node phase0/catalog-identity-migration-regression.mjs
+      - name: Verify Catalog identity, retirement, tenant isolation and sync concurrency
+        run: node phase0/catalog-identity-regression.mjs
+      - name: Verify Catalog three-way merge and conflict safety
+        run: node phase0/catalog-three-way-reconciliation-regression.mjs
+      - name: Verify tenant-scoped reconciliation base and conflict persistence
+        run: node phase0/catalog-reconciliation-storage-regression.mjs
+      - name: Verify Catalog reconciliation UI in a real browser
+        run: node phase0/catalog-reconciliation-browser-regression.mjs
+      - name: Verify authenticated Catalog HTTP and service consumer regression
+        run: node phase0/first-experience-service-catalog-http-regression.mjs
+      - name: Verify cross-tenant Catalog write isolation under versioned sync
+        run: node phase0/first-experience-tenant-isolation-http-regression.mjs
+      - name: Verify offline Catalog version persistence and conflict behavior
+        run: node phase0/first-experience-service-catalog-frontend-sync-regression.mjs
+      - name: Verify Offering freshness when a Catalog identity is retired
+        run: node phase0/offering-composition-regression.mjs
+      - name: Verify global migration sequence and production readiness contract
+        run: node phase0/gap-2-production-readiness-regression.mjs
+      - name: Verify existing Catalog and commercial regression
+        run: node phase0/golden-regression.mjs

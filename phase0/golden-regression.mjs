@@ -112,15 +112,18 @@ try {
   });
   await test('catalog create/read', async () => {
     const products=[{id:'p1',name:'Coffee',price:250,stock:10,marketplace_listed:true},{id:'p2',name:'Tea',price:100,stock:5}];
-    let r=await request('POST',`/catalog/${created.chatId}`,{products},auth); assert.equal(r.response.status,200); assert.equal(r.json.products.length,2);
-    r=await request('GET',`/catalog/${created.chatId}`); assert.equal(r.response.status,200); assert.equal(r.json.products[0].id,'p1');
+    let r=await request('POST',`/catalog/${created.chatId}`,{products,catalogVersion:0},auth); assert.equal(r.response.status,200); assert.equal(r.json.products.length,2); assert.equal(r.json.catalogVersion,1);
+    r=await request('GET',`/catalog/${created.chatId}`); assert.equal(r.response.status,200); assert.equal(r.json.products[0].id,'p1'); assert.equal(r.json.catalogVersion,1);
+    const legacyWrite=await request('POST',`/catalog/${created.chatId}`,{products},auth);
+    assert.equal(legacyWrite.response.status,409); assert.equal(legacyWrite.json.error.code,'CATALOG_VERSION_REQUIRED');
   });
   await test('catalog stock revision conflict', async () => {
     const current=(await store.getCatalog(created.chatId)).products.find(p=>p.id==='p1');
     const advanced={...current,stock:9,stock_revision:current.stock_revision};
-    await request('POST',`/catalog/${created.chatId}`,{products:[advanced]},auth);
+    const advancedResponse=await request('POST',`/catalog/${created.chatId}`,{products:[advanced],catalogVersion:1},auth);
+    assert.equal(advancedResponse.response.status,200); assert.equal(advancedResponse.json.catalogVersion,2);
     const stale={...advanced,stock:8,stock_revision:current.stock_revision};
-    const r=await request('POST',`/catalog/${created.chatId}`,{products:[stale]},auth); assert.equal(r.response.status,409); assert.equal(r.json.error.code,'CATALOG_STOCK_CONFLICT');
+    const r=await request('POST',`/catalog/${created.chatId}`,{products:[stale],catalogVersion:2},auth); assert.equal(r.response.status,409); assert.equal(r.json.error.code,'CATALOG_STOCK_CONFLICT');
   });
   await test('order sync recomputes total server-side and is idempotent', async () => {
     const order={id:'local-1',items:[{id:'p1',qty:2,price:9999},{id:'p2',qty:1,price:100}],total:1};

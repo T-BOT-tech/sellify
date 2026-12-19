@@ -4154,7 +4154,57 @@ if (!applied.includes(39)) {
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(96, nowIso());
   }
 
-
+  // B2.1 — stable, tenant-owned Catalog identities and versioned snapshot sync.
+  // Legacy product IDs remain valid within their original tenant namespace.
+  // No cross-tenant/global product merging is inferred.
+  if (!applied.includes(97)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS catalog_product_identities (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+        chat_id TEXT NOT NULL REFERENCES tenants(chat_id) ON DELETE RESTRICT,
+        legacy_product_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RETIRED')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        retired_at TEXT,
+        UNIQUE (chat_id, legacy_product_id),
+        UNIQUE (id, organization_id, chat_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_catalog_product_identities_org_status
+        ON catalog_product_identities (organization_id, status);
+      CREATE TABLE IF NOT EXISTS catalog_sync_state (
+        chat_id TEXT PRIMARY KEY REFERENCES tenants(chat_id) ON DELETE CASCADE,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        updated_at TEXT NOT NULL
+      );
+    `);
+    const identityInsert = db.prepare(`
+      INSERT OR IGNORE INTO catalog_product_identities
+        (id, organization_id, chat_id, legacy_product_id, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?)
+    `);
+    const legacyProducts = db.prepare(`
+      SELECT cp.chat_id, cp.product_id, t.organization_id
+      FROM catalog_products cp
+      JOIN tenants t ON t.chat_id = cp.chat_id
+      ORDER BY cp.chat_id, cp.product_id
+    `).all();
+    for (const row of legacyProducts) {
+      if (!row.organization_id) throw new Error(`Catalog tenant ${row.chat_id} has no canonical organization`);
+      const now = nowIso();
+      identityInsert.run(crypto.randomUUID(), String(row.organization_id), String(row.chat_id), String(row.product_id), now, now);
+    }
+    const tenantRows = db.prepare('SELECT chat_id FROM tenants ORDER BY chat_id').all();
+    for (const tenant of tenantRows) {
+      const count = Number(db.prepare('SELECT COUNT(*) AS count FROM catalog_products WHERE chat_id = ?').get(String(tenant.chat_id))?.count || 0);
+      db.prepare(`
+        INSERT OR IGNORE INTO catalog_sync_state (chat_id, version, updated_at)
+        VALUES (?, ?, ?)
+      `).run(String(tenant.chat_id), count > 0 ? 1 : 0, nowIso());
+    }
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(97, nowIso());
+  }
 
 }
 
@@ -4441,7 +4491,7 @@ function normalizeSupplierNetworkCommercialTermsInput(input={}){const clean=(v,m
 function supplierNetworkCommercialTermsRow(id,organizationId){return db.prepare('SELECT * FROM supplier_network_commercial_terms WHERE id=? AND organization_id=?').get(String(id),String(organizationId))}
 export async function listSupplierNetworkCommercialTerms(chatId,options={}){ensureDatabase();const org=await tenantOrganizationId(chatId);const w=['organization_id=?'],p=[org];if(options.status&&options.status!=='all'){w.push('status=?');p.push(String(options.status).toUpperCase())}if(options.subjectType||options.subject_type){w.push('subject_type=?');p.push(String(options.subjectType||options.subject_type).toUpperCase())}if(options.subjectId||options.subject_id){w.push('subject_id=?');p.push(String(options.subjectId||options.subject_id))}p.push(Math.max(1,Math.min(500,Number(options.limit)||100)));return db.prepare(`SELECT * FROM supplier_network_commercial_terms WHERE ${w.join(' AND ')} ORDER BY updated_at DESC,id ASC LIMIT ?`).all(...p).map(supplierNetworkCommercialTermsFromRow)}
 export async function getSupplierNetworkCommercialTerms(chatId,id){ensureDatabase();const org=await tenantOrganizationId(chatId);return supplierNetworkCommercialTermsFromRow(supplierNetworkCommercialTermsRow(id,org))}
-export async function upsertSupplierNetworkCommercialTerms(chatId,input={},actor=null){ensureDatabase();const org=await tenantOrganizationId(chatId);const actorId=assertProcurementActor(org,actor);assertSupplierNetworkParticipant(org);const n=normalizeSupplierNetworkCommercialTermsInput(input);if(n.subjectType==='PRODUCT'){const tenant=supplierTenantForOrganization(org);const product=tenant&&db.prepare('SELECT product_id FROM catalog_products WHERE chat_id=? AND product_id=?').get(String(tenant.chat_id),n.subjectId);if(!product)throw Object.assign(new Error('Product must exist in the supplier canonical catalog'),{statusCode:404,code:'PRODUCT_NOT_FOUND'})}if(n.subjectType==='CAPABILITY'){const cap=db.prepare('SELECT id FROM supplier_network_capabilities WHERE organization_id=? AND id=? AND status=?').get(org,n.subjectId,'ACTIVE');if(!cap)throw Object.assign(new Error('Active supplier capability not found'),{statusCode:404,code:'CAPABILITY_NOT_FOUND'})}const existing=input.id?supplierNetworkCommercialTermsRow(input.id,org):db.prepare('SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND subject_type=? AND subject_id IS ?').get(org,n.subjectType,n.subjectId);const target=input.status==null?(existing?.status||'ACTIVE'):String(input.status).toUpperCase();if(!SUPPLIER_NETWORK_COMMERCIAL_STATES[target])throw Object.assign(new Error('Invalid commercial terms status'),{statusCode:400,code:'INVALID_COMMERCIAL_STATUS'});if(existing&&existing.status!==target&&!SUPPLIER_NETWORK_COMMERCIAL_STATES[existing.status]?.has(target))throw Object.assign(new Error(`Illegal commercial terms transition ${existing.status} -> ${target}`),{statusCode:409,code:'INVALID_COMMERCIAL_TRANSITION'});const now=nowIso();db.exec('BEGIN IMMEDIATE');try{if(existing){db.prepare(`UPDATE supplier_network_commercial_terms SET subject_type=?,subject_id=?,minimum_order_quantity=?,unit=?,supported_currencies_json=?,payment_terms_json=?,lead_time_min_days=?,lead_time_max_days=?,wholesale_capable=?,bulk_order_capable=?,delivery_terms_json=?,visibility=?,status=?,metadata_json=?,updated_by_user_id=?,updated_at=?,version=version+1 WHERE id=? AND organization_id=?`).run(n.subjectType,n.subjectId,n.minimumOrderQuantity,n.unit,json(n.supportedCurrencies),json(n.paymentTerms),n.leadTimeMinDays,n.leadTimeMaxDays,n.wholesaleCapable?1:0,n.bulkOrderCapable?1:0,json(n.deliveryTerms),n.visibility,target,json(n.metadata),actorId,now,existing.id,org);audit(String(chatId),target!==existing.status?`supplier.network.commercial.${target.toLowerCase()}`:'supplier.network.commercial.updated','supplier_network_commercial_terms',existing.id,{subjectType:n.subjectType,subjectId:n.subjectId,status:target,visibility:n.visibility},{organizationId:org,actorId})}else{const id=String(input.id||crypto.randomUUID());db.prepare(`INSERT INTO supplier_network_commercial_terms (id,organization_id,subject_type,subject_id,minimum_order_quantity,unit,supported_currencies_json,payment_terms_json,lead_time_min_days,lead_time_max_days,wholesale_capable,bulk_order_capable,delivery_terms_json,visibility,status,metadata_json,created_by_user_id,updated_by_user_id,created_at,updated_at,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,1)`).run(id,org,n.subjectType,n.subjectId,n.minimumOrderQuantity,n.unit,json(n.supportedCurrencies),json(n.paymentTerms),n.leadTimeMinDays,n.leadTimeMaxDays,n.wholesaleCapable?1:0,n.bulkOrderCapable?1:0,json(n.deliveryTerms),n.visibility,target,json(n.metadata),actorId,actorId,now,now);audit(String(chatId),'supplier.network.commercial.created','supplier_network_commercial_terms',id,{subjectType:n.subjectType,subjectId:n.subjectId,status:target,visibility:n.visibility},{organizationId:org,actorId})}db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}return supplierNetworkCommercialTermsFromRow(existing?supplierNetworkCommercialTermsRow(existing.id,org):db.prepare('SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND subject_type=? AND subject_id IS ?').get(org,n.subjectType,n.subjectId))}
+export async function upsertSupplierNetworkCommercialTerms(chatId,input={},actor=null){ensureDatabase();const org=await tenantOrganizationId(chatId);const actorId=assertProcurementActor(org,actor);assertSupplierNetworkParticipant(org);const n=normalizeSupplierNetworkCommercialTermsInput(input);if(n.subjectType==='PRODUCT'){const tenant=supplierTenantForOrganization(org);const product=tenant&&db.prepare(`SELECT cp.product_id FROM catalog_products cp LEFT JOIN catalog_product_identities cpi ON cpi.chat_id=cp.chat_id AND cpi.legacy_product_id=cp.product_id WHERE cp.chat_id=? AND cp.product_id=? AND (cpi.id IS NULL OR cpi.status='ACTIVE')`).get(String(tenant.chat_id),n.subjectId);if(!product)throw Object.assign(new Error('Product must exist in the supplier canonical catalog'),{statusCode:404,code:'PRODUCT_NOT_FOUND'})}if(n.subjectType==='CAPABILITY'){const cap=db.prepare('SELECT id FROM supplier_network_capabilities WHERE organization_id=? AND id=? AND status=?').get(org,n.subjectId,'ACTIVE');if(!cap)throw Object.assign(new Error('Active supplier capability not found'),{statusCode:404,code:'CAPABILITY_NOT_FOUND'})}const existing=input.id?supplierNetworkCommercialTermsRow(input.id,org):db.prepare('SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND subject_type=? AND subject_id IS ?').get(org,n.subjectType,n.subjectId);const target=input.status==null?(existing?.status||'ACTIVE'):String(input.status).toUpperCase();if(!SUPPLIER_NETWORK_COMMERCIAL_STATES[target])throw Object.assign(new Error('Invalid commercial terms status'),{statusCode:400,code:'INVALID_COMMERCIAL_STATUS'});if(existing&&existing.status!==target&&!SUPPLIER_NETWORK_COMMERCIAL_STATES[existing.status]?.has(target))throw Object.assign(new Error(`Illegal commercial terms transition ${existing.status} -> ${target}`),{statusCode:409,code:'INVALID_COMMERCIAL_TRANSITION'});const now=nowIso();db.exec('BEGIN IMMEDIATE');try{if(existing){db.prepare(`UPDATE supplier_network_commercial_terms SET subject_type=?,subject_id=?,minimum_order_quantity=?,unit=?,supported_currencies_json=?,payment_terms_json=?,lead_time_min_days=?,lead_time_max_days=?,wholesale_capable=?,bulk_order_capable=?,delivery_terms_json=?,visibility=?,status=?,metadata_json=?,updated_by_user_id=?,updated_at=?,version=version+1 WHERE id=? AND organization_id=?`).run(n.subjectType,n.subjectId,n.minimumOrderQuantity,n.unit,json(n.supportedCurrencies),json(n.paymentTerms),n.leadTimeMinDays,n.leadTimeMaxDays,n.wholesaleCapable?1:0,n.bulkOrderCapable?1:0,json(n.deliveryTerms),n.visibility,target,json(n.metadata),actorId,now,existing.id,org);audit(String(chatId),target!==existing.status?`supplier.network.commercial.${target.toLowerCase()}`:'supplier.network.commercial.updated','supplier_network_commercial_terms',existing.id,{subjectType:n.subjectType,subjectId:n.subjectId,status:target,visibility:n.visibility},{organizationId:org,actorId})}else{const id=String(input.id||crypto.randomUUID());db.prepare(`INSERT INTO supplier_network_commercial_terms (id,organization_id,subject_type,subject_id,minimum_order_quantity,unit,supported_currencies_json,payment_terms_json,lead_time_min_days,lead_time_max_days,wholesale_capable,bulk_order_capable,delivery_terms_json,visibility,status,metadata_json,created_by_user_id,updated_by_user_id,created_at,updated_at,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,1)`).run(id,org,n.subjectType,n.subjectId,n.minimumOrderQuantity,n.unit,json(n.supportedCurrencies),json(n.paymentTerms),n.leadTimeMinDays,n.leadTimeMaxDays,n.wholesaleCapable?1:0,n.bulkOrderCapable?1:0,json(n.deliveryTerms),n.visibility,target,json(n.metadata),actorId,actorId,now,now);audit(String(chatId),'supplier.network.commercial.created','supplier_network_commercial_terms',id,{subjectType:n.subjectType,subjectId:n.subjectId,status:target,visibility:n.visibility},{organizationId:org,actorId})}db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}return supplierNetworkCommercialTermsFromRow(existing?supplierNetworkCommercialTermsRow(existing.id,org):db.prepare('SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND subject_type=? AND subject_id IS ?').get(org,n.subjectType,n.subjectId))}
 export async function transitionSupplierNetworkCommercialTerms(chatId,id,targetStatus,actor=null){ensureDatabase();const org=await tenantOrganizationId(chatId);const actorId=assertProcurementActor(org,actor);assertSupplierNetworkParticipant(org);const row=supplierNetworkCommercialTermsRow(id,org);if(!row)throw Object.assign(new Error('Supplier network commercial terms not found'),{statusCode:404,code:'COMMERCIAL_TERMS_NOT_FOUND'});const target=String(targetStatus||'').toUpperCase();if(!SUPPLIER_NETWORK_COMMERCIAL_STATES[target])throw Object.assign(new Error('Invalid commercial terms status'),{statusCode:400,code:'INVALID_COMMERCIAL_STATUS'});if(!SUPPLIER_NETWORK_COMMERCIAL_STATES[row.status]?.has(target))throw Object.assign(new Error(`Illegal commercial terms transition ${row.status} -> ${target}`),{statusCode:409,code:'INVALID_COMMERCIAL_TRANSITION'});const now=nowIso();db.prepare('UPDATE supplier_network_commercial_terms SET status=?,updated_by_user_id=?,updated_at=?,version=version+1 WHERE id=? AND organization_id=?').run(target,actorId,now,row.id,org);audit(String(chatId),`supplier.network.commercial.${target.toLowerCase()}`,'supplier_network_commercial_terms',row.id,{fromStatus:row.status,toStatus:target},{organizationId:org,actorId});return supplierNetworkCommercialTermsFromRow(supplierNetworkCommercialTermsRow(row.id,org))}
 
 const SUPPLIER_NETWORK_CAPACITY_SUBJECT_TYPES = Object.freeze(['PRODUCT','CAPABILITY']);
@@ -4560,7 +4610,7 @@ function supplierNetworkCatalogRow(id,organizationId){return db.prepare('SELECT 
 function supplierTenantForOrganization(organizationId){return db.prepare('SELECT chat_id FROM tenants WHERE organization_id=? ORDER BY chat_id LIMIT 1').get(String(organizationId))}
 export async function listSupplierNetworkCatalogListings(chatId,options={}){ensureDatabase();const org=await tenantOrganizationId(chatId);const w=['organization_id=?'],p=[org];if(options.status&&options.status!=='all'){w.push('status=?');p.push(String(options.status).toUpperCase())}if(options.productId||options.product_id){w.push('product_id=?');p.push(String(options.productId||options.product_id))}p.push(Math.max(1,Math.min(500,Number(options.limit)||100)));return db.prepare(`SELECT * FROM supplier_network_catalog_listings WHERE ${w.join(' AND ')} ORDER BY updated_at DESC,id ASC LIMIT ?`).all(...p).map(supplierNetworkCatalogFromRow)}
 export async function getSupplierNetworkCatalogListing(chatId,id){ensureDatabase();const org=await tenantOrganizationId(chatId);return supplierNetworkCatalogFromRow(supplierNetworkCatalogRow(id,org))}
-export async function upsertSupplierNetworkCatalogListing(chatId,input={},actor=null){ensureDatabase();const org=await tenantOrganizationId(chatId);const actorId=assertProcurementActor(org,actor);assertSupplierNetworkParticipant(org);const tenant=supplierTenantForOrganization(org);if(!tenant)throw Object.assign(new Error('Supplier catalog tenant not found'),{statusCode:404,code:'SUPPLIER_TENANT_NOT_FOUND'});const normalized=normalizeSupplierNetworkCatalogInput(input);const product= db.prepare('SELECT * FROM catalog_products WHERE chat_id=? AND product_id=?').get(String(tenant.chat_id),normalized.productId);if(!product)throw Object.assign(new Error('Product must exist in the supplier canonical catalog'),{statusCode:404,code:'PRODUCT_NOT_FOUND'});const existing=input.id?supplierNetworkCatalogRow(input.id,org):db.prepare('SELECT * FROM supplier_network_catalog_listings WHERE organization_id=? AND product_id=?').get(org,normalized.productId);const target=input.status==null?(existing?.status||'ACTIVE'):String(input.status).toUpperCase();if(!SUPPLIER_NETWORK_CATALOG_STATES[target])throw Object.assign(new Error('Invalid catalog listing status'),{statusCode:400,code:'INVALID_CATALOG_STATUS'});if(existing&&existing.status!==target&&!SUPPLIER_NETWORK_CATALOG_STATES[existing.status]?.has(target))throw Object.assign(new Error(`Illegal catalog listing transition ${existing.status} -> ${target}`),{statusCode:409,code:'INVALID_CATALOG_TRANSITION'});const now=nowIso();db.exec('BEGIN IMMEDIATE');try{if(existing){db.prepare(`UPDATE supplier_network_catalog_listings SET product_id=?,supplier_sku=?,description=?,minimum_order_quantity=?,unit=?,indicative_price_minor=?,currency=?,lead_time_days=?,availability_status=?,visibility=?,status=?,metadata_json=?,updated_by_user_id=?,updated_at=?,version=version+1 WHERE id=? AND organization_id=?`).run(normalized.productId,normalized.supplierSku,normalized.description,normalized.minimumOrderQuantity,normalized.unit,normalized.indicativePriceMinor,normalized.currency,normalized.leadTimeDays,normalized.availabilityStatus,normalized.visibility,target,json(normalized.metadata),actorId,now,existing.id,org);audit(String(chatId),target!==existing.status?`supplier.network.catalog.${target.toLowerCase()}`:'supplier.network.catalog.listing_updated','supplier_network_catalog_listing',existing.id,{productId:normalized.productId,status:target,visibility:normalized.visibility},{organizationId:org,actorId})}else{const id=String(input.id||crypto.randomUUID());db.prepare(`INSERT INTO supplier_network_catalog_listings (id,organization_id,product_id,supplier_sku,description,minimum_order_quantity,unit,indicative_price_minor,currency,lead_time_days,availability_status,visibility,status,metadata_json,created_by_user_id,updated_by_user_id,created_at,updated_at,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`).run(id,org,normalized.productId,normalized.supplierSku,normalized.description,normalized.minimumOrderQuantity,normalized.unit,normalized.indicativePriceMinor,normalized.currency,normalized.leadTimeDays,normalized.availabilityStatus,normalized.visibility,target,json(normalized.metadata),actorId,actorId,now,now);audit(String(chatId),'supplier.network.catalog.listing_created','supplier_network_catalog_listing',id,{productId:normalized.productId,status:target,visibility:normalized.visibility},{organizationId:org,actorId})}db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}return supplierNetworkCatalogFromRow(existing?supplierNetworkCatalogRow(existing.id,org):db.prepare('SELECT * FROM supplier_network_catalog_listings WHERE organization_id=? AND product_id=?').get(org,normalized.productId))}
+export async function upsertSupplierNetworkCatalogListing(chatId,input={},actor=null){ensureDatabase();const org=await tenantOrganizationId(chatId);const actorId=assertProcurementActor(org,actor);assertSupplierNetworkParticipant(org);const tenant=supplierTenantForOrganization(org);if(!tenant)throw Object.assign(new Error('Supplier catalog tenant not found'),{statusCode:404,code:'SUPPLIER_TENANT_NOT_FOUND'});const normalized=normalizeSupplierNetworkCatalogInput(input);const product=db.prepare(`SELECT cp.* FROM catalog_products cp LEFT JOIN catalog_product_identities cpi ON cpi.chat_id=cp.chat_id AND cpi.legacy_product_id=cp.product_id WHERE cp.chat_id=? AND cp.product_id=? AND (cpi.id IS NULL OR cpi.status='ACTIVE')`).get(String(tenant.chat_id),normalized.productId);if(!product)throw Object.assign(new Error('Product must exist in the supplier canonical catalog'),{statusCode:404,code:'PRODUCT_NOT_FOUND'});const existing=input.id?supplierNetworkCatalogRow(input.id,org):db.prepare('SELECT * FROM supplier_network_catalog_listings WHERE organization_id=? AND product_id=?').get(org,normalized.productId);const target=input.status==null?(existing?.status||'ACTIVE'):String(input.status).toUpperCase();if(!SUPPLIER_NETWORK_CATALOG_STATES[target])throw Object.assign(new Error('Invalid catalog listing status'),{statusCode:400,code:'INVALID_CATALOG_STATUS'});if(existing&&existing.status!==target&&!SUPPLIER_NETWORK_CATALOG_STATES[existing.status]?.has(target))throw Object.assign(new Error(`Illegal catalog listing transition ${existing.status} -> ${target}`),{statusCode:409,code:'INVALID_CATALOG_TRANSITION'});const now=nowIso();db.exec('BEGIN IMMEDIATE');try{if(existing){db.prepare(`UPDATE supplier_network_catalog_listings SET product_id=?,supplier_sku=?,description=?,minimum_order_quantity=?,unit=?,indicative_price_minor=?,currency=?,lead_time_days=?,availability_status=?,visibility=?,status=?,metadata_json=?,updated_by_user_id=?,updated_at=?,version=version+1 WHERE id=? AND organization_id=?`).run(normalized.productId,normalized.supplierSku,normalized.description,normalized.minimumOrderQuantity,normalized.unit,normalized.indicativePriceMinor,normalized.currency,normalized.leadTimeDays,normalized.availabilityStatus,normalized.visibility,target,json(normalized.metadata),actorId,now,existing.id,org);audit(String(chatId),target!==existing.status?`supplier.network.catalog.${target.toLowerCase()}`:'supplier.network.catalog.listing_updated','supplier_network_catalog_listing',existing.id,{productId:normalized.productId,status:target,visibility:normalized.visibility},{organizationId:org,actorId})}else{const id=String(input.id||crypto.randomUUID());db.prepare(`INSERT INTO supplier_network_catalog_listings (id,organization_id,product_id,supplier_sku,description,minimum_order_quantity,unit,indicative_price_minor,currency,lead_time_days,availability_status,visibility,status,metadata_json,created_by_user_id,updated_by_user_id,created_at,updated_at,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`).run(id,org,normalized.productId,normalized.supplierSku,normalized.description,normalized.minimumOrderQuantity,normalized.unit,normalized.indicativePriceMinor,normalized.currency,normalized.leadTimeDays,normalized.availabilityStatus,normalized.visibility,target,json(normalized.metadata),actorId,actorId,now,now);audit(String(chatId),'supplier.network.catalog.listing_created','supplier_network_catalog_listing',id,{productId:normalized.productId,status:target,visibility:normalized.visibility},{organizationId:org,actorId})}db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}return supplierNetworkCatalogFromRow(existing?supplierNetworkCatalogRow(existing.id,org):db.prepare('SELECT * FROM supplier_network_catalog_listings WHERE organization_id=? AND product_id=?').get(org,normalized.productId))}
 export async function transitionSupplierNetworkCatalogListing(chatId,id,targetStatus,actor=null){ensureDatabase();const org=await tenantOrganizationId(chatId);const actorId=assertProcurementActor(org,actor);assertSupplierNetworkParticipant(org);const row=supplierNetworkCatalogRow(id,org);if(!row)throw Object.assign(new Error('Supplier network catalog listing not found'),{statusCode:404,code:'CATALOG_LISTING_NOT_FOUND'});const target=String(targetStatus||'').toUpperCase();if(!SUPPLIER_NETWORK_CATALOG_STATES[target])throw Object.assign(new Error('Invalid catalog listing status'),{statusCode:400,code:'INVALID_CATALOG_STATUS'});if(!SUPPLIER_NETWORK_CATALOG_STATES[row.status]?.has(target))throw Object.assign(new Error(`Illegal catalog listing transition ${row.status} -> ${target}`),{statusCode:409,code:'INVALID_CATALOG_TRANSITION'});const now=nowIso();db.prepare('UPDATE supplier_network_catalog_listings SET status=?,updated_by_user_id=?,updated_at=?,version=version+1 WHERE id=? AND organization_id=?').run(target,actorId,now,row.id,org);audit(String(chatId),`supplier.network.catalog.${target.toLowerCase()}`,'supplier_network_catalog_listing',row.id,{fromStatus:row.status,toStatus:target,productId:row.product_id},{organizationId:org,actorId});return supplierNetworkCatalogFromRow(supplierNetworkCatalogRow(row.id,org))}
 
 const SUPPLIER_NETWORK_CAPABILITY_VISIBILITIES = Object.freeze(['PUBLIC','NETWORK','RELATIONSHIP','PRIVATE','CONFIDENTIAL']);
@@ -5286,8 +5336,8 @@ function supplierNetworkDiscoveryNormalizeList(value){
 }
 
 function marketplaceIntegrationVisible(buyerOrg, supplierOrg, visibility){return supplierNetworkDiscoveryVisible(buyerOrg,supplierOrg,visibility);}
-function marketplacePresenceForOrganization(organizationId){const rows=db.prepare(`SELECT cp.chat_id AS sellerId,cp.product_id,cp.price_minor,cp.stock,cp.currency,cp.updated_at FROM catalog_products cp JOIN tenants t ON t.chat_id=cp.chat_id WHERE t.organization_id=? AND cp.marketplace_listed=1 ORDER BY cp.updated_at DESC,cp.product_id ASC`).all(String(organizationId));return {present:rows.length>0,listingCount:rows.length,listings:rows.slice(0,50).map(r=>({sellerId:r.sellerId,productId:r.product_id,priceMinor:r.price_minor,stock:r.stock==null?null:Number(r.stock),currency:r.currency,updatedAt:r.updated_at}))};}
-export async function getSupplierNetworkMarketplaceIntegration(chatId,supplierOrganizationId='',actor=null){ensureDatabase();const viewerOrg=await tenantOrganizationId(chatId);assertProcurementActor(viewerOrg,actor);const target=String(supplierOrganizationId||viewerOrg).trim();const org=db.prepare('SELECT id,name,country,currency,timezone FROM organizations WHERE id=?').get(target);if(!org)throw Object.assign(new Error('Organization not found'),{statusCode:404,code:'ORGANIZATION_NOT_FOUND'});const participation=supplierParticipantRow(target);if(target!==String(viewerOrg)&&(!participation||participation.status!=='ACTIVE'||!participation.discoverable))throw Object.assign(new Error('Supplier organization is not available for network integration'),{statusCode:404,code:'SUPPLIER_NOT_AVAILABLE'});const profile=db.prepare('SELECT * FROM supplier_network_profiles WHERE organization_id=?').get(target);if(!profile||profile.status!=='PUBLISHED'||!marketplaceIntegrationVisible(viewerOrg,target,profile.visibility))throw Object.assign(new Error('Supplier network profile is not available'),{statusCode:404,code:'SUPPLIER_PROFILE_NOT_AVAILABLE'});const marketplace=marketplacePresenceForOrganization(target);const catalog=db.prepare(`SELECT l.*,p.marketplace_listed,p.price_minor AS marketplace_price_minor,p.stock AS marketplace_stock,p.currency AS marketplace_currency,p.updated_at AS marketplace_updated_at FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT chat_id FROM tenants WHERE organization_id=l.organization_id ORDER BY chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE' ORDER BY l.updated_at DESC,l.id ASC`).all(target).filter(r=>marketplaceIntegrationVisible(viewerOrg,target,r.visibility));const marketplaceByProduct=new Map(marketplace.listings.map(x=>[String(x.productId),x]));const linkedCatalog=catalog.slice(0,100).map(r=>({id:r.id,productId:r.product_id,supplierSku:r.supplier_sku,unit:r.unit,indicativePriceMinor:r.indicative_price_minor,currency:r.currency,leadTimeDays:r.lead_time_days,availabilityStatus:r.availability_status,marketplace:marketplaceByProduct.has(String(r.product_id))?{listed:true,...marketplaceByProduct.get(String(r.product_id))}:{listed:false}}));const result={organization:{id:org.id,name:org.name,country:org.country,currency:org.currency,timezone:org.timezone},identity:{canonicalOrganizationId:org.id,marketplaceSellerIdentity:'organization',procurementSupplierIdentity:'organization',sameCanonicalIdentity:true},roles:{procurementSupplier:!!participation,procurementSupplierActive:participation?.status==='ACTIVE',supplierNetworkPublished:true,marketplacePresence:marketplace.present},marketplace:{listingCount:marketplace.listingCount,listings:marketplace.listings},supplierNetwork:{catalogCount:catalog.length,catalogListings:linkedCatalog},authority:{marketplaceListings:'commerce',supplierParticipation:'procurement',supplierNetworkData:'supplier_network'},mutation:{marketplace:false,supplierNetwork:false,procurement:false,inventory:false,payment:false}};audit(String(chatId),'supplier.network.marketplace_integration.viewed','supplier_network_marketplace_integration',target,{targetOrganizationId:target,marketplaceListingCount:marketplace.listingCount,catalogCount:catalog.length},{organizationId:viewerOrg,actorId:actor?.userId||null});return result;}
+function marketplacePresenceForOrganization(organizationId){const rows=db.prepare(`SELECT cp.chat_id AS sellerId,cp.product_id,cp.price_minor,cp.stock,cp.currency,cp.updated_at FROM catalog_products cp JOIN tenants t ON t.chat_id=cp.chat_id LEFT JOIN catalog_product_identities cpi ON cpi.chat_id=cp.chat_id AND cpi.legacy_product_id=cp.product_id WHERE t.organization_id=? AND cp.marketplace_listed=1 AND (cpi.id IS NULL OR cpi.status='ACTIVE') ORDER BY cp.updated_at DESC,cp.product_id ASC`).all(String(organizationId));return {present:rows.length>0,listingCount:rows.length,listings:rows.slice(0,50).map(r=>({sellerId:r.sellerId,productId:r.product_id,priceMinor:r.price_minor,stock:r.stock==null?null:Number(r.stock),currency:r.currency,updatedAt:r.updated_at}))};}
+export async function getSupplierNetworkMarketplaceIntegration(chatId,supplierOrganizationId='',actor=null){ensureDatabase();const viewerOrg=await tenantOrganizationId(chatId);assertProcurementActor(viewerOrg,actor);const target=String(supplierOrganizationId||viewerOrg).trim();const org=db.prepare('SELECT id,name,country,currency,timezone FROM organizations WHERE id=?').get(target);if(!org)throw Object.assign(new Error('Organization not found'),{statusCode:404,code:'ORGANIZATION_NOT_FOUND'});const participation=supplierParticipantRow(target);if(target!==String(viewerOrg)&&(!participation||participation.status!=='ACTIVE'||!participation.discoverable))throw Object.assign(new Error('Supplier organization is not available for network integration'),{statusCode:404,code:'SUPPLIER_NOT_AVAILABLE'});const profile=db.prepare('SELECT * FROM supplier_network_profiles WHERE organization_id=?').get(target);if(!profile||profile.status!=='PUBLISHED'||!marketplaceIntegrationVisible(viewerOrg,target,profile.visibility))throw Object.assign(new Error('Supplier network profile is not available'),{statusCode:404,code:'SUPPLIER_PROFILE_NOT_AVAILABLE'});const marketplace=marketplacePresenceForOrganization(target);const catalog=db.prepare(`SELECT l.*,p.marketplace_listed,p.price_minor AS marketplace_price_minor,p.stock AS marketplace_stock,p.currency AS marketplace_currency,p.updated_at AS marketplace_updated_at FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT chat_id FROM tenants WHERE organization_id=l.organization_id ORDER BY chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM catalog_product_identities cpi WHERE cpi.chat_id=p.chat_id AND cpi.legacy_product_id=p.product_id AND cpi.status='RETIRED') ORDER BY l.updated_at DESC,l.id ASC`).all(target).filter(r=>marketplaceIntegrationVisible(viewerOrg,target,r.visibility));const marketplaceByProduct=new Map(marketplace.listings.map(x=>[String(x.productId),x]));const linkedCatalog=catalog.slice(0,100).map(r=>({id:r.id,productId:r.product_id,supplierSku:r.supplier_sku,unit:r.unit,indicativePriceMinor:r.indicative_price_minor,currency:r.currency,leadTimeDays:r.lead_time_days,availabilityStatus:r.availability_status,marketplace:marketplaceByProduct.has(String(r.product_id))?{listed:true,...marketplaceByProduct.get(String(r.product_id))}:{listed:false}}));const result={organization:{id:org.id,name:org.name,country:org.country,currency:org.currency,timezone:org.timezone},identity:{canonicalOrganizationId:org.id,marketplaceSellerIdentity:'organization',procurementSupplierIdentity:'organization',sameCanonicalIdentity:true},roles:{procurementSupplier:!!participation,procurementSupplierActive:participation?.status==='ACTIVE',supplierNetworkPublished:true,marketplacePresence:marketplace.present},marketplace:{listingCount:marketplace.listingCount,listings:marketplace.listings},supplierNetwork:{catalogCount:catalog.length,catalogListings:linkedCatalog},authority:{marketplaceListings:'commerce',supplierParticipation:'procurement',supplierNetworkData:'supplier_network'},mutation:{marketplace:false,supplierNetwork:false,procurement:false,inventory:false,payment:false}};audit(String(chatId),'supplier.network.marketplace_integration.viewed','supplier_network_marketplace_integration',target,{targetOrganizationId:target,marketplaceListingCount:marketplace.listingCount,catalogCount:catalog.length},{organizationId:viewerOrg,actorId:actor?.userId||null});return result;}
 
 export async function discoverSupplierNetwork(chatId, input={}, actor=null){
   ensureDatabase();
@@ -5316,7 +5366,7 @@ export async function discoverSupplierNetwork(chatId, input={}, actor=null){
     const profile={displayName:supplier.display_name,description:supplier.description||'',businessCategories:parseJSON(supplier.business_categories_json,[]),serviceSummary:supplier.service_summary||'',visibility:supplier.profile_visibility};
     const searchBlob=[supplier.organization_name,profile.displayName,profile.description,profile.serviceSummary,...profile.businessCategories].join(' ').toLowerCase();
     if(q && !searchBlob.includes(q)) continue;
-    const catalog=db.prepare(`SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
+    const catalog=db.prepare(`SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM catalog_product_identities cpi WHERE cpi.chat_id=p.chat_id AND cpi.legacy_product_id=p.product_id AND cpi.status='RETIRED')`).all(sid).filter(r=>visible(r.visibility));
     const capabilities=db.prepare(`SELECT * FROM supplier_network_capabilities WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
     const areas=db.prepare(`SELECT * FROM supplier_network_service_areas WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
     const capacities=db.prepare(`SELECT * FROM supplier_network_capacity_signals WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
@@ -5678,7 +5728,10 @@ function assertCatalogProductForOrganization(chatId, productId, organizationId) 
   const row = db.prepare(`
     SELECT cp.* FROM catalog_products cp
     JOIN tenants t ON t.chat_id = cp.chat_id
+    LEFT JOIN catalog_product_identities cpi
+      ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
     WHERE cp.chat_id = ? AND cp.product_id = ? AND t.organization_id = ?
+      AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
   `).get(String(chatId), String(productId), String(organizationId));
   if (!row) throw Object.assign(new Error('Product not found'), { statusCode: 404, code: 'PRODUCT_NOT_FOUND' });
   return row;
@@ -5992,9 +6045,12 @@ export async function upsertB2BPricingConfiguration(chatId, input = {}, actor = 
         statusCode: 400, code: 'VOLUME_DISCOUNT_RULE_INVALID',
       });
     }
-    const productRow = db.prepare(
-      'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
-    ).get(String(chatId), productId);
+    const productRow = db.prepare(`
+      SELECT cp.product_json FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(String(chatId), productId);
     if (!productRow) {
       throw Object.assign(new Error('Volume discount Product was not found in this tenant catalog'), {
         statusCode: 404, code: 'VOLUME_DISCOUNT_PRODUCT_NOT_FOUND',
@@ -8421,8 +8477,12 @@ function validateServiceResourceReferences(chatId, organizationId, input) {
   const locationId = input.locationId == null && input.location_id == null
     ? null : String(input.locationId ?? input.location_id).trim();
   if (serviceItemId) {
-    const catalogRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?')
-      .get(String(chatId), serviceItemId);
+    const catalogRow = db.prepare(`
+      SELECT cp.product_json FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(String(chatId), serviceItemId);
     const product = catalogRow ? parseJSON(catalogRow.product_json, {}) : null;
     if (!product || String(product.item_type ?? product.type ?? '').trim().toLowerCase() !== 'service') {
       throw Object.assign(new Error('Service resource must reference an existing Catalog item of type service'), {
@@ -9134,16 +9194,50 @@ export async function recordServiceDeliveryAssessment(chatId, serverOrderId, inp
   }
 }
 
+function ensureCatalogProductIdentity(chatId, productId) {
+  const tenantId = String(chatId);
+  const legacyId = String(productId);
+  const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(tenantId);
+  if (!tenant?.organization_id) throw Object.assign(new Error('Catalog tenant has no canonical organization'), { statusCode: 409, code: 'CATALOG_ORGANIZATION_REQUIRED' });
+  let identity = db.prepare('SELECT * FROM catalog_product_identities WHERE chat_id = ? AND legacy_product_id = ?').get(tenantId, legacyId);
+  if (!identity) {
+    const now = nowIso();
+    const id = crypto.randomUUID();
+    db.prepare(`
+      INSERT INTO catalog_product_identities
+        (id, organization_id, chat_id, legacy_product_id, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?)
+    `).run(id, String(tenant.organization_id), tenantId, legacyId, now, now);
+    identity = db.prepare('SELECT * FROM catalog_product_identities WHERE id = ?').get(id);
+  }
+  if (String(identity.organization_id) !== String(tenant.organization_id)) {
+    throw Object.assign(new Error('Catalog identity organization binding does not match its tenant'), { statusCode: 409, code: 'CATALOG_IDENTITY_SCOPE_MISMATCH' });
+  }
+  if (identity.status !== 'ACTIVE') {
+    throw Object.assign(new Error('A retired Catalog identity cannot be reused; create a new product identity'), { statusCode: 409, code: 'CATALOG_PRODUCT_ID_RETIRED' });
+  }
+  return identity;
+}
+
 function insertProduct(chatId, product) {
   if (!product || product.id == null) return;
   const normalized = normaliseProduct(product);
   const revision = Number.isInteger(normalized.stock_revision) && normalized.stock_revision >= 0 ? normalized.stock_revision : 0;
   normalized.stock_revision = revision;
   normalized.currency = tenantCurrency(chatId);
+  ensureCatalogProductIdentity(chatId, normalized.id);
   db.prepare(`
-    INSERT OR REPLACE INTO catalog_products
+    INSERT INTO catalog_products
       (chat_id, product_id, product_json, price_minor, stock, marketplace_listed, updated_at, stock_revision, currency)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(chat_id, product_id) DO UPDATE SET
+      product_json = excluded.product_json,
+      price_minor = excluded.price_minor,
+      stock = excluded.stock,
+      marketplace_listed = excluded.marketplace_listed,
+      updated_at = excluded.updated_at,
+      stock_revision = excluded.stock_revision,
+      currency = excluded.currency
   `).run(String(chatId), String(normalized.id), json(normalized), normalized.price,
     typeof normalized.stock === 'number' ? normalized.stock : null,
     normalized.marketplace_listed ? 1 : 0, nowIso(), revision, tenantCurrency(chatId));
@@ -9339,27 +9433,88 @@ export async function listTenants() {
 
 export async function getCatalog(chatId) {
   ensureDatabase();
+  const key = String(chatId);
+  const state = db.prepare('SELECT version FROM catalog_sync_state WHERE chat_id = ?').get(key);
+  const rows = db.prepare(`
+    SELECT cp.*
+    FROM catalog_products cp
+    LEFT JOIN catalog_product_identities cpi
+      ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+    WHERE cp.chat_id = ? AND (cpi.status = 'ACTIVE' OR cpi.id IS NULL)
+    ORDER BY cp.product_id
+  `).all(key);
   return {
-    products: db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? ORDER BY product_id').all(String(chatId)).map(productFromRow),
+    products: rows.map(productFromRow),
+    catalogVersion: Number.isInteger(state?.version) ? state.version : 0,
   };
 }
 
-export async function saveCatalog(chatId, incomingProducts) {
+export async function saveCatalog(chatId, incomingProducts, expectedCatalogVersion = undefined) {
   ensureDatabase();
   const key = String(chatId);
   const products = (Array.isArray(incomingProducts) ? incomingProducts : []).filter(p => p && p.id != null).map(normaliseProduct);
+  const incomingProductIds = new Set();
+  for (const product of products) {
+    const id = String(product.id);
+    if (incomingProductIds.has(id)) {
+      throw Object.assign(new Error(`Catalog snapshot contains duplicate product ID: ${id}`), { statusCode: 400, code: 'CATALOG_DUPLICATE_PRODUCT_ID' });
+    }
+    incomingProductIds.add(id);
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
-    const current = new Map(db.prepare('SELECT * FROM catalog_products WHERE chat_id = ?').all(key).map(row => [String(row.product_id), row]));
+    const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
+    if (!tenant?.organization_id) throw Object.assign(new Error('Catalog tenant has no canonical organization'), { statusCode: 409, code: 'CATALOG_ORGANIZATION_REQUIRED' });
+    db.prepare(`
+      INSERT OR IGNORE INTO catalog_sync_state (chat_id, version, updated_at)
+      VALUES (?, 0, ?)
+    `).run(key, nowIso());
+    const syncState = db.prepare('SELECT version FROM catalog_sync_state WHERE chat_id = ?').get(key);
+    const currentCatalogVersion = Number(syncState?.version || 0);
+    if (expectedCatalogVersion === undefined) {
+      // Trusted in-process callers operate on the current canonical state.
+      // The HTTP boundary always passes an explicit version or null, so
+      // external full-snapshot writes cannot bypass optimistic concurrency.
+      expectedCatalogVersion = currentCatalogVersion;
+    } else if (!Number.isInteger(expectedCatalogVersion) || expectedCatalogVersion < 0) {
+      if (currentCatalogVersion !== 0) {
+        throw Object.assign(new Error('Catalog version is required for updates to an existing Catalog'), { statusCode: 409, code: 'CATALOG_VERSION_REQUIRED', catalogVersion: currentCatalogVersion });
+      }
+      expectedCatalogVersion = 0;
+    }
+    if (expectedCatalogVersion !== currentCatalogVersion) {
+      throw Object.assign(new Error('Catalog changed on the server; refresh and reconcile before saving'), { statusCode: 409, code: 'CATALOG_VERSION_CONFLICT', catalogVersion: currentCatalogVersion });
+    }
+
+    const allCurrentRows = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ?').all(key);
+    const activeCurrentRows = [];
+    for (const row of allCurrentRows) {
+      const existingIdentity = db.prepare('SELECT status FROM catalog_product_identities WHERE chat_id = ? AND legacy_product_id = ?')
+        .get(key, String(row.product_id));
+      if (!existingIdentity) {
+        ensureCatalogProductIdentity(key, row.product_id);
+        activeCurrentRows.push(row);
+      } else if (existingIdentity.status === 'ACTIVE') {
+        ensureCatalogProductIdentity(key, row.product_id);
+        activeCurrentRows.push(row);
+      }
+    }
+    const current = new Map(activeCurrentRows.map(row => [String(row.product_id), row]));
+    const incomingIds = new Set(products.map(product => String(product.id)));
+
     for (const product of products) {
       const row = current.get(String(product.id));
+      const identity = db.prepare('SELECT * FROM catalog_product_identities WHERE chat_id = ? AND legacy_product_id = ?')
+        .get(key, String(product.id));
+      if (identity?.status === 'RETIRED') {
+        throw Object.assign(new Error('A retired Catalog identity cannot be reused; create a new product identity'), { statusCode: 409, code: 'CATALOG_PRODUCT_ID_RETIRED' });
+      }
       if (!row) { product.stock_revision = 0; continue; }
       const previousPayload = parseJSON(row.product_json, {});
       const previousType = String(previousPayload.item_type ?? previousPayload.type ?? '').trim().toLowerCase() === 'service' ? 'service' : 'product';
       const nextType = product.item_type === 'service' ? 'service' : 'product';
       if (previousType !== nextType) {
-        const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
-        const hasInventoryHistory = tenant?.organization_id && db.prepare(
+        const hasInventoryHistory = db.prepare(
           'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? LIMIT 1'
         ).get(String(tenant.organization_id), String(product.id));
         const hasOrderHistory = db.prepare('SELECT order_json FROM orders WHERE chat_id = ?').all(key).some(orderRow => {
@@ -9385,20 +9540,53 @@ export async function saveCatalog(chatId, incomingProducts) {
         product.stock_revision = newStock !== oldStock ? currentRevision + 1 : currentRevision;
       }
     }
-    db.prepare('DELETE FROM catalog_products WHERE chat_id = ?').run(key);
+
     const currency = tenantCurrency(key);
     for (const product of products) {
       product.currency = currency;
       insertProduct(key, product);
     }
-    // Phase 10.5: if this is the first tracked catalog snapshot, seed the
-    // append-only ledger from the existing stock projection. Subsequent
-    // catalog writes do not create another opening balance.
+
+    // Missing IDs in a version-matched full snapshot are explicit retirement
+    // commands. Keep the identity tombstone and row for historical consumers;
+    // remove Marketplace publication immediately and never permit ID reuse.
+    const retire = db.prepare(`
+      UPDATE catalog_product_identities
+      SET status = 'RETIRED', updated_at = ?, retired_at = ?
+      WHERE chat_id = ? AND legacy_product_id = ? AND status = 'ACTIVE'
+    `);
+    const unpublish = db.prepare(`
+      UPDATE catalog_products SET marketplace_listed = 0, updated_at = ?
+      WHERE chat_id = ? AND product_id = ?
+    `);
+    const retiredProductIds = [];
+    for (const row of activeCurrentRows) {
+      const id = String(row.product_id);
+      if (!incomingIds.has(id)) {
+        const retiredAt = nowIso();
+        retire.run(retiredAt, retiredAt, key, id);
+        unpublish.run(retiredAt, key, id);
+        retiredProductIds.push(id);
+      }
+    }
+
     ensureInventoryOpeningBalances(key);
-    audit(key, 'catalog.replaced', 'catalog', key, { productCount: products.length });
+    const nextVersion = currentCatalogVersion + 1;
+    db.prepare('UPDATE catalog_sync_state SET version = ?, updated_at = ? WHERE chat_id = ?')
+      .run(nextVersion, nowIso(), key);
+    audit(key, 'catalog.replaced', 'catalog', key, {
+      productCount: products.length,
+      catalogVersion: nextVersion,
+      persistence: 'versioned_upsert_and_retirement',
+      retiredProductIds,
+    });
+    const savedCatalog = await getCatalog(key);
     db.exec('COMMIT');
-    return products;
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return savedCatalog.products;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
 }
 
 function customerFromRow(row) {
@@ -14220,9 +14408,13 @@ function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canoni
       });
       continue;
     }
-    const catalog = db.prepare(
-      'SELECT price_minor, currency, product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
-    ).get(String(chatId), itemId);
+    const catalog = db.prepare(`
+      SELECT cp.price_minor, cp.currency, cp.product_json
+      FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(String(chatId), itemId);
     if (!catalog) {
       reasonCodes.add('CATALOG_ITEM_NOT_FOUND');
       lineAssessments.push({
@@ -14424,7 +14616,12 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
           if (Number.isInteger(item.qty)) continue;
           const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
           const catalogRow = productId
-            ? db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(key, productId)
+            ? db.prepare(`
+                SELECT cp.product_json FROM catalog_products cp
+                LEFT JOIN catalog_product_identities cpi
+                  ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+                WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+              `).get(key, productId)
             : null;
           const catalogItem = catalogRow ? normaliseProduct(parseJSON(catalogRow.product_json, {})) : null;
           const submittedUnit = String(item.unit ?? '').trim();
@@ -14620,7 +14817,10 @@ export async function searchMarketplaceListings() {
     SELECT p.*, t.seller_name, t.branding_json, t.vendor_code
     FROM catalog_products p
     JOIN tenants t ON t.chat_id = p.chat_id
+    LEFT JOIN catalog_product_identities cpi
+      ON cpi.chat_id = p.chat_id AND cpi.legacy_product_id = p.product_id
     WHERE p.marketplace_listed = 1
+      AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
     ORDER BY p.updated_at DESC
   `).all().map(row => {
     const product = productFromRow(row);
@@ -14706,8 +14906,13 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
   // The catalog remains authoritative for item type, profile, and delivery model.
   const catalogCandidates = normalizedItems.map(line => ({
     line,
-    row: db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?')
-      .get(line.seller_id, line.item_id),
+    row: db.prepare(`
+      SELECT cp.* FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ?
+        AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(line.seller_id, line.item_id),
   }));
   const logisticsCandidates = catalogCandidates.filter(({ row }) => {
     if (!row) return false; // canonical checkout emits the existing missing-item error inside its transaction
@@ -14802,7 +15007,13 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
 
       let serviceDeliveryRequest = null;
       for (const [itemId, qty] of sellerLines) {
-        const row = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(sellerId, itemId);
+        const row = db.prepare(`
+          SELECT cp.* FROM catalog_products cp
+          LEFT JOIN catalog_product_identities cpi
+            ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+          WHERE cp.chat_id = ? AND cp.product_id = ?
+            AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+        `).get(sellerId, itemId);
         if (!row) throw Object.assign(new Error(`Item no longer listed: ${itemId}`), { statusCode: 409 });
         const product = productFromRow(row);
         if (!product.marketplace_listed) {
@@ -17077,7 +17288,12 @@ function normalizeRestaurantRecipeInput(chatId, input = {}) {
   }
   const menuProductId = input.menuProductId ?? input.menu_product_id ?? null;
   if (menuProductId != null && String(menuProductId).trim()) {
-    const menuProduct = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(String(chatId), String(menuProductId));
+    const menuProduct = db.prepare(`
+      SELECT cp.product_json FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(String(chatId), String(menuProductId));
     if (!menuProduct) throw Object.assign(new Error('Recipe menu product does not exist in this organization'), { statusCode: 422, code: 'RESTAURANT_RECIPE_MENU_PRODUCT_INVALID' });
   }
   if (!Array.isArray(input.ingredients) || input.ingredients.length < 1 || input.ingredients.length > 100) {
@@ -17095,7 +17311,12 @@ function normalizeRestaurantRecipeInput(chatId, input = {}) {
     if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100000000 || !unit || unit.length > 40) {
       throw Object.assign(new Error(`Recipe ingredient ${productId} quantity and unit are invalid`), { statusCode: 400, code: 'INVALID_RESTAURANT_RECIPE_INGREDIENT' });
     }
-    const productRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(String(chatId), productId);
+    const productRow = db.prepare(`
+      SELECT cp.product_json FROM catalog_products cp
+      LEFT JOIN catalog_product_identities cpi
+        ON cpi.chat_id = cp.chat_id AND cpi.legacy_product_id = cp.product_id
+      WHERE cp.chat_id = ? AND cp.product_id = ? AND (cpi.id IS NULL OR cpi.status = 'ACTIVE')
+    `).get(String(chatId), productId);
     if (!productRow) throw Object.assign(new Error(`Ingredient product ${productId} does not exist in this organization`), { statusCode: 422, code: 'RESTAURANT_RECIPE_INGREDIENT_PRODUCT_INVALID' });
     const product = parseJSON(productRow.product_json, {});
     if (String(product.item_type ?? product.type ?? 'product').toLowerCase() === 'service') {
