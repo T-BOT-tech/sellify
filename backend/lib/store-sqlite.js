@@ -13201,15 +13201,15 @@ export async function cancelFulfillmentBatch(chatId, serverOrderId, batchId, inp
         statusCode: 409, code: 'FULFILLMENT_BATCH_PARENT_ALREADY_ADVANCED',
       });
     }
-    if (String(batch.status) !== 'OPEN') {
-      throw Object.assign(new Error('Only an open Fulfillment batch can be cancelled'), {
-        statusCode: 409, code: 'FULFILLMENT_BATCH_NOT_OPEN',
-      });
-    }
     if (Number(batch.version) !== expectedVersion) {
       throw Object.assign(new Error('Fulfillment batch version is stale'), {
         statusCode: 409, code: 'FULFILLMENT_BATCH_VERSION_CONFLICT',
         currentVersion: Number(batch.version),
+      });
+    }
+    if (String(batch.status) !== 'OPEN') {
+      throw Object.assign(new Error('Only an open Fulfillment batch can be cancelled'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_NOT_OPEN',
       });
     }
     const now = nowIso();
