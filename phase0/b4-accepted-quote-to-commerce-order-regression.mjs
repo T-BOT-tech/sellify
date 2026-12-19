@@ -100,6 +100,11 @@ try {
   const quoteUi = readFileSync(new URL('../app/src/b2b/quotes.js', import.meta.url), 'utf8');
   const orderQueueUi = readFileSync(new URL('../app/src/orders/queue.js', import.meta.url), 'utf8');
   const orderReceiptUi = readFileSync(new URL('../app/src/orders/receipts.js', import.meta.url), 'utf8');
+  const serviceBookingUi = readFileSync(new URL('../app/src/logistics/service-bookings.js', import.meta.url), 'utf8');
+  assert.match(serviceBookingUi, /booking\.order_line_id/,
+    'Service Booking workspace must resolve the linked immutable Order line');
+  assert.match(serviceBookingUi, /Offering component:/,
+    'Service Booking workspace must surface Offering component provenance');
   assert.match(orderQueueUi, /offering_pricing/, 'seller Order queue must display fixed-bundle pricing snapshots');
   assert.match(orderReceiptUi, /offering_pricing/, 'seller Order receipts must display fixed-bundle pricing snapshots');
   assert.match(quoteUi, /quote\.orderConversion\?\.orderId/);
