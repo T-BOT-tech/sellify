@@ -264,6 +264,19 @@ export function retryCommand(eventId) {
   return next.find(event => event.eventId === existing.eventId);
 }
 
+export function dismissFailedCommand(eventId) {
+  const existing = outboxEvents.find(event =>
+    event.eventId === String(eventId) && event.kind === 'command' && event.status === 'failed'
+  );
+  if (!existing) return null;
+  const next = outboxEvents.map(event => event.eventId === existing.eventId
+    ? { ...event, status: 'dismissed', dismissedAt: new Date().toISOString() }
+    : event);
+  setOutboxEvents(next);
+  persist();
+  return next.find(event => event.eventId === existing.eventId);
+}
+
 export async function flushOutbox() {
   const commandResult = await flushCommandOutbox();
   if (!config.chatId || !config.sessionToken || !navigator.onLine || !outboxEvents.length) {
