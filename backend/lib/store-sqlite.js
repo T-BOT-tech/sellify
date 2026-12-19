@@ -4277,6 +4277,7 @@ if (!applied.includes(39)) {
         organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         order_line_id TEXT NOT NULL,
         catalog_item_id TEXT NOT NULL,
+        unit_code TEXT NOT NULL DEFAULT '',
         allocated_quantity_units INTEGER NOT NULL CHECK (allocated_quantity_units > 0),
         quantity_precision INTEGER NOT NULL CHECK (quantity_precision BETWEEN 0 AND 6),
         created_at TEXT NOT NULL,
@@ -12847,6 +12848,7 @@ function fulfillmentBatchFromRow(row) {
       id: String(line.id),
       orderLineId: String(line.order_line_id),
       catalogItemId: String(line.catalog_item_id),
+      unitCode: String(line.unit_code || ''),
       allocatedQuantity: formatQuantityUnits(Number(line.allocated_quantity_units), Number(line.quantity_precision)),
       allocatedQuantityUnits: String(line.allocated_quantity_units),
       quantityPrecision: Number(line.quantity_precision),
@@ -13084,9 +13086,16 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
           remainingQuantity: formatQuantityUnits(Math.max(0, remainingUnits), precision),
         });
       }
+      const unitCode = String(line.unit || line.unit_code || '').trim();
+      if (precision > 0 && !unitCode) {
+        throw Object.assign(new Error('A measured Order line must retain its accepted unit code'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_UNIT_REQUIRED',
+        });
+      }
       allocations.push({
         orderLineId: allocation.orderLineId,
         itemId,
+        unitCode,
         quantityUnits: allocatedUnits,
         quantityPrecision: precision,
       });
@@ -13104,13 +13113,13 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
     const insertLine = db.prepare(`
       INSERT INTO fulfillment_batch_lines
         (id, batch_id, fulfillment_id, server_order_id, organization_id, order_line_id,
-         catalog_item_id, allocated_quantity_units, quantity_precision, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         catalog_item_id, unit_code, allocated_quantity_units, quantity_precision, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const allocation of allocations) {
       insertLine.run(crypto.randomUUID(), batchId, String(fulfillment.id), String(serverOrderId),
-        organizationId, allocation.orderLineId, allocation.itemId, allocation.quantityUnits,
-        allocation.quantityPrecision, now);
+        organizationId, allocation.orderLineId, allocation.itemId, allocation.unitCode,
+        allocation.quantityUnits, allocation.quantityPrecision, now);
     }
     const batchRow = db.prepare('SELECT * FROM fulfillment_batches WHERE id = ?').get(batchId);
     const response = { batch: fulfillmentBatchFromRow(batchRow), replayed: false };
