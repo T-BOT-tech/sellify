@@ -53,6 +53,7 @@ function core(storeOverrides = {}) {
       listPaymentEvidence: store.listPaymentEvidence,
       listPaymentVerifications: store.listPaymentVerifications,
       listPaymentDecisions: store.listPaymentDecisions,
+      recordPaymentStatusObservationConflict: store.recordPaymentStatusObservationConflict,
       ...storeOverrides,
     },
     providerRegistry: { getPaymentProvider },
@@ -507,6 +508,122 @@ test('GAP-1.25 contradictory terminal FAILED observation cannot downgrade an alr
     contradictory.status === 'MISMATCH',
     'the observation must remain visible as a non-authoritative conflict/exception');
   forcedProviderStatus = null;
+});
+
+test('GAP-1.26 same Payment retains distinct append-only observations for one provider transaction', async () => {
+  const base = await setup('COMPLETED');
+  const transactionId = 'TX-SAME-PAYMENT-' + crypto.randomUUID();
+  const first = await store.insertPaymentEvidence(base.chatId, {
+    paymentId: base.payment.id,
+    paymentIntentId: base.payment.paymentIntentId,
+    providerId: 'telebirr',
+    channel: 'api',
+    evidenceType: 'PROVIDER_STATUS',
+    providerTransactionId: transactionId,
+    fingerprint: 'gap1-26-first-' + crypto.randomUUID(),
+    normalizedPayload: { status: 'MATCH' },
+    source: 'provider.getStatus',
+  });
+  const second = await store.insertPaymentEvidence(base.chatId, {
+    paymentId: base.payment.id,
+    paymentIntentId: base.payment.paymentIntentId,
+    providerId: 'telebirr',
+    channel: 'api',
+    evidenceType: 'PROVIDER_STATUS',
+    providerTransactionId: transactionId,
+    fingerprint: 'gap1-26-second-' + crypto.randomUUID(),
+    normalizedPayload: { status: 'MISMATCH' },
+    source: 'provider.getStatus',
+  });
+  assert.equal(first.duplicate, false);
+  assert.equal(second.duplicate, false);
+  assert.notEqual(first.evidence.id, second.evidence.id);
+  assert.equal(first.evidence.paymentAccountId, base.payment.paymentAccountId);
+  assert.equal(second.evidence.paymentAccountId, base.payment.paymentAccountId);
+  const observations = await store.listPaymentEvidence(base.chatId, base.payment.id);
+  assert.equal(observations.filter(row => row.providerTransactionId === transactionId).length, 2);
+});
+
+test('GAP-1.27 cross-Payment transaction collision rejects before orphan evidence is persisted', async () => {
+  const base = await setup('COMPLETED');
+  const secondPayment = await store.createPaymentWithIntent(base.chatId, {
+    paymentAccountId: base.payment.paymentAccountId,
+    providerId: 'telebirr',
+    channel: 'api',
+    amountMinor: 25000,
+    currency: 'ETB',
+    externalReference: 'REF-GAP1-27-' + crypto.randomUUID(),
+    idempotencyKey: 'gap1-27-second-payment-' + crypto.randomUUID(),
+  });
+  const transactionId = 'TX-CROSS-PAYMENT-' + crypto.randomUUID();
+  await store.insertPaymentEvidence(base.chatId, {
+    paymentId: base.payment.id,
+    paymentIntentId: base.payment.paymentIntentId,
+    providerId: 'telebirr',
+    channel: 'api',
+    evidenceType: 'PROVIDER_STATUS',
+    providerTransactionId: transactionId,
+    fingerprint: 'gap1-27-first-' + crypto.randomUUID(),
+    normalizedPayload: { status: 'MATCH' },
+    source: 'provider.getStatus',
+  });
+  await assert.rejects(() => store.insertPaymentEvidence(base.chatId, {
+    paymentId: secondPayment.payment.id,
+    paymentIntentId: secondPayment.intent.id,
+    providerId: 'telebirr',
+    channel: 'api',
+    evidenceType: 'PROVIDER_STATUS',
+    providerTransactionId: transactionId,
+    fingerprint: 'gap1-27-second-' + crypto.randomUUID(),
+    normalizedPayload: { status: 'MATCH' },
+    source: 'provider.getStatus',
+  }), error => error.code === 'PROVIDER_TRANSACTION_DUPLICATE');
+  assert.deepEqual(await store.listPaymentEvidence(base.chatId, secondPayment.payment.id), [],
+    'rejected ownership collision must not leave an orphan evidence row');
+});
+
+test('GAP-1.28 provider transaction identity is scoped by canonical payment account', async () => {
+  const base = await setup('COMPLETED');
+  const secondAccount = await store.createPaymentAccount(base.chatId, {
+    providerId: 'telebirr',
+    accountIdentifier: '251900' + String(Math.floor(Math.random() * 900000 + 100000)),
+    phone: '251900000000',
+  });
+  const secondPayment = await store.createPaymentWithIntent(base.chatId, {
+    paymentAccountId: secondAccount.id,
+    providerId: 'telebirr',
+    channel: 'api',
+    amountMinor: 35000,
+    currency: 'ETB',
+    externalReference: 'REF-GAP1-28-' + crypto.randomUUID(),
+    idempotencyKey: 'gap1-28-second-payment-' + crypto.randomUUID(),
+  });
+  const transactionId = 'TX-ACCOUNT-SCOPED-' + crypto.randomUUID();
+  const first = await store.insertPaymentEvidence(base.chatId, {
+    paymentId: base.payment.id,
+    paymentIntentId: base.payment.paymentIntentId,
+    providerId: 'telebirr',
+    channel: 'api',
+    evidenceType: 'PROVIDER_STATUS',
+    providerTransactionId: transactionId,
+    fingerprint: 'gap1-28-first-' + crypto.randomUUID(),
+    normalizedPayload: { status: 'MATCH' },
+    source: 'provider.getStatus',
+  });
+  const second = await store.insertPaymentEvidence(base.chatId, {
+    paymentId: secondPayment.payment.id,
+    paymentIntentId: secondPayment.intent.id,
+    providerId: 'telebirr',
+    channel: 'api',
+    evidenceType: 'PROVIDER_STATUS',
+    providerTransactionId: transactionId,
+    fingerprint: 'gap1-28-second-' + crypto.randomUUID(),
+    normalizedPayload: { status: 'MATCH' },
+    source: 'provider.getStatus',
+  });
+  assert.equal(first.evidence.paymentAccountId, base.payment.paymentAccountId);
+  assert.equal(second.evidence.paymentAccountId, secondAccount.id);
+  assert.notEqual(first.evidence.paymentAccountId, second.evidence.paymentAccountId);
 });
 
 test.after(async () => {
