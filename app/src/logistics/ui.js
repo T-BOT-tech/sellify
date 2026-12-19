@@ -481,12 +481,12 @@ export function renderLogistics() {
     : canonicalAssignments.filter(a => a.batch_id == null);
   // Enforce the known role scope again at the batch boundary. A shared
   // serverOrderId must never pull sibling lines into a location/courier view.
-  const visibleBatches = courierMode
+  const scopedVisibleBatches = courierMode
     ? canonicalBatches.filter(batch => String(batch.logisticsAssignment?.courierUserId || '') === courierId)
     : organizationWideProgress || !progressLocationIds.length
       ? canonicalBatches
-      : canonicalBatches.filter(batch => progressLocationIds.includes(String(batch.locationId || '')))
-  .map(batch => ({
+      : canonicalBatches.filter(batch => progressLocationIds.includes(String(batch.locationId || '')));
+  const visibleBatches = scopedVisibleBatches.map(batch => ({
     ...batch,
     // A missing accepted snapshot must remain invalid; prevent projection
     // fallback to an unscoped Order quantity.
@@ -500,25 +500,10 @@ export function renderLogistics() {
       return !!assignment && String(assignment.courier_user_id || '') === courierId;
     })
     : orders;
-  const contextualLogisticsRoles = Array.isArray(config.contextualRoles) ? config.contextualRoles : [];
-  const organizationWideProgress = ['owner', 'manager'].includes(workspaceRole)
-    || contextualLogisticsRoles.some(grant =>
-      ['logistics_manager', 'logistics_dispatcher', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
-      && String(grant.scopeType || '').toUpperCase() === 'ORGANIZATION'
-    );
-  const progressLocationIds = [...new Set([
-    ...(config.locationId ? [String(config.locationId)] : []),
-    ...contextualLogisticsRoles
-      .filter(grant => ['logistics_manager', 'logistics_dispatcher', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
-        && String(grant.scopeType || '').toUpperCase() === 'LOCATION')
-      .map(grant => String(grant.scopeId || '')).filter(Boolean),
-  ])];
-  const visibleBatchOrderIds = new Set(visibleBatches.map(batch => String(batch.serverOrderId || '')).filter(Boolean));
-  const progressOrders = courierMode ? []
-    : organizationWideProgress ? orders
-      : progressLocationIds.length
-        ? orders.filter(order => progressLocationIds.includes(String(order.location_id || order.locationId || '')))
-        : orders.filter(order => visibleBatchOrderIds.has(String(order.server_order_id || '')));
+  // Organization-wide grants may see accepted unallocated Order lines.
+  // Scoped users receive only exact accepted line snapshots carried by their
+  // authorized visible batches. Never use Order-level location as authority.
+  const progressOrders = organizationWideProgress ? orders : [];
   const workspace = buildLogisticsOperationalWorkspaceProjection({
     orders: workspaceOrders,
     assignments: visibleAssignments,
