@@ -74,6 +74,51 @@ const overAllocated = buildFulfillmentBatchProgressProjection({
 });
 assert.equal(overAllocated.order_lines[0].status, 'UNKNOWN_OR_INCONSISTENT');
 
+const courierScoped = buildFulfillmentBatchProgressProjection({
+  orders: [],
+  batches: [{
+    ...batch,
+    lines: [{ ...batch.lines[0], orderedQuantity: '5.25', orderedUnit: 'kg' }],
+  }],
+});
+assert.equal(courierScoped.order_lines.length, 1,
+  'courier-scoped batch snapshots must support exact progress without exposing unrelated Order lines');
+assert.equal(courierScoped.order_lines[0].acceptedQuantityUnits, 525);
+assert.equal(courierScoped.order_lines[0].deliveredQuantityUnits, 225);
+assert.equal(courierScoped.order_lines[0].status, 'PARTIALLY_DELIVERED');
+
+const wrongReference = buildFulfillmentBatchProgressProjection({
+  orders: [order],
+  batches: [{
+    ...batch,
+    lines: [{
+      ...batch.lines[0],
+      inventoryMovements: [{
+        ...batch.lines[0].inventoryMovements[0],
+        referenceType: 'fulfillment',
+      }],
+    }],
+  }],
+});
+assert.equal(wrongReference.order_lines[0].status, 'UNKNOWN_OR_INCONSISTENT',
+  'wrong Inventory reference lineage must not be accepted as verified delivery');
+
+const exceptionWithPartialDelivery = buildFulfillmentBatchProgressProjection({
+  orders: [order],
+  batches: [
+    batch,
+    {
+      ...batch, id: 'batch-exception',
+      logisticsAssignment: { assignmentId: 'assignment-exception', status: 'FAILED' },
+      lines: [{
+        ...batch.lines[0], id: 'batch-line-exception', allocatedQuantity: '1.00',
+        inventoryMovements: [], orderedQuantity: '5.25', orderedUnit: 'kg',
+      }],
+    },
+  ],
+});
+assert.equal(exceptionWithPartialDelivery.order_lines[0].status, 'PARTIALLY_DELIVERED_WITH_EXCEPTION');
+
 const contract = fulfillmentBatchProgressProjectionContract();
 assert.equal(contract.inventory_authority, 'inventory');
 assert.equal(contract.order_completion_authority, 'none');
