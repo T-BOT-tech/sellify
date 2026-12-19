@@ -298,12 +298,7 @@ function renderFulfillmentBatchCard(batch, workspaceRole, courierId) {
     </article>`;
 }
 
-export function renderAppointments() {
-  const workspace = document.getElementById('appointmentsWorkspace');
-  if (!workspace) return;
-  workspace.innerHTML = serviceBookingsWorkspaceShell();
-  mountServiceBookingsWorkspace(workspace);
-}
+
 
 let logisticsDispatchFilters = { status: '', courierUserId: '' };
 
