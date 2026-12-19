@@ -75,12 +75,14 @@ A `DISPLAY_ONLY` service component is informational and must not create an opera
   - operator workspace resolves the linked Order line and surfaces the Offering component key.
 - `phase0/b4-accepted-quote-to-commerce-order-regression.mjs`
   - authenticated Quote → Order → Service Booking handoff regression.
+- `phase0/fux-42-core-fulfillment-regression.mjs`
+  - verifies server-generated seller Order-line identities remain stable across sync retries.
 - `phase0/gap-2-production-readiness-regression.mjs`
   - migration sequence and migration-98 contract assertions.
 
 ## Validation cases
 
-The B4 regression exercises:
+The B4 and FUX-42 regressions exercise:
 1. Quote conversion preserves the immutable service Order-line ID.
 2. Normal seller Order sync assigns distinct server-owned line IDs and preserves them on idempotent retry.
 3. Two Offering components referencing the same service Catalog item are independently addressable.
