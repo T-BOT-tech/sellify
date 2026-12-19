@@ -52,6 +52,12 @@ function canOperate() {
 function renderBookingCard(order, booking) {
   const status = String(booking.status || 'REQUESTED').toUpperCase();
   const transitions = NEXT[status] || [];
+  const linkedOrderLine = booking.order_line_id && Array.isArray(order.items)
+    ? order.items.find(item => String(item.order_line_id ?? item.id ?? '') === String(booking.order_line_id))
+    : null;
+  const componentLabel = linkedOrderLine?.offering_component_key
+    ? 'Offering component: ' + linkedOrderLine.offering_component_key
+    : booking.order_line_id ? 'Linked to Order line' : '';
   const mode = String(booking.appointment_mode || '').replaceAll('_', ' ').toLowerCase();
   const date = value => {
     const parsed = new Date(value);
@@ -67,6 +73,7 @@ function renderBookingCard(order, booking) {
     + '</strong><span class="logistics-status">' + escapeHtml(status.replaceAll('_', ' ')) + '</span></div>'
     + '<div class="logistics-meta">Order ' + escapeHtml(order.server_order_id) + ' · ' + escapeHtml(mode || 'appointment')
     + ' · v' + escapeHtml(booking.version) + '</div>'
+    + (componentLabel ? '<div class="logistics-meta">' + escapeHtml(componentLabel) + '</div>' : '')
     + (booking.service_resource_id ? '<div class="logistics-meta">Committed resource: ' + escapeHtml(booking.service_resource_name || booking.service_resource_id) + '</div>' : '')
     + '<div class="logistics-meta">' + escapeHtml(date(booking.requested_start)) + ' – ' + escapeHtml(date(booking.requested_end)) + '</div>'
     + (booking.customer_note ? '<div class="logistics-meta">' + escapeHtml(booking.customer_note) + '</div>' : '')
