@@ -11,6 +11,7 @@ on:
       - 'app/src/sync/catalog.js'
       - 'phase0/catalog-identity-regression.mjs'
       - 'phase0/catalog-identity-migration-regression.mjs'
+      - 'phase0/gap-2-production-readiness-regression.mjs'
       - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
       - 'phase0/first-experience-service-catalog-frontend-sync-regression.mjs'
       - '.github/workflows/catalog-identity.yml'
@@ -51,5 +52,7 @@ jobs:
         run: node phase0/first-experience-service-catalog-frontend-sync-regression.mjs
       - name: Verify Offering freshness when a Catalog identity is retired
         run: node phase0/offering-composition-regression.mjs
+      - name: Verify global migration sequence and production readiness contract
+        run: node phase0/gap-2-production-readiness-regression.mjs
       - name: Verify existing Catalog and commercial regression
         run: node phase0/golden-regression.mjs
