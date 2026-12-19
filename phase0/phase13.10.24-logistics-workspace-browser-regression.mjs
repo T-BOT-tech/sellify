@@ -258,6 +258,7 @@ try {
       items: [
         { order_line_id: 'order-line-progress-1', item_id: 'product-progress-1', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '4', quantity_precision: 0, unit: 'each' },
         { order_line_id: 'order-line-progress-2', item_id: 'product-progress-2', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '3', quantity_precision: 0, unit: 'each' },
+        { order_line_id: 'order-line-progress-3', item_id: 'product-progress-3', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '1', quantity_precision: 0, unit: 'each' },
       ],
     }]);
     state.setFulfillmentBatches([{
@@ -289,6 +290,23 @@ try {
           },
         }],
       }],
+    }, {
+      id: 'batch-progress-unknown',
+      serverOrderId: 'server-order-progress-1',
+      fulfillmentType: 'delivery',
+      status: 'OPEN',
+      executionStatus: 'DELIVERED',
+      locationId: 'loc-browser-1',
+      logisticsAssignment: { assignmentId: 'assignment-progress-unknown', courierUserId: 'courier-browser-1', status: 'DELIVERED' },
+      lines: [{
+        id: 'batch-line-progress-unknown',
+        orderLineId: 'order-line-progress-3',
+        catalogItemId: 'product-progress-3',
+        unitCode: 'each',
+        allocatedQuantity: '1',
+        quantityPrecision: 0,
+        inventoryMovements: [],
+      }],
     }]);
     const logistics = await import('/src/logistics/ui.js');
     logistics.renderLogistics();
@@ -301,7 +319,7 @@ try {
     'accepted physical Order lines without a batch must remain visible');
   assert.match(progressText, /does not declare overall Order completion/,
     'component progress must not claim overall Order completion');
-  assert.equal(await page.locator('[data-progress-status="UNKNOWN_OR_INCONSISTENT"]').count(), 1);
+  assert.match(progressText, /Unknown or inconsistent evidence: 1/,\n    'delivered Logistics state without exact Inventory evidence must remain unknown');
   const schedulingForm = page.locator('#logisticsSchedulingRequestForm');
   await schedulingForm.waitFor();
   await schedulingForm.locator('[name="referenceId"]').fill('fulfillment-browser-1');
