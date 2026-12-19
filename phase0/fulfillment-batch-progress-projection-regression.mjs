@@ -10,6 +10,7 @@ const order = {
     { order_line_id: 'line-1', item_id: 'product-1', catalog_item_type: 'product', qty: '5.25', quantity_precision: 2, unit: 'kg' },
     { order_line_id: 'line-2', item_id: 'service-1', catalog_item_type: 'service', qty: '1', quantity_precision: 0 },
     { order_line_id: 'line-3', item_id: 'product-2', catalog_item_type: 'product', qty: '1', quantity_precision: 0, price_treatment: 'DISPLAY_ONLY' },
+    { order_line_id: 'line-4', item_id: 'product-3', catalog_item_type: 'product', qty: '3', quantity_precision: 0, unit: 'each' },
   ],
 };
 const batch = {
@@ -26,7 +27,10 @@ const batch = {
   }],
 };
 const projection = buildFulfillmentBatchProgressProjection({ orders: [order], batches: [batch] });
-assert.equal(projection.order_lines.length, 1, 'Service and DISPLAY_ONLY lines are not physical batch lines');
+assert.equal(projection.order_lines.length, 2, 'Service and DISPLAY_ONLY lines are excluded; unallocated physical lines remain visible');
+const unallocated = projection.order_lines.find(line => line.orderLineId === 'line-4');
+assert.equal(unallocated.status, 'NOT_ALLOCATED');
+assert.equal(unallocated.unallocatedQuantityUnits, 3);
 assert.equal(projection.order_lines[0].acceptedQuantityUnits, 525);
 assert.equal(projection.order_lines[0].allocatedQuantityUnits, 225);
 assert.equal(projection.order_lines[0].deliveredQuantityUnits, 225);
