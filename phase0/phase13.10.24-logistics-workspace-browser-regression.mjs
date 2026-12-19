@@ -319,7 +319,8 @@ try {
     'accepted physical Order lines without a batch must remain visible');
   assert.match(progressText, /does not declare overall Order completion/,
     'component progress must not claim overall Order completion');
-  assert.match(progressText, /Unknown or inconsistent evidence: 1/,\n    'delivered Logistics state without exact Inventory evidence must remain unknown');
+  assert.match(progressText, /Unknown or inconsistent evidence: 1/,
+    'delivered Logistics state without exact Inventory evidence must remain unknown');
   const schedulingForm = page.locator('#logisticsSchedulingRequestForm');
   await schedulingForm.waitFor();
   await schedulingForm.locator('[name="referenceId"]').fill('fulfillment-browser-1');
