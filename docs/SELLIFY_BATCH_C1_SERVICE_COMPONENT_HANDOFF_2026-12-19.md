@@ -96,9 +96,29 @@ The B4 and FUX-42 regressions exercise:
 
 CI is pending; no test result is claimed until the current PR head completes.
 
-## Remaining Batch C work
+## Remaining Batch C work — verified next gap
 
-This slice establishes exact Service Booking traceability. It does not complete component-level physical Fulfillment or partial Inventory execution. Those must be designed against the existing Core Fulfillment and Inventory authorities as a separate bounded increment, with independent per-line outcomes and no implicit stock movement on Order acceptance.
+This slice establishes exact Service Booking traceability and server-owned Order-line identity. It does not complete component-level physical Fulfillment or partial Inventory execution.
+
+The next source audit found:
+
+- Core Fulfillment (FUX-42/FUX-44) persists one parent fulfillment per canonical seller Order; the existing `fulfillments.server_order_id` is unique.
+- No canonical `fulfillment_lines` or `fulfillment_items` persistence table currently exists.
+- `applyCoreFulfillmentInventoryConsequence` runs at the parent fulfillment's terminal transition and aggregates physical quantities by Catalog product ID. It cannot represent independent partial outcomes for two separate Offering components that use the same Catalog item.
+- The existing unified-fulfillment contract is explicitly projection-only. It composes Commerce, Core Fulfillment, Warehouse, Inventory, Logistics and vertical projections; it is not a mutation authority or a substitute for per-line execution.
+- The current terminal Inventory consequence filters service items through Catalog type, but does not distinguish `DISPLAY_ONLY` product components. This needs an explicit regression and a safe exclusion before extending line-level execution.
+
+### C2 design constraints
+
+1. Reuse Core Fulfillment as the lifecycle authority; do not create a second Fulfillment or a universal workflow engine.
+2. Use the new canonical `order_line_id` on server-synced seller Orders and accepted-Quote Orders as the component reference.
+3. Represent per-line quantity allocation and independent outcome within the existing Fulfillment domain. Decide whether split shipments require multiple shipment allocations per Order before changing the current one-parent-per-Order constraint.
+4. Apply Inventory movements only for actually fulfilled physical quantities, through the existing Inventory authority, with idempotency scoped to the exact fulfillment allocation and Order line.
+5. Exclude Service and `DISPLAY_ONLY` components from physical Inventory consequences; `INCLUDED` physical components still require fulfillment and stock accounting.
+6. Preserve the current parent Order/Fulfillment status as an aggregate compatibility projection, not a second independently editable status.
+7. Keep Marketplace's distinct seller-order/fulfillment contract separate unless a verified adapter boundary requires a shared projection.
+
+The C2 increment must cover split delivery, partial quantity, duplicate Catalog product components, retry after a committed movement, cancellation/return, and historical accepted Order snapshots before production readiness.
 
 ## Release gate
 
