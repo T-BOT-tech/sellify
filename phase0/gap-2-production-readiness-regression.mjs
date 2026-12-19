@@ -73,8 +73,10 @@ assert.ok(migrationPosition(99) > migrationPosition(98), 'legacy Order-line iden
 assert.ok(migrationPosition(100) > migrationPosition(99), 'legacy Order-line identity backfill must follow sidecar table creation');
 assert.ok(migrationPosition(101) > migrationPosition(99), 'Fulfillment batch allocation schema must follow canonical Order-line identity support');
 assert.ok(migrationPosition(102) > migrationPosition(101), 'batch-scoped Logistics assignment migration must follow Fulfillment batch allocation schema');
-assert.match(store, /if \(!applied\.includes\(102\)\)[\s\S]*?ADD COLUMN batch_id TEXT REFERENCES fulfillment_batches\(id\)[\s\S]*?ADD COLUMN proof_json TEXT[\s\S]*?DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment[\s\S]*?idx_delivery_assignments_active_parent[\s\S]*?idx_delivery_assignments_active_batch/,
+assert.match(store, /export function applyDeliveryAssignmentBatchMigration\(db,[\s\S]*?ADD COLUMN batch_id TEXT REFERENCES fulfillment_batches\(id\) ON DELETE CASCADE[\s\S]*?ADD COLUMN proof_json TEXT[\s\S]*?DROP INDEX IF EXISTS idx_delivery_assignments_active_fulfillment[\s\S]*?idx_delivery_assignments_active_parent[\s\S]*?idx_delivery_assignments_active_batch/,
   'migration 102 must extend the canonical Logistics assignment authority with parent/batch scopes and batch proof');
+assert.match(store, /if \(!applied\.includes\(102\)\)[\s\S]*?applyDeliveryAssignmentBatchMigration\(db, nowIso\(\)\)/,
+  'migration 102 must be invoked transactionally by the ordered schema migration runner');
 assert.match(store, /if \(!applied\.includes\(98\)\)[\s\S]*?ALTER TABLE service_bookings ADD COLUMN order_line_id TEXT[\s\S]*?idx_service_bookings_order_line/,
   'migration 98 must preserve exact Order-line identity for Service Booking requests');
 assert.match(store, /if \(!applied\.includes\(99\)\)[\s\S]*?CREATE TABLE IF NOT EXISTS order_line_identity_map[\s\S]*?item_signature TEXT NOT NULL/,
