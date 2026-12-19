@@ -13461,7 +13461,7 @@ function applyFulfillmentBatchInventoryConsequence(chatId, batchRow, fulfillment
       || !Number.isInteger(precision) || precision < 0 || precision > 6
       || precision !== acceptedPrecision
       || String(line.unit_code || '') !== acceptedUnitCode
-      || (acceptedQuantityUnits != null && (!/^\\d+$/.test(String(acceptedQuantityUnits))
+      || (acceptedQuantityUnits != null && (!/^\d+$/.test(String(acceptedQuantityUnits))
         || !Number.isSafeInteger(Number(acceptedQuantityUnits))))) {
       throw Object.assign(new Error('Fulfillment batch quantity/unit snapshot does not match its accepted Order line'), {
         statusCode: 409, code: 'FULFILLMENT_BATCH_QUANTITY_SNAPSHOT_INVALID',
