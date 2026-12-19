@@ -44,7 +44,7 @@ try {
   }]);
   assert.equal(synced[0].status, 'synced');
   const orderId = synced[0].order_id;
-  const db = getDatabaseForTests();
+  const db = getDatabaseForTests();\n  testDb = db;
   const orderRow = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?')
     .get(chatId, orderId);
   const orderJson = JSON.parse(orderRow.order_json);
