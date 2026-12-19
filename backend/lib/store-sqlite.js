@@ -13967,26 +13967,49 @@ export async function listDeliveryAssignments(chatId, actor = null, filters = {}
   }));
 }
 
-export async function getDeliveryAssignment(chatId, serverOrderId, actor = null) {
+export async function getDeliveryAssignment(chatId, serverOrderId, actor = null, input = {}) {
   ensureDatabase();
   const tenant = await getTenant(chatId);
   if (!tenant?.organization_id) return null;
-  const row = db.prepare(`
-    SELECT da.*,
-           f.scheduled_at AS fulfillment_scheduled_at,
-           f.tracking_reference AS fulfillment_tracking_reference,
-           f.destination_json AS fulfillment_destination_json,
-           l.code AS location_code,
-           l.name AS location_name,
-           l.type AS location_type
-    FROM delivery_assignments da
-    JOIN fulfillments f ON f.id = da.fulfillment_id
-    LEFT JOIN locations l ON l.id = da.location_id AND l.organization_id = da.organization_id
-    WHERE f.server_order_id = ? AND da.organization_id = ?
-      AND da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
-    ORDER BY da.updated_at DESC
-    LIMIT 1
-  `).get(String(serverOrderId), String(tenant.organization_id));
+  const batchId = String(input.fulfillmentBatchId || input.fulfillment_batch_id || '').trim() || null;
+  const row = batchId
+    ? db.prepare(`
+        SELECT da.*,
+               f.scheduled_at AS fulfillment_scheduled_at,
+               f.tracking_reference AS fulfillment_tracking_reference,
+               f.destination_json AS fulfillment_destination_json,
+               b.scheduled_at AS batch_scheduled_at,
+               b.tracking_reference AS batch_tracking_reference,
+               b.destination_json AS batch_destination_json,
+               b.proof_json AS batch_proof_json,
+               b.version AS batch_version,
+               l.code AS location_code,
+               l.name AS location_name,
+               l.type AS location_type
+        FROM delivery_assignments da
+        JOIN fulfillments f ON f.id = da.fulfillment_id
+        JOIN fulfillment_batches b ON b.id = da.fulfillment_batch_id
+        LEFT JOIN locations l ON l.id = da.location_id AND l.organization_id = da.organization_id
+        WHERE f.server_order_id = ? AND da.organization_id = ? AND da.fulfillment_batch_id = ?
+        ORDER BY da.updated_at DESC, da.assigned_at DESC, da.id DESC
+        LIMIT 1
+      `).get(String(serverOrderId), String(tenant.organization_id), batchId)
+    : db.prepare(`
+        SELECT da.*,
+               f.scheduled_at AS fulfillment_scheduled_at,
+               f.tracking_reference AS fulfillment_tracking_reference,
+               f.destination_json AS fulfillment_destination_json,
+               l.code AS location_code,
+               l.name AS location_name,
+               l.type AS location_type
+        FROM delivery_assignments da
+        JOIN fulfillments f ON f.id = da.fulfillment_id
+        LEFT JOIN locations l ON l.id = da.location_id AND l.organization_id = da.organization_id
+        WHERE f.server_order_id = ? AND da.organization_id = ? AND da.fulfillment_batch_id IS NULL
+          AND da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY')
+        ORDER BY da.updated_at DESC
+        LIMIT 1
+      `).get(String(serverOrderId), String(tenant.organization_id));
   if (!row) return null;
   const isCourier = (Array.isArray(actor?.roles) && actor.roles.includes('logistics_courier'))
     || actor?.role === 'logistics_courier';
@@ -14017,19 +14040,22 @@ export async function getDeliveryAssignment(chatId, serverOrderId, actor = null)
   }
   return {
     ...row,
+    fulfillmentBatchId: row.fulfillment_batch_id || null,
+    batchVersion: row.batch_version == null ? null : Number(row.batch_version),
+    proof: row.batch_proof_json ? parseJSON(row.batch_proof_json, row.batch_proof_json) : null,
     dispatch: {
       locationId: row.location_id || null,
       locationCode: row.location_code || null,
       locationName: row.location_name || null,
       locationType: row.location_type || null,
-      scheduledAt: row.fulfillment_scheduled_at || null,
-      trackingReference: row.fulfillment_tracking_reference || null,
-      destination: parseJSON(row.fulfillment_destination_json, null),
+      scheduledAt: row.batch_scheduled_at || row.fulfillment_scheduled_at || null,
+      trackingReference: row.batch_tracking_reference || row.fulfillment_tracking_reference || null,
+      destination: parseJSON(row.batch_destination_json || row.fulfillment_destination_json, null),
     },
   };
 }
 
-export async function assertCourierOwnsDelivery(chatId, serverOrderId, actor) {
+export async function assertCourierOwnsDelivery(chatId, serverOrderId, actor, input = {}) {
   ensureDatabase();
   const tenant = await getTenant(chatId);
   const actorUserId = String(actor?.userId || '').trim();
@@ -14046,7 +14072,7 @@ export async function assertCourierOwnsDelivery(chatId, serverOrderId, actor) {
   if (!memberships.length) {
     throw Object.assign(new Error('Active logistics courier role is required'), { statusCode: 403, code: 'COURIER_ROLE_REQUIRED' });
   }
-  const assignment = await getDeliveryAssignment(chatId, serverOrderId, actor);
+  const assignment = await getDeliveryAssignment(chatId, serverOrderId, actor, input);
   if (!assignment || String(assignment.courier_user_id) !== actorUserId) {
     throw Object.assign(new Error('Courier is not assigned to this delivery'), { statusCode: 403, code: 'COURIER_ASSIGNMENT_REQUIRED' });
   }
