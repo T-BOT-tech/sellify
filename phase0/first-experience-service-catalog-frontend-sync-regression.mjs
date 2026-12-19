@@ -727,7 +727,12 @@ assert.match(catalogSource, /if \(!await persistCatalogVersionForTenant\(config\
   'failed background version persistence must roll back the in-memory Catalog and version');
 assert.match(catalogSource, /if \(!await persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)\) \{[\s\S]*?setProducts\(previousProducts\);[\s\S]*?setCatalogVersion\(previousVersion\); return;/,
   'failed accepted-base persistence must roll back the in-memory Catalog and version');
-assert.match(catalogSource, /const previousProducts = products;[\s\S]*?setProducts\(data\.products \? sanitizeRemoteProducts\(data\.products\) : products\);[\s\S]*?const saved = await saveJSONAsync\(STORAGE_KEYS\.products, products\);[\s\S]*?persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\);[\s\S]*?if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?pending catalog snapshot; pending sync state was retained/,
+assert.match(catalogSource, /const confirmedProducts = data\.products \? sanitizeRemoteProducts\(data\.products\) : products;[\s\S]*?const previousProducts = products;[\s\S]*?setProducts\(confirmedProducts\);[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, products\)/,
+  'successful Catalog sync must persist the server-confirmed product snapshot');
+assert.match(catalogSource, /persistCatalogVersionForTenant\(config\.chatId, confirmedVersion\)[\s\S]*?persistAcceptedCatalogBase\(config\.chatId, confirmedProducts, confirmedVersion\)[\s\S]*?setCatalogVersion\(confirmedVersion\)[\s\S]*?markCatalogSynced\(\)/,
+  'successful Catalog sync must persist the confirmed version and accepted base before clearing pending state');
+assert.match(catalogSource, /if \(!await saveJSONAsync\(STORAGE_KEYS\.products, products\)\) \{[\s\S]*?setProducts\(previousProducts\);[\s\S]*?pending sync state was retained/,
+  'failed server-confirmed snapshot persistence must restore the prior in-memory Catalog and retain pending state');
   'successful catalog sync must durably persist the server-confirmed catalog and version before clearing the pending marker');
 assert.match(catalogSource, /if \(res\.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT'\) \{[\s\S]*?Your local edits remain saved; reconcile before retrying/,
   'stock conflicts must preserve the complete local pending snapshot instead of overwriting unrelated offline edits');
