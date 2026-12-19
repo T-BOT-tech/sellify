@@ -14,7 +14,7 @@ const order = {
   ],
 };
 const batch = {
-  id: 'batch-1', serverOrderId: 'order-1', organizationId: 'org-1', locationId: 'loc-1', status: 'OPEN', version: 1,
+  id: 'batch-1', serverOrderId: 'order-1', fulfillmentId: 'fulfillment-1', organizationId: 'org-1', locationId: 'loc-1', status: 'OPEN', version: 1,
   logisticsAssignment: { assignmentId: 'assignment-1', status: 'DELIVERED', version: 4 },
   lines: [{
     id: 'batch-line-1', orderLineId: 'line-1', catalogItemId: 'product-1',
@@ -23,7 +23,7 @@ const batch = {
       eventId: 'fulfillment-batch-sale:batch-1:batch-line-1',
       organizationId: 'org-1', productId: 'product-1', locationId: 'loc-1', quantity: -2.25, movementType: 'SALE',
       referenceType: 'fulfillment_batch', referenceId: 'batch-1',
-      metadata: { batchId: 'batch-1', batchLineId: 'batch-line-1', orderLineId: 'line-1', logisticsAssignmentId: 'assignment-1', allocatedQuantity: '2.25', quantityPrecision: 2 },
+      metadata: { orderId: 'order-1', fulfillmentId: 'fulfillment-1', batchId: 'batch-1', batchLineId: 'batch-line-1', orderLineId: 'line-1', logisticsAssignmentId: 'assignment-1', logisticsCommandKey: 'cmd-1', allocatedQuantity: '2.25', quantityPrecision: 2, unitCode: 'kg' },
     }],
   }],
 };
