@@ -13884,6 +13884,10 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
     }, { organizationId, locationId: locationId ? String(locationId) : null, actorId: actorUserId });
     db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, key, String(serverOrderId), assignmentFingerprint, id, now);
+    if (batchId) {
+      db.prepare('UPDATE fulfillment_batches SET version = version + 1, updated_by_user_id = ?, updated_at = ? WHERE id = ? AND organization_id = ?')
+        .run(actorUserId, now, batchId, organizationId);
+    }
     db.exec('COMMIT');
     return row;
   } catch (error) {
@@ -15180,6 +15184,11 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       ? parseJSON(batchRow.proof_json, batchRow.proof_json) : null;
     // Batch proof is independent and immutable per shipment. Parent proof
     // remains the legacy single-delivery proof only for parent assignments.
+    if (batchId && normalizedAction !== 'DELIVERED' && proofInput !== undefined) {
+      throw Object.assign(new Error('Batch delivery proof may only be captured with the DELIVERED transition'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_PROOF_TRANSITION_INVALID',
+      });
+    }
     const existingProofForImmutability = batchId ? batchProof : (canonicalFulfillmentProof ?? legacyOrderProof);
     if (existingProofForImmutability != null && proofInput !== undefined
       && JSON.stringify(existingProofForImmutability) !== JSON.stringify(proofInput)) {
