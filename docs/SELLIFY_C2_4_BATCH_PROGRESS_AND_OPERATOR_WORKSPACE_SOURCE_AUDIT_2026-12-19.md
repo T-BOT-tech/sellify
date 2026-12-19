@@ -30,6 +30,8 @@ The parent Fulfillment is not a roll-up command target for batch execution. A ba
 - `POST /tenants/:tenant/orders/:order/fulfillment/batches/:batch/cancel` cancels an eligible uncommitted batch.
 - `GET/POST/PATCH /tenants/:tenant/orders/:order/fulfillment/batches/:batch/delivery-assignment` reads, assigns, and transitions a batch-scoped Logistics assignment.
 - `GET /tenants/:tenant/delivery-assignments` deliberately defaults to parent-scoped assignments (`batch_id IS NULL`). It is not a batch workload endpoint.
+- C2.4 now adds `GET /tenants/:tenant/fulfillment-batches`, backed by `listFulfillmentBatches`, with location, current-courier, execution-status and bounded-limit filters. It is a tenant/location-authorized collection read for delivery batches; the per-Order endpoint remains canonical for one Order.
+- The collection read currently enriches batch lines from accepted Order snapshots and returns the latest Logistics assignment, but it does not yet attach matching Inventory ledger movements to each line. The progress projection therefore cannot yet verify delivered evidence end-to-end from this response; this is a concrete remaining read-model gap, not a reason to create another Inventory API or lifecycle.
 - Parent delivery-assignment routes remain NULL-scoped and must not return batch assignments.
 
 The current API can therefore retrieve a batch list per Order, but there is no tenant/location-scoped aggregate batch-workload read endpoint.
