@@ -6,6 +6,7 @@ import path from 'node:path';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sellify-fulfillment-batches-'));
 process.env.SELLIFY_DATA_DIR = dataDir;
 process.env.SELLIFY_DB_PATH = path.join(dataDir, 'sellify.sqlite');
+let testDb;
 
 const {
   getOrCreateTenant,
@@ -44,7 +45,8 @@ try {
   }]);
   assert.equal(synced[0].status, 'synced');
   const orderId = synced[0].order_id;
-  const db = getDatabaseForTests();\n  testDb = db;
+  const db = getDatabaseForTests();
+  testDb = db;
   const orderRow = db.prepare('SELECT order_json FROM orders WHERE chat_id = ? AND server_order_id = ?')
     .get(chatId, orderId);
   const orderJson = JSON.parse(orderRow.order_json);
@@ -185,6 +187,6 @@ try {
 
   console.log('C2.2 Fulfillment batch allocation, split quantity, retry, cancellation, domain boundaries and tenant isolation: PASS');
 } finally {
-  // The isolated database handle is closed by the process when this regression exits.
+  if (testDb) testDb.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
 }
