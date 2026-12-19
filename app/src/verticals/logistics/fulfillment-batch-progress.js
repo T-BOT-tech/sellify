@@ -47,10 +47,14 @@ function movementMatches(batch, line, movement) {
     && numericQuantity.toFixed(precision) === expectedSignedQuantity
     && precisionOf(metadata.quantityPrecision) === precision
     && movementUnits === units
+    && String(metadata.orderId || '') === String(batch.serverOrderId)
+    && String(metadata.fulfillmentId || '') === String(batch.fulfillmentId)
     && String(metadata.batchId || '') === String(batch.id)
     && String(metadata.batchLineId || '') === String(line.id)
     && String(metadata.orderLineId || '') === String(line.orderLineId)
-    && String(metadata.logisticsAssignmentId || '') === String(batch.logisticsAssignment?.assignmentId || '');
+    && String(metadata.logisticsAssignmentId || '') === String(batch.logisticsAssignment?.assignmentId || '')
+    && Boolean(String(metadata.logisticsCommandKey || ''))
+    && String(metadata.unitCode || '').toLowerCase() === String(line.unitCode || '').toLowerCase();
 }
 function batchLineState(batch, line) {
   if (text(batch.status).toUpperCase() === 'CANCELLED') return 'CANCELLED';
