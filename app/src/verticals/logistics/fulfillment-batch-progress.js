@@ -12,7 +12,7 @@ function precisionOf(value) {
 }
 function decimalUnits(value, precision) {
   const raw = text(value);
-  if (!raw || !/^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(raw) || precision === null) return null;
+  if (!raw || !/^(?:0|[1-9]\d*)(?:\\.\\d+)?$/.test(raw) || precision === null) return null;
   const [whole, fraction = ''] = raw.split('.');
   if (fraction.length > precision) return null;
   const units = Number(whole) * (10 ** precision)
