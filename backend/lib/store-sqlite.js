@@ -4281,7 +4281,7 @@ if (!applied.includes(39)) {
         order_line_id TEXT NOT NULL,
         catalog_item_id TEXT NOT NULL,
         catalog_item_type TEXT NOT NULL CHECK (catalog_item_type = 'product'),
-        price_treatment TEXT NOT NULL DEFAULT 'NORMAL' CHECK (price_treatment IN ('NORMAL','INCLUDED')),
+        price_treatment TEXT NOT NULL DEFAULT 'CHARGEABLE' CHECK (price_treatment IN ('CHARGEABLE','INCLUDED')),
         quantity_allocated_scaled INTEGER NOT NULL CHECK (quantity_allocated_scaled > 0),
         quantity_fulfilled_scaled INTEGER NOT NULL DEFAULT 0 CHECK (quantity_fulfilled_scaled >= 0 AND quantity_fulfilled_scaled <= quantity_allocated_scaled),
         quantity_scale INTEGER NOT NULL CHECK (quantity_scale > 0),
