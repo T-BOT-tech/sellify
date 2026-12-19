@@ -362,6 +362,13 @@ export function renderLogistics() {
     const isDelivery = o.fulfillment_type === 'delivery';
     const next = nextFulfillmentStatus(o);
     const assignment = canonicalDeliveryAssignment(o);
+    const commandState = isDelivery ? getDeliveryAssignmentCommandState({ serverOrderId: o.server_order_id }) : null;
+    const syncPending = ['queued', 'failed'].includes(String(commandState?.syncStatus || '').toLowerCase());
+    const syncLine = commandState?.syncStatus === 'queued'
+      ? `<div class="logistics-meta" role="status">Queued locally — ${escapeHtml(commandState.syncTarget || 'delivery action')} not yet accepted by server</div>`
+      : commandState?.syncStatus === 'failed'
+        ? `<div class="logistics-meta" role="status">Sync failed: ${escapeHtml(commandState.syncError || 'Refresh and resolve before retrying')}</div>`
+        : '';
     const authRoles = new Set([
       ...(Array.isArray(config.authRoles) ? config.authRoles : []),
       ...(Array.isArray(config.contextualRoles) ? config.contextualRoles.map(r => r.role) : []),
@@ -371,13 +378,13 @@ export function renderLogistics() {
     const assignmentLine = isDelivery && assignment
       ? `<div class="logistics-meta"><svg class="icon icon-sm"><use href="#i-truck"/></svg> ${escapeHtml(assignment.courier_name || assignment.courier_user_id || 'Assigned courier')} · ${escapeHtml(assignment.status)}</div>`
       : '';
-    const assignmentControls = isDelivery && canDispatch
+    const assignmentControls = isDelivery && canDispatch && !syncPending
       ? `<div class="logistics-meta" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <select class="delivery-courier-select" data-order-id="${escapeAttr(o.id)}"><option value="">Assign courier…</option></select>
           <button type="button" class="btn-secondary delivery-assign-btn" data-order-id="${escapeAttr(o.id)}">${assignment ? 'Reassign' : 'Assign'}</button>
         </div>`
       : '';
-    const courierControls = isDelivery && canCourierAct && assignment
+    const courierControls = isDelivery && canCourierAct && assignment && !syncPending
       ? `<div class="logistics-meta" style="display:flex;gap:6px;flex-wrap:wrap;">
           ${assignment.status === 'ASSIGNED' ? `<button type="button" class="btn-secondary delivery-action-btn" data-action="ACCEPTED" data-order-id="${escapeAttr(o.id)}">Accept</button>` : ''}
           ${assignment.status === 'ACCEPTED' ? `<button type="button" class="btn-secondary delivery-action-btn" data-action="OUT_FOR_DELIVERY" data-order-id="${escapeAttr(o.id)}">Start delivery</button>` : ''}
@@ -401,6 +408,7 @@ export function renderLogistics() {
         ${destLine ? `<div class="logistics-meta">${destLine}</div>` : ''}
         ${scheduledLine ? `<div class="logistics-meta">${scheduledLine}</div>` : ''}
         ${assignmentLine}
+        ${syncLine}
         ${assignmentControls}
         ${courierControls}
         ${next ? `<button type="button" class="btn-secondary" style="width:auto; margin:8px 0 0; padding:8px 14px;" onclick="advanceFulfillmentOrder('${o.id}')">${t('whAdvanceTo')} ${fulfillmentStatusLabel(next)}</button>` : ''}
