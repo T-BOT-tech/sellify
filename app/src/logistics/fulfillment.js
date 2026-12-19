@@ -15,7 +15,7 @@ export { fulfillmentBatches };
 import { saveJSON } from '../storage/json.js';
 import { STORAGE_KEYS } from '../constants.js';
 import { authHeaders } from '../auth/tenant.js';
-import { enqueueCommand, getPendingCommands, getFailedCommands } from '../sync/outbox.js';
+import { enqueueCommand, getPendingCommands, getFailedCommands, dismissFailedCommand } from '../sync/outbox.js';
 import { t } from '../ui/i18n.js';
 import { showToast } from '../ui/toast.js';
 import { renderLogistics } from './ui.js';
@@ -47,19 +47,24 @@ function deliveryAssignmentCommandTypes() {
 }
 
 function commandCreatedAt(command) {
-  const value = command?.createdAt || command?.created_at || command?.timestamp || 0;
+  const value = command?.occurredAt || command?.createdAt || command?.created_at || command?.timestamp || 0;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : Number(value) || 0;
+}
+
+export function dismissDeliveryAssignmentCommandFailure(eventId) {
+  return dismissFailedCommand(eventId);
 }
 
 export function getDeliveryAssignmentCommandState({ batchId = null, serverOrderId = null } = {}) {
   const aggregateType = batchId ? 'fulfillment_batch' : 'delivery_assignment';
   const aggregateId = String(batchId || serverOrderId || '');
+  const activeTenant = String(config.chatId || '');
   if (!aggregateId) return null;
   const entries = [];
   for (const commandType of deliveryAssignmentCommandTypes()) {
     for (const command of getPendingCommands(commandType) || []) {
-      if (String(command.aggregateType || '') === aggregateType && String(command.aggregateId || '') === aggregateId) {
+      if (String(command.tenantChatId || '') === activeTenant && String(command.aggregateType || '') === aggregateType && String(command.aggregateId || '') === aggregateId) {
         entries.push({ command, syncStatus: 'queued' });
       }
     }
