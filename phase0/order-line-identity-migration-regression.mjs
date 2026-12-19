@@ -36,6 +36,7 @@ try {
   }]);
   assert.equal(synced.status, 'synced');
   const seededDb = seed.getDatabaseForTests();
+  inspectDb = seededDb;
   const orderRow = seededDb.prepare('SELECT * FROM orders WHERE chat_id = ? AND server_order_id = ?')
     .get(tenant.chatId, synced.order_id);
   assert.ok(orderRow);
@@ -54,6 +55,7 @@ try {
   seededDb.exec('DROP TABLE order_line_identity_map');
   seededDb.prepare('DELETE FROM schema_migrations WHERE version IN (99, 100)').run();
   seededDb.close();
+  inspectDb = null;
 
   const firstPass = await import('../backend/lib/store-sqlite.js?order-line-identity-first-pass');
   const firstOrders = await firstPass.getOrders(tenant.chatId);
