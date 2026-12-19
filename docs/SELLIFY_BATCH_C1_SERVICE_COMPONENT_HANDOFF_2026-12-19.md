@@ -36,6 +36,7 @@ A `DISPLAY_ONLY` service component is informational and must not create an opera
 
 - Accepted Quote line ID is preserved as `order_line_id` in the converted seller Order line.
 - Newly synchronized non-Marketplace seller Orders receive server-generated, distinct `order_line_id` values after the existing local-Order idempotency lookup. A retry returns the persisted line IDs rather than generating replacements.
+- Newly synchronized seller Order lines also receive a server-derived `catalog_item_type` snapshot from the active canonical Catalog identity. Service Booking and the operator workspace prefer this snapshot over legacy/client `item_type` fields; missing Catalog identities become `unknown` and cannot be booked as Services.
 - The ID is scoped by the canonical Order ID; it is not a global Catalog identifier.
 - Offering ID, Offering version, component key, price treatment and accepted commercial snapshots remain on the Order line.
 - Existing Marketplace/legacy Orders without explicit line IDs retain a compatibility path: a unique matching service line may be resolved from its existing line ID or Catalog item ID.
@@ -84,7 +85,7 @@ A `DISPLAY_ONLY` service component is informational and must not create an opera
 
 The B4 and FUX-42 regressions exercise:
 1. Quote conversion preserves the immutable service Order-line ID.
-2. Normal seller Order sync assigns distinct server-owned line IDs and preserves them on idempotent retry.
+2. Normal seller Order sync assigns distinct server-owned line IDs, snapshots canonical Catalog type rather than trusting client hints, and preserves line IDs on idempotent retry.
 3. Two Offering components referencing the same service Catalog item are independently addressable.
 4. A booking request without an exact line reference is rejected when the same service appears in multiple components.
 5. An explicit line reference creates a `REQUESTED` booking and is returned by the authenticated HTTP endpoint.
