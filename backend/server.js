@@ -1305,7 +1305,12 @@ async function handleCatalogGet(req, res, chatId) {
 
 async function handleCatalogPost(req, res, chatId) {
   const body = await readBody(req);
-  const incoming = Array.isArray(body.products) ? body.products : [];
+  if (!Array.isArray(body.products)) {
+    throw Object.assign(new Error('Catalog writes require an explicit products array; use an empty array only to intentionally retire every active item'), {
+      statusCode: 400, code: 'CATALOG_PRODUCTS_REQUIRED',
+    });
+  }
+  const incoming = body.products;
   if (incoming.length > 2000) {
     throw Object.assign(new Error('Catalog is too large (maximum 2000 products)'), { statusCode: 400 });
   }
