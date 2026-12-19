@@ -13663,11 +13663,12 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
   const key = String(input.assignmentKey || input.assignment_key || defaultAssignmentKey).trim();
   let fulfillment = db.prepare('SELECT * FROM fulfillments WHERE server_order_id = ? AND organization_id = ?').get(String(serverOrderId), organizationId);
   if (!key) throw Object.assign(new Error('Assignment key is required'), { statusCode: 400 });
-  let assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify({
+  const assignmentFingerprintIntent = {
     action: 'ASSIGN',
-    fulfillment_batch_id: batchId,
     requested_courier_user_id: selectedCourierUserId || null,
-  })).digest('hex');
+  };
+  if (batchId) assignmentFingerprintIntent.fulfillment_batch_id = batchId;
+  let assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify(assignmentFingerprintIntent)).digest('hex');
   db.exec('BEGIN IMMEDIATE');
   try {
     const freshOrderRow = db.prepare('SELECT * FROM orders WHERE chat_id = ? AND server_order_id = ?')
@@ -13683,11 +13684,9 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
     const freshOrder = orderFromRow(freshOrderRow);
     const freshCanonicalLocationId = freshOrderRow.location_id ? String(freshOrderRow.location_id) : null;
     locationId = freshCanonicalLocationId || requestedLocationId || actor?.locationId || null;
-    assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify({
-      action: 'ASSIGN',
-      fulfillment_batch_id: batchId,
-      requested_courier_user_id: selectedCourierUserId || null,
-    })).digest('hex');
+    assignmentFingerprintIntent.requested_courier_user_id = selectedCourierUserId || null;
+    if (batchId) assignmentFingerprintIntent.fulfillment_batch_id = batchId;
+    assignmentFingerprint = crypto.createHash('sha256').update(JSON.stringify(assignmentFingerprintIntent)).digest('hex');
 
     // Resolve assignment command keys from durable history, not only the
     // latest command stored on a mutable assignment row.
@@ -14900,13 +14899,14 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
   // Fingerprint only the command's semantic intent. Location is canonical
   // order state, not caller-controlled intent; including a mutable location
   // would make a committed retry depend on stale pre-transaction order data.
-  const commandFingerprint = crypto.createHash('sha256').update(JSON.stringify({
+  const commandFingerprintIntent = {
     action: normalizedAction,
-    fulfillment_batch_id: batchId,
     target_courier_id: targetCourierId || null,
     reason: exceptionReason || null,
     proof: input.proof === undefined ? null : input.proof,
-  })).digest('hex');
+  };
+  if (batchId) commandFingerprintIntent.fulfillment_batch_id = batchId;
+  const commandFingerprint = crypto.createHash('sha256').update(JSON.stringify(commandFingerprintIntent)).digest('hex');
   if (normalizedAction === 'REASSIGN_EXCEPTION') {
     db.exec('BEGIN IMMEDIATE');
     try {
