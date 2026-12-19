@@ -241,6 +241,7 @@ try {
     window.fetch = async () => new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 });
   });
   await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByText('Refreshing Inventory balances…').waitFor();
   await page.getByText(/did not confirm a fresh balance response/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
     'failed Inventory refresh must keep Catalog reconciliation blocked');
@@ -248,6 +249,7 @@ try {
     window.fetch = async () => new Response(JSON.stringify({ balances: 'malformed' }), { status: 200 });
   });
   await page.getByRole('button', { name: 'Refresh Inventory' }).click();
+  await page.getByText('Refreshing Inventory balances…').waitFor();
   await page.getByText(/did not confirm a fresh balance response/).waitFor();
   assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
     'malformed Inventory response must not be treated as fresh');
@@ -270,9 +272,9 @@ try {
   });
   await page.getByRole('button', { name: 'Refresh Inventory' }).click();
   await page.getByText('Refreshing Inventory balances…').waitFor();
-  await page.evaluate(() => {
-    const statePromise = import('/src/state.js');
-    statePromise.then(state => state.setConfig({ ...state.config, chatId: 'browser-reconcile-tenant-b', organizationId: 'org-b', locationId: 'location-b', sessionToken: 'session-b' }));
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    state.setConfig({ ...state.config, chatId: 'browser-reconcile-tenant-b', organizationId: 'org-b', locationId: 'location-b', sessionToken: 'session-b' });
     window.resolveInventoryRefresh?.(new Response(JSON.stringify({ balances: [{ productId: 'p-1', locationId: 'location-a', quantity: 12 }] }), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     }));
