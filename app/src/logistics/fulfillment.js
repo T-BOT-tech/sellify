@@ -219,6 +219,7 @@ function normalizeAssignmentResponse(assignment) {
   return {
     assignmentId: String(assignment.id || assignment.assignmentId || ''),
     courierUserId: String(assignment.courier_user_id || assignment.courierUserId || ''),
+    courierName: assignment.courier_name || assignment.courierName || null,
     status: String(assignment.status || '').toUpperCase(),
     version: Number(assignment.version || 1),
     proof,
