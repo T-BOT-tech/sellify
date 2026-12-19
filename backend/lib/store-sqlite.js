@@ -13036,7 +13036,7 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
         });
       }
       const existingAssignments = Number(db.prepare(
-        'SELECT COUNT(*) AS count FROM delivery_assignments WHERE fulfillment_id = ? AND organization_id = ?',
+        'SELECT COUNT(*) AS count FROM delivery_assignments WHERE fulfillment_id = ? AND organization_id = ? AND fulfillment_batch_id IS NULL',
       ).get(String(fulfillment.id), organizationId)?.count || 0);
       if (existingAssignments > 0) {
         throw Object.assign(new Error('A parent-level delivery assignment already exists for this Fulfillment'), {
@@ -13295,6 +13295,15 @@ export async function cancelFulfillmentBatch(chatId, serverOrderId, batchId, inp
     if (String(batch.status) !== 'OPEN') {
       throw Object.assign(new Error('Only an open Fulfillment batch can be cancelled'), {
         statusCode: 409, code: 'FULFILLMENT_BATCH_NOT_OPEN',
+      });
+    }
+    const logisticsHistory = db.prepare(`
+      SELECT status FROM delivery_assignments
+      WHERE fulfillment_batch_id = ? AND organization_id = ?
+    `).all(String(batch.id), organizationId);
+    if (logisticsHistory.some(item => ['ASSIGNED', 'ACCEPTED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(String(item.status)))) {
+      throw Object.assign(new Error('A batch with an active or delivered Logistics assignment cannot be cancelled'), {
+        statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_ACTIVITY_EXISTS',
       });
     }
     const now = nowIso();
