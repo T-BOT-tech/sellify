@@ -1,0 +1,44 @@
+name: Track B Synthetic Migration Rehearsal
+
+on:
+  pull_request:
+    branches: [batch3/fulfillment-batch-execution-c23-20261219]
+    paths:
+      - 'backend/lib/store-sqlite.js'
+      - 'backend/server.js'
+      - 'phase0/catalog-identity-migration-regression.mjs'
+      - 'phase0/order-line-identity-migration-regression.mjs'
+      - 'phase0/fulfillment-batch-allocation-regression.mjs'
+      - 'phase0/fulfillment-batch-http-regression.mjs'
+      - 'phase0/golden-regression.mjs'
+      - 'phase0/migration-97-102-synthetic-rehearsal.mjs'
+      - '.github/workflows/migration-97-102-synthetic-rehearsal.yml'
+  push:
+    branches:
+      - 'track-b/migration-97-102-synthetic-rehearsal'
+    paths:
+      - 'backend/lib/store-sqlite.js'
+      - 'backend/server.js'
+      - 'phase0/catalog-identity-migration-regression.mjs'
+      - 'phase0/order-line-identity-migration-regression.mjs'
+      - 'phase0/fulfillment-batch-allocation-regression.mjs'
+      - 'phase0/fulfillment-batch-http-regression.mjs'
+      - 'phase0/golden-regression.mjs'
+      - 'phase0/migration-97-102-synthetic-rehearsal.mjs'
+      - '.github/workflows/migration-97-102-synthetic-rehearsal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run isolated SQLite migration, retry, replay and backup rehearsal
+        run: node phase0/migration-97-102-synthetic-rehearsal.mjs
