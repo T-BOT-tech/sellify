@@ -10999,7 +10999,7 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
   const observedTransactionId = String(input.observedTransactionId || input.observed_transaction_id || '').trim() || null;
   claimPaymentProviderTransactionOwnership({
     organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
-    paymentIntentId, paymentAccountId, evidenceId: evidence.id, verificationId: id,
+    paymentIntentId, paymentAccountId, evidenceId: evidence.id,
   });
   const verifier = String(input.verifier || '').trim();
   if (!verifier.startsWith('payment-core.')) {
@@ -11020,7 +11020,13 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
   const existing = db.prepare(
     'SELECT * FROM payment_verifications WHERE evidence_id = ? AND verifier = ? AND (verifier_version = ? OR (verifier_version IS NULL AND ? IS NULL)) ORDER BY created_at DESC LIMIT 1'
   ).get(evidence.id, verifier, verifierVersion, verifierVersion);
-  if (existing) return { verification: paymentVerificationFromRow(existing), duplicate: true };
+  if (existing) {
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
+      paymentIntentId, paymentAccountId, evidenceId: evidence.id, verificationId: existing.id,
+    });
+    return { verification: paymentVerificationFromRow(existing), duplicate: true };
+  }
 
   const result = String(input.result || '').toUpperCase();
   if (!['MATCH','MISMATCH','DUPLICATE','UNVERIFIABLE','EXPIRED','PENDING','ERROR'].includes(result)) {
@@ -11058,6 +11064,10 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
     }
     throw error;
   }
+  claimPaymentProviderTransactionOwnership({
+    organizationId, providerId, providerTransactionId: observedTransactionId, paymentId,
+    paymentIntentId, paymentAccountId, evidenceId: evidence.id, verificationId: id,
+  });
   const persistedVerification = paymentVerificationFromRow(db.prepare('SELECT * FROM payment_verifications WHERE id = ?').get(id));
   audit(String(chatId), 'payment.verification.recorded', 'payment_verification', id, {
     paymentId: persistedVerification.paymentId,
