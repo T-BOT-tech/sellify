@@ -190,10 +190,10 @@ function queuedOrderIdentityHash(order, expectedCurrency, storedOrder = false) {
   const normalized = validateAndTotalOrderItems(order?.items, expectedCurrency).items
     .map(item => ({
       itemId: String(item.item_id ?? item.product_id ?? item.id ?? ''),
-      name: String(line.name ?? line.title ?? ''),
+      name: String(item.name ?? item.title ?? ''),
       price: Number(item.price),
       qty: Number(item.qty),
-      unit: String(line.unit ?? ''),
+      unit: String(item.unit ?? ''),
       quantityPrecision: Number(item.quantity_precision ?? item.quantityPrecision ?? 0),
       category: String(item.category ?? ''),
       itemType: String(item.item_type ?? item.itemType ?? 'product').toLowerCase(),
@@ -8967,7 +8967,7 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
     const lines = Array.isArray(order?.items) ? order.items : [];
     const matchingServiceLines = lines.filter(item =>
       String(item.item_id ?? item.product_id ?? item.id ?? '') === serviceItemId
-      && String(line.catalog_item_type ?? line.item_type ?? line.type ?? '').toLowerCase() === 'service');
+      && String(item.catalog_item_type ?? item.item_type ?? item.type ?? '').toLowerCase() === 'service');
     const actionableServiceLines = matchingServiceLines.filter(item =>
       String(item.price_treatment ?? item.priceTreatment ?? 'CHARGEABLE').toUpperCase() !== 'DISPLAY_ONLY');
     if (matchingServiceLines.length && !actionableServiceLines.length) {
@@ -14579,7 +14579,7 @@ function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canoni
   }
 
   for (const item of items) {
-    const itemId = String(line.item_id ?? line.product_id ?? line.productId ?? line.id ?? '').trim();
+    const itemId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
     const submittedPriceMinor = Number(item.price);
     if (!itemId) {
       reasonCodes.add('CATALOG_ITEM_REFERENCE_MISSING');
@@ -14795,7 +14795,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
         for (let index = 0; index < validation.items.length; index += 1) {
           const item = validation.items[index];
           if (Number.isInteger(item.qty)) continue;
-          const productId = String(line.item_id ?? line.product_id ?? line.productId ?? line.id ?? '').trim();
+          const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
           const catalogRow = productId
             ? db.prepare(`
                 SELECT cp.product_json FROM catalog_products cp
@@ -14805,7 +14805,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
               `).get(key, productId)
             : null;
           const catalogItem = catalogRow ? normaliseProduct(parseJSON(catalogRow.product_json, {})) : null;
-          const submittedUnit = String(line.unit ?? '').trim();
+          const submittedUnit = String(item.unit ?? '').trim();
           if (!catalogItem
             || !catalogItem.unit
             || catalogItem.unit !== submittedUnit
@@ -14855,7 +14855,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
       // idempotency lookup. A retry returns the persisted IDs instead of
       // generating a second set; client-supplied IDs are never authoritative.
       const canonicalOrderItems = items.map(item => {
-        const productId = String(line.item_id ?? line.product_id ?? line.productId ?? line.id ?? '').trim();
+        const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
         const catalogRow = productId
           ? db.prepare(`
               SELECT cp.product_json FROM catalog_products cp
