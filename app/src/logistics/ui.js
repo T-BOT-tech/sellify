@@ -142,10 +142,13 @@ let logisticsDispatchFilters = { status: '', courierUserId: '' };
 
 function currentStaffRole() {
   const contextual = Array.isArray(config.contextualRoles) ? config.contextualRoles : [];
-  if (contextual.some(r => r && r.role === 'logistics_courier')) return 'logistics_courier';
-  if (contextual.some(r => r && r.role === 'logistics_dispatcher')) return 'logistics_dispatcher';
-  if (contextual.some(r => r && r.role === 'logistics_manager')) return 'logistics_manager';
-  if (contextual.some(r => r && r.role === 'logistics_viewer')) return 'logistics_viewer';
+  const authRoles = new Set(Array.isArray(config.authRoles) ? config.authRoles : []);
+  if (contextual.some(r => r && r.role === 'logistics_courier') || authRoles.has('logistics_courier')) return 'logistics_courier';
+  if (contextual.some(r => r && r.role === 'logistics_dispatcher') || authRoles.has('logistics_dispatcher')) return 'logistics_dispatcher';
+  if (contextual.some(r => r && r.role === 'logistics_manager') || authRoles.has('logistics_manager')) return 'logistics_manager';
+  if (contextual.some(r => r && r.role === 'logistics_viewer') || authRoles.has('logistics_viewer')) return 'logistics_viewer';
+  if (authRoles.has('owner')) return 'owner';
+  if (authRoles.has('manager')) return 'manager';
   return config.currentStaffRole || config.authRole || config.tenantRole || 'staff';
 }
 
