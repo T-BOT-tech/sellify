@@ -606,7 +606,7 @@ export function renderLogistics() {
     list.dataset.dispatchFiltersBound = '1';
     list.addEventListener('click', async (event) => {
       if (event.target.closest('#logistics-refresh')) {
-        await refreshDeliveryAssignments(logisticsDispatchFilters);
+        await refreshLogisticsWorkspaceData(logisticsDispatchFilters);
         return;
       }
       if (event.target.closest('#logistics-filter-apply')) {
@@ -631,27 +631,76 @@ export function renderLogistics() {
       const actionBtn = event.target.closest('.delivery-action-btn');
       try {
         if (assignBtn) {
-          const order = orders.find(o => String(o.id) === String(assignBtn.dataset.orderId)) || orders.find(o => String(o.server_order_id) === String(assignBtn.dataset.orderId)) || { id: String(assignBtn.dataset.orderId), server_order_id: String(assignBtn.dataset.orderId) };
-          const select = list.querySelector(`.delivery-courier-select[data-order-id="${CSS.escape(assignBtn.dataset.orderId)}"]`);
-          if (!order || !select?.value) return;
           assignBtn.disabled = true;
-          const currentAssignment = canonicalDeliveryAssignment(order);
-          if (currentAssignment) {
-            await transitionDeliveryAssignmentForOrder(order, 'REASSIGNED', {
-              targetCourierUserId: select.value,
-              idempotencyKey: `delivery:${order.server_order_id}:reassign:${select.value}`,
-            });
+          const batchId = assignBtn.dataset.batchId || '';
+          if (batchId) {
+            const batch = fulfillmentBatches.find(item => String(item.id) === String(batchId));
+            const select = list.querySelector(`.delivery-courier-select[data-batch-id="${CSS.escape(batchId)}"]`);
+            if (!batch || !select?.value) return;
+            const assignment = batch.logisticsAssignment || null;
+            const assignmentStatus = String(assignment?.status || '').toUpperCase();
+            const executionStatus = String(batch.executionStatus || 'UNASSIGNED').toUpperCase();
+            if (assignment && executionStatus === 'FAILED') {
+              const reasonInput = list.querySelector(`.delivery-reassign-reason[data-batch-id="${CSS.escape(batchId)}"]`);
+              const reason = reasonInput?.value?.trim();
+              if (!reason) { alert('A reason is required to resolve a failed batch assignment.'); return; }
+              await transitionDeliveryAssignmentForBatch(batch, 'REASSIGN_EXCEPTION', {
+                courierUserId: select.value,
+                reason,
+                expectedVersion: Number(assignment.version),
+              });
+            } else if (assignment && !['CANCELLED', 'REASSIGNED'].includes(assignmentStatus)) {
+              await transitionDeliveryAssignmentForBatch(batch, 'REASSIGNED', {
+                courierUserId: select.value,
+                expectedVersion: Number(assignment.version),
+              });
+            } else {
+              await assignDeliveryCourierForBatch(batch, select.value);
+            }
+            await refreshFulfillmentBatches({ locationId: config.locationId || null, executionStatus: logisticsDispatchFilters.status || '', courierUserId: logisticsDispatchFilters.courierUserId || '', skipOutboxFlush: true });
           } else {
-            await assignDeliveryCourierForOrder(order, select.value);
+            const order = orders.find(o => String(o.id) === String(assignBtn.dataset.orderId))
+              || orders.find(o => String(o.server_order_id) === String(assignBtn.dataset.orderId))
+              || { id: String(assignBtn.dataset.orderId), server_order_id: String(assignBtn.dataset.orderId) };
+            const select = list.querySelector(`.delivery-courier-select[data-order-id="${CSS.escape(assignBtn.dataset.orderId)}"]`);
+            if (!order || !select?.value) return;
+            const currentAssignment = canonicalDeliveryAssignment(order);
+            if (currentAssignment) {
+              await transitionDeliveryAssignmentForOrder(order, 'REASSIGNED', {
+                targetCourierUserId: select.value,
+                idempotencyKey: `delivery:${order.server_order_id}:reassign:${select.value}`,
+              });
+            } else {
+              await assignDeliveryCourierForOrder(order, select.value);
+            }
           }
         } else if (actionBtn) {
-          const order = orders.find(o => String(o.id) === String(actionBtn.dataset.orderId)) || orders.find(o => String(o.server_order_id) === String(actionBtn.dataset.orderId)) || { id: String(actionBtn.dataset.orderId), server_order_id: String(actionBtn.dataset.orderId) };
-          if (!order) return;
-          const input = list.querySelector(`.delivery-proof-input[data-order-id="${CSS.escape(actionBtn.dataset.orderId)}"]`);
-          const proof = input?.value?.trim();
-          if (actionBtn.dataset.action === 'DELIVERED' && !proof) { alert('Delivery proof is required.'); return; }
-          actionBtn.disabled = true;
-          await transitionDeliveryAssignmentForOrder(order, actionBtn.dataset.action, { proof });
+          const batchId = actionBtn.dataset.batchId || '';
+          if (batchId) {
+            const batch = fulfillmentBatches.find(item => String(item.id) === String(batchId));
+            const assignment = batch?.logisticsAssignment;
+            if (!batch || !assignment) return;
+            const proofInput = list.querySelector(`.delivery-proof-input[data-batch-id="${CSS.escape(batchId)}"]`);
+            const proofReference = proofInput?.value?.trim();
+            if (actionBtn.dataset.action === 'DELIVERED' && !proofReference) { alert('Delivery proof is required.'); return; }
+            actionBtn.disabled = true;
+            const payload = { expectedVersion: Number(assignment.version) };
+            if (actionBtn.dataset.action === 'DELIVERED') {
+              payload.proof = { type: 'reference', reference: proofReference };
+            }
+            await transitionDeliveryAssignmentForBatch(batch, actionBtn.dataset.action, payload);
+            await refreshFulfillmentBatches({ locationId: config.locationId || null, executionStatus: logisticsDispatchFilters.status || '', courierUserId: logisticsDispatchFilters.courierUserId || '', skipOutboxFlush: true });
+          } else {
+            const order = orders.find(o => String(o.id) === String(actionBtn.dataset.orderId))
+              || orders.find(o => String(o.server_order_id) === String(actionBtn.dataset.orderId))
+              || { id: String(actionBtn.dataset.orderId), server_order_id: String(actionBtn.dataset.orderId) };
+            if (!order) return;
+            const input = list.querySelector(`.delivery-proof-input[data-order-id="${CSS.escape(actionBtn.dataset.orderId)}"]`);
+            const proof = input?.value?.trim();
+            if (actionBtn.dataset.action === 'DELIVERED' && !proof) { alert('Delivery proof is required.'); return; }
+            actionBtn.disabled = true;
+            await transitionDeliveryAssignmentForOrder(order, actionBtn.dataset.action, { proof });
+          }
         }
       } catch (error) {
         alert(error.message || 'Delivery action failed.');
