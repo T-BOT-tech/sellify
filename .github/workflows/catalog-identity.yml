@@ -16,6 +16,7 @@ on:
       - 'phase0/catalog-identity-migration-regression.mjs'
       - 'phase0/catalog-three-way-reconciliation-regression.mjs'
       - 'phase0/catalog-reconciliation-storage-regression.mjs'
+      - 'phase0/catalog-reconciliation-browser-regression.mjs'
       - 'phase0/gap-2-production-readiness-regression.mjs'
       - 'phase0/first-experience-tenant-isolation-http-regression.mjs'
       - 'phase0/first-experience-service-catalog-frontend-sync-regression.mjs'
@@ -58,6 +59,8 @@ jobs:
         run: node phase0/catalog-three-way-reconciliation-regression.mjs
       - name: Verify tenant-scoped reconciliation base and conflict persistence
         run: node phase0/catalog-reconciliation-storage-regression.mjs
+      - name: Verify Catalog reconciliation UI in a real browser
+        run: node phase0/catalog-reconciliation-browser-regression.mjs
       - name: Verify authenticated Catalog HTTP and service consumer regression
         run: node phase0/first-experience-service-catalog-http-regression.mjs
       - name: Verify cross-tenant Catalog write isolation under versioned sync
