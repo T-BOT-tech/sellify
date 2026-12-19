@@ -152,7 +152,10 @@ try {
       catalogVersion: catalogAfterAttack.catalogVersion,
     }),
   });
-  assert.ok(ownCatalogWrite.ok, 'tenant B must retain the ability to write its own catalog');
+  const ownCatalogWriteBody = await ownCatalogWrite.json();
+  assert.ok(ownCatalogWrite.ok,
+    'tenant B must retain the ability to write its own catalog; received HTTP ' +
+    ownCatalogWrite.status + ' ' + JSON.stringify(ownCatalogWriteBody));
 
   console.log('First-experience tenant-isolation HTTP regression: PASS');
   console.log('Cross-tenant business-template read/write: BLOCKED');
