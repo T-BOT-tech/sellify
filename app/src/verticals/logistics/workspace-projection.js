@@ -215,6 +215,10 @@ export function logisticsOperationalWorkspaceProjectionContract() {
     duplicate_assignment_authority: false,
     supports_multiple_batches_per_order: true,
     parent_completion_not_inferred: true,
+    physical_progress_projection: 'app/src/verticals/logistics/fulfillment-batch-progress.js',
+    batch_progress_read_only: true,
+    inventory_authority: 'existing Inventory ledger',
+    order_completion_authority: 'none',
     preserves_unmatched_assignments: true,
   });
 }
