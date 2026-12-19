@@ -12945,6 +12945,20 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
     params.push(...courierScope.scopedLocations);
   }
 
+  const effectiveCourierUserId = courierScope.isCourier ? courierScope.actorUserId : courierUserId;
+  if (effectiveCourierUserId) {
+    clauses.push('latest_da.courier_user_id = ?');
+    params.push(effectiveCourierUserId);
+  }
+  if (executionStatus === 'CANCELLED') {
+    clauses.push("b.status = 'CANCELLED'");
+  } else if (executionStatus === 'UNASSIGNED') {
+    clauses.push("b.status <> 'CANCELLED' AND (latest_da.id IS NULL OR latest_da.status IN ('CANCELLED','REASSIGNED'))");
+  } else if (executionStatus) {
+    clauses.push("b.status <> 'CANCELLED' AND latest_da.status = ?");
+    params.push(executionStatus);
+  }
+
   const rows = db.prepare(`
     SELECT b.*, o.id AS order_id, o.order_json, o.chat_id,
            f.fulfillment_type, f.status AS fulfillment_status,
@@ -12957,6 +12971,16 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
     JOIN orders o
       ON o.chat_id = ?
       AND o.server_order_id = b.server_order_id
+    LEFT JOIN delivery_assignments latest_da
+      ON latest_da.id = (
+        SELECT da2.id
+        FROM delivery_assignments da2
+        WHERE da2.batch_id = b.id AND da2.organization_id = b.organization_id
+        ORDER BY
+          CASE WHEN da2.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+          da2.updated_at DESC, da2.created_at DESC, da2.id DESC
+        LIMIT 1
+      )
     WHERE ${clauses.join(' AND ')}
     ORDER BY
       CASE WHEN b.status = 'OPEN' THEN 0 ELSE 1 END,
@@ -13004,14 +13028,6 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
       executionStatus,
       previousAssignmentStatus: ['CANCELLED', 'REASSIGNED'].includes(assignmentStatus) ? assignmentStatus : null,
     };
-  }).filter(batch => {
-    if (courierScope.isCourier) {
-      if (String(batch.logisticsAssignment?.courierUserId || '') !== courierScope.actorUserId) return false;
-    } else if (courierUserId && String(batch.logisticsAssignment?.courierUserId || '') !== courierUserId) {
-      return false;
-    }
-    if (executionStatus && batch.executionStatus !== executionStatus) return false;
-    return true;
   });
 
   return projected;
