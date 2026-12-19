@@ -273,6 +273,8 @@ try {
   assert.equal(convertedProduct.offering_id, hybridProductSnapshot.offeringId);
   assert.equal(convertedProduct.offering_version_id, hybridProductSnapshot.offeringVersionId);
   assert.equal(convertedService.catalog_item_type, 'service');
+  assert.equal(convertedService.order_line_id, hybridServiceSnapshot.id,
+    'accepted Quote line identity must survive as the canonical seller Order line reference');
   assert.equal(convertedService.price, hybridServiceSnapshot.unitPriceMinor);
   assert.equal(convertedService.offering_component_key, hybridServiceSnapshot.offeringComponentKey);
   assert.equal(convertedService.offering_version_id, hybridServiceSnapshot.offeringVersionId);
@@ -449,6 +451,61 @@ try {
   const httpReplay = await convert(ownerSession.token, 'b4-http-owner-0001');
   assert.equal(httpReplay.response.status, 200);
   assert.equal(httpReplay.body.order.server_order_id, created.body.order.server_order_id);
+  const hybridBookingsUrl = 'http://127.0.0.1:' + port + '/tenants/' + encodeURIComponent(chatId)
+    + '/orders/' + encodeURIComponent(hybridConverted.order.server_order_id) + '/service-bookings';
+  const hybridBookingPayload = {
+    service_item_id: 'b4-installation',
+    order_line_id: convertedService.order_line_id,
+    requested_start: '2027-01-12T09:00:00+03:00',
+    requested_end: '2027-01-12T10:00:00+03:00',
+    appointment_mode: 'ON_SITE',
+  };
+  const hybridBookingKey = 'b4-hybrid-service-booking-0001';
+  async function createHybridBooking(key, payload = hybridBookingPayload) {
+    const response = await fetch(hybridBookingsUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + ownerSession.token,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': key,
+      },
+      body: JSON.stringify(payload),
+    });
+    return { response, body: await response.json().catch(() => ({})) };
+  }
+  const hybridBooking = await createHybridBooking(hybridBookingKey);
+  assert.equal(hybridBooking.response.status, 201,
+    'an accepted Quote service component must be bookable through the canonical Service Booking HTTP boundary');
+  assert.equal(hybridBooking.body.booking.status, 'REQUESTED');
+  assert.equal(hybridBooking.body.booking.order_line_id, convertedService.order_line_id,
+    'the booking must retain the exact accepted Offering component Order line');
+  const hybridBookingReplay = await createHybridBooking(hybridBookingKey);
+  assert.equal(hybridBookingReplay.response.status, 200);
+  assert.equal(hybridBookingReplay.body.replayed, true);
+  assert.equal(hybridBookingReplay.body.booking.id, hybridBooking.body.booking.id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM service_bookings WHERE server_order_id = ?')
+    .get(hybridConverted.order.server_order_id).n, 1,
+    'the booking retry must not create a second operational request');
+
+  const displayOnlyBooking = await createHybridBooking('b4-display-only-booking-0001', {
+    ...hybridBookingPayload,
+    service_item_id: 'b4-service-info',
+    order_line_id: convertedInfo.order_line_id,
+    requested_start: '2027-01-13T09:00:00+03:00',
+    requested_end: '2027-01-13T10:00:00+03:00',
+  });
+  assert.equal(displayOnlyBooking.response.status, 409);
+  assert.equal(displayOnlyBooking.body.error.code, 'SERVICE_BOOKING_COMPONENT_NOT_ACTIONABLE',
+    'DISPLAY_ONLY service components must not create operational bookings');
+
+  const wrongComponentBooking = await createHybridBooking('b4-wrong-component-booking-0001', {
+    ...hybridBookingPayload,
+    order_line_id: convertedProduct.order_line_id,
+  });
+  assert.equal(wrongComponentBooking.response.status, 409);
+  assert.equal(wrongComponentBooking.body.error.code, 'SERVICE_BOOKING_ORDER_LINE_INVALID',
+    'a product Order line cannot be used as a Service Booking reference');
+
   const httpConflict = await convert(ownerSession.token, 'b4-http-owner-0001', {
     ...acceptanceEvidence, evidenceReference: 'different-http-evidence',
   });
@@ -462,7 +519,8 @@ try {
   assert.equal((await store.getQuote(chatId, httpQuote.id)).orderConversion.orderId, created.body.order.server_order_id);
 
   assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 94').get()?.version, 94);
-  console.log('B4 Accepted Quote to Commerce Order Store + HTTP Regression: PASS');
+  assert.equal(db.prepare('SELECT version FROM schema_migrations WHERE version = 98').get()?.version, 98);
+  console.log('B4 Accepted Quote → Order → Service Booking component handoff Store + HTTP Regression: PASS');
 } finally {
   if (serverChild && serverChild.exitCode === null) {
     serverChild.kill('SIGTERM');
