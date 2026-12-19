@@ -10959,7 +10959,7 @@ export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
     });
     const id = String(input.id || crypto.randomUUID());
     const now = nowIso();
-    db.prepare("INSERT INTO payment_evidence (id, organization_id, location_id, payment_id, payment_intent_id, payment_account_id, provider_id, channel, evidence_type, external_reference, provider_transaction_id, fingerprint, raw_payload_json, normalized_payload_json, source, observed_at, received_at, submitted_by_user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?)").run(
+    db.prepare("INSERT INTO payment_evidence (id, organization_id, location_id, payment_id, payment_intent_id, payment_account_id, provider_id, channel, evidence_type, external_reference, provider_transaction_id, fingerprint, raw_payload_json, normalized_payload_json, source, observed_at, received_at, submitted_by_user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?)").run(
       id, organizationId, locationId, paymentId ? String(paymentId) : null, intentId,
       paymentAccountId, providerId, channel, evidenceType,
       input.externalReference || input.external_reference || null, providerTransactionId,
@@ -10997,84 +10997,103 @@ export async function listPaymentEvidence(chatId, paymentId) {
 export async function insertPaymentVerification(chatId, input = {}, actor = null) {
   ensureDatabase();
   const { organizationId } = await resolvePaymentContext(chatId);
-  const evidence = db.prepare('SELECT * FROM payment_evidence WHERE id = ? AND organization_id = ?').get(String(input.evidenceId || input.evidence_id), organizationId);
-  if (!evidence) throw Object.assign(new Error('Evidence not found'), { statusCode: 404, code: 'EVIDENCE_NOT_FOUND' });
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const evidence = db.prepare('SELECT * FROM payment_evidence WHERE id = ? AND organization_id = ?')
+      .get(String(input.evidenceId || input.evidence_id), organizationId);
+    if (!evidence) throw Object.assign(new Error('Evidence not found'), { statusCode: 404, code: 'EVIDENCE_NOT_FOUND' });
 
-  const paymentId = String(input.paymentId || input.payment_id || evidence.payment_id || '').trim() || null;
-  const paymentIntentId = String(input.paymentIntentId || input.payment_intent_id || evidence.payment_intent_id || '').trim() || null;
-  const providerId = String(input.providerId || input.provider_id || evidence.provider_id || '').trim().toLowerCase();
-  if (paymentId && evidence.payment_id && String(evidence.payment_id) !== paymentId) {
-    throw Object.assign(new Error('Verification payment does not match evidence payment'), { statusCode: 409, code: 'VERIFICATION_PAYMENT_MISMATCH' });
-  }
-  if (paymentIntentId && evidence.payment_intent_id && String(evidence.payment_intent_id) !== paymentIntentId) {
-    throw Object.assign(new Error('Verification payment intent does not match evidence intent'), { statusCode: 409, code: 'VERIFICATION_INTENT_MISMATCH' });
-  }
-  if (providerId !== String(evidence.provider_id || '').toLowerCase()) {
-    throw Object.assign(new Error('Verification provider does not match evidence provider'), { statusCode: 409, code: 'VERIFICATION_PROVIDER_MISMATCH' });
-  }
-  if (paymentId) {
-    const payment = db.prepare('SELECT id, payment_intent_id, provider_id FROM payments WHERE id = ? AND organization_id = ?').get(paymentId, organizationId);
-    if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
-    if (paymentIntentId && String(payment.payment_intent_id || '') !== paymentIntentId) {
-      throw Object.assign(new Error('Verification payment intent does not match payment'), { statusCode: 409, code: 'VERIFICATION_INTENT_MISMATCH' });
+    const paymentId = String(input.paymentId || input.payment_id || evidence.payment_id || '').trim() || null;
+    const paymentIntentId = String(input.paymentIntentId || input.payment_intent_id || evidence.payment_intent_id || '').trim() || null;
+    const providerId = String(input.providerId || input.provider_id || evidence.provider_id || '').trim().toLowerCase();
+    if (paymentId && evidence.payment_id && String(evidence.payment_id) !== paymentId) {
+      throw Object.assign(new Error('Verification payment does not match evidence payment'), { statusCode: 409, code: 'VERIFICATION_PAYMENT_MISMATCH' });
     }
-    if (String(payment.provider_id || '').toLowerCase() !== providerId) {
-      throw Object.assign(new Error('Verification provider does not match payment'), { statusCode: 409, code: 'VERIFICATION_PROVIDER_MISMATCH' });
+    if (paymentIntentId && evidence.payment_intent_id && String(evidence.payment_intent_id) !== paymentIntentId) {
+      throw Object.assign(new Error('Verification payment intent does not match evidence intent'), { statusCode: 409, code: 'VERIFICATION_INTENT_MISMATCH' });
     }
-  }
-  if (paymentIntentId) {
-    const intent = db.prepare('SELECT id, provider_id FROM payment_intents WHERE id = ? AND organization_id = ?').get(paymentIntentId, organizationId);
-    if (!intent) throw Object.assign(new Error('Payment intent not found'), { statusCode: 404, code: 'PAYMENT_INTENT_NOT_FOUND' });
-    if (String(intent.provider_id || '').toLowerCase() !== providerId) {
-      throw Object.assign(new Error('Verification provider does not match payment intent'), { statusCode: 409, code: 'VERIFICATION_PROVIDER_MISMATCH' });
+    if (providerId !== String(evidence.provider_id || '').toLowerCase()) {
+      throw Object.assign(new Error('Verification provider does not match evidence provider'), { statusCode: 409, code: 'VERIFICATION_PROVIDER_MISMATCH' });
     }
-  }
-  const id = String(input.id || crypto.randomUUID()); const now = nowIso();
-  const observedTransactionId = String(input.observedTransactionId || input.observed_transaction_id || '').trim() || null;
-  if (observedTransactionId) {
-    const bound = db.prepare(`
-      SELECT id, payment_id
-      FROM payment_verifications
-      WHERE organization_id = ? AND provider_id = ? AND observed_transaction_id = ?
-      ORDER BY created_at DESC LIMIT 1
-    `).get(organizationId, providerId, observedTransactionId);
-    if (bound && String(bound.payment_id || '') !== String(paymentId || '')) {
-      throw Object.assign(new Error('Provider transaction identity is already bound to another payment'), {
-        statusCode: 409, code: 'PROVIDER_TRANSACTION_DUPLICATE',
-        paymentId: bound.payment_id, verificationId: bound.id,
+
+    let payment = null;
+    if (paymentId) {
+      payment = db.prepare('SELECT id, payment_intent_id, payment_account_id, provider_id FROM payments WHERE id = ? AND organization_id = ?')
+        .get(paymentId, organizationId);
+      if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
+      if (paymentIntentId && String(payment.payment_intent_id || '') !== paymentIntentId) {
+        throw Object.assign(new Error('Verification payment intent does not match payment'), { statusCode: 409, code: 'VERIFICATION_INTENT_MISMATCH' });
+      }
+      if (String(payment.provider_id || '').toLowerCase() !== providerId) {
+        throw Object.assign(new Error('Verification provider does not match payment'), { statusCode: 409, code: 'VERIFICATION_PROVIDER_MISMATCH' });
+      }
+    }
+    let intent = null;
+    if (paymentIntentId) {
+      intent = db.prepare('SELECT id, provider_id, payment_account_id FROM payment_intents WHERE id = ? AND organization_id = ?')
+        .get(paymentIntentId, organizationId);
+      if (!intent) throw Object.assign(new Error('Payment intent not found'), { statusCode: 404, code: 'PAYMENT_INTENT_NOT_FOUND' });
+      if (String(intent.provider_id || '').toLowerCase() !== providerId) {
+        throw Object.assign(new Error('Verification provider does not match payment intent'), { statusCode: 409, code: 'VERIFICATION_PROVIDER_MISMATCH' });
+      }
+    }
+    const accountIds = [evidence.payment_account_id, payment?.payment_account_id, intent?.payment_account_id]
+      .filter(value => value != null && String(value).trim() !== '').map(String);
+    if (new Set(accountIds).size > 1) {
+      throw Object.assign(new Error('Evidence, Payment and Payment Intent have conflicting canonical payment accounts'), {
+        statusCode: 409, code: 'VERIFICATION_PAYMENT_ACCOUNT_MISMATCH',
       });
     }
-  }
-  const verifier = String(input.verifier || '').trim();
-  if (!verifier.startsWith('payment-core.')) {
-    throw Object.assign(new Error('Payment verification must originate from a trusted Payment Core verifier'), {
-      statusCode: 409, code: 'UNTRUSTED_PAYMENT_VERIFIER',
-    });
-  }
-  const verifierVersion = String(input.verifierVersion || input.verifier_version || '').trim();
-  if (!verifierVersion || verifierVersion.length > 64) {
-    throw Object.assign(new Error('Trusted verifier version is required and bounded'), {
-      statusCode: 409, code: 'INVALID_VERIFIER_VERSION',
-    });
-  }
-  const provenanceSource = 'PAYMENT_CORE';
-  const provenanceOperation = verifier === 'payment-core.provider-status'
-    ? 'provider-status'
-    : verifier.replace(/^payment-core\./, '') || 'unknown';
-  const existing = db.prepare(
-    'SELECT * FROM payment_verifications WHERE evidence_id = ? AND verifier = ? AND (verifier_version = ? OR (verifier_version IS NULL AND ? IS NULL)) ORDER BY created_at DESC LIMIT 1'
-  ).get(evidence.id, verifier, verifierVersion, verifierVersion);
-  if (existing) return { verification: paymentVerificationFromRow(existing), duplicate: true };
+    const paymentAccountId = accountIds[0] || null;
+    if (paymentAccountId) {
+      const account = db.prepare('SELECT id, provider_id FROM payment_accounts WHERE id = ? AND organization_id = ?')
+        .get(paymentAccountId, organizationId);
+      if (!account || String(account.provider_id || '').toLowerCase() !== providerId) {
+        throw Object.assign(new Error('Canonical payment account is missing or belongs to another provider'), {
+          statusCode: 409, code: 'VERIFICATION_PAYMENT_ACCOUNT_INVALID',
+        });
+      }
+    }
 
-  const result = String(input.result || '').toUpperCase();
-  if (!['MATCH','MISMATCH','DUPLICATE','UNVERIFIABLE','EXPIRED','PENDING','ERROR'].includes(result)) {
-    throw Object.assign(new Error('Invalid payment verification result'), { statusCode: 400, code: 'INVALID_PAYMENT_VERIFICATION_RESULT' });
-  }
+    const observedTransactionId = String(
+      input.observedTransactionId || input.observed_transaction_id || evidence.provider_transaction_id || ''
+    ).trim() || null;
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, paymentAccountId, providerTransactionId: observedTransactionId,
+      paymentId, paymentIntentId,
+    });
 
-  try {
+    const verifier = String(input.verifier || '').trim();
+    if (!verifier.startsWith('payment-core.')) {
+      throw Object.assign(new Error('Payment verification must originate from a trusted Payment Core verifier'), {
+        statusCode: 409, code: 'UNTRUSTED_PAYMENT_VERIFIER',
+      });
+    }
+    const verifierVersion = String(input.verifierVersion || input.verifier_version || '').trim();
+    if (!verifierVersion || verifierVersion.length > 64) {
+      throw Object.assign(new Error('Trusted verifier version is required and bounded'), {
+        statusCode: 409, code: 'INVALID_VERIFIER_VERSION',
+      });
+    }
+    const provenanceSource = 'PAYMENT_CORE';
+    const provenanceOperation = verifier === 'payment-core.provider-status'
+      ? 'provider-status'
+      : verifier.replace(/^payment-core\\./, '') || 'unknown';
+    const existing = db.prepare(
+      'SELECT * FROM payment_verifications WHERE evidence_id = ? AND verifier = ? AND (verifier_version = ? OR (verifier_version IS NULL AND ? IS NULL)) ORDER BY created_at DESC LIMIT 1'
+    ).get(evidence.id, verifier, verifierVersion, verifierVersion);
+    if (existing) {
+      db.exec('COMMIT');
+      return { verification: paymentVerificationFromRow(existing), duplicate: true };
+    }
+
+    const id = String(input.id || crypto.randomUUID()); const now = nowIso();
+    const result = String(input.result || '').toUpperCase();
+    if (!['MATCH','MISMATCH','DUPLICATE','UNVERIFIABLE','EXPIRED','PENDING','ERROR'].includes(result)) {
+      throw Object.assign(new Error('Invalid payment verification result'), { statusCode: 400, code: 'INVALID_PAYMENT_VERIFICATION_RESULT' });
+    }
     db.prepare("INSERT INTO payment_verifications (id, organization_id, payment_id, payment_intent_id, evidence_id, provider_id, result, confidence, observed_amount_minor, observed_currency, observed_receiver, observed_receiver_account, observed_reference, observed_transaction_id, observed_at, reason_codes_json, raw_result_json, verifier, verifier_version, provenance_source, provenance_operation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      id, organizationId, paymentId, paymentIntentId,
-      evidence.id, providerId, result,
+      id, organizationId, paymentId, paymentIntentId, evidence.id, providerId, result,
       input.confidence == null ? null : Number(input.confidence), input.observedAmountMinor ?? input.observed_amount_minor ?? null,
       input.observedCurrency || input.observed_currency || null, input.observedReceiver || input.observed_receiver || null,
       input.observedReceiverAccount || input.observed_receiver_account || null, input.observedReference || input.observed_reference || null,
@@ -11082,47 +11101,29 @@ export async function insertPaymentVerification(chatId, input = {}, actor = null
       json(input.reasonCodes || input.reason_codes || []), input.rawResult == null ? null : json(input.rawResult || input.raw_result),
       verifier, verifierVersion, provenanceSource, provenanceOperation, now
     );
+    const persistedVerification = paymentVerificationFromRow(db.prepare('SELECT * FROM payment_verifications WHERE id = ?').get(id));
+    audit(String(chatId), 'payment.verification.recorded', 'payment_verification', id, {
+      paymentId: persistedVerification.paymentId,
+      paymentIntentId: persistedVerification.paymentIntentId,
+      evidenceId: persistedVerification.evidenceId,
+      providerId: persistedVerification.providerId,
+      result: persistedVerification.result,
+      observedTransactionId: persistedVerification.observedTransactionId,
+      observedAt: persistedVerification.observedAt,
+      verifier: persistedVerification.verifier,
+      verifierVersion: persistedVerification.verifierVersion,
+      provenanceSource: persistedVerification.provenanceSource,
+      provenanceOperation: persistedVerification.provenanceOperation,
+    }, {
+      organizationId, lineageType: 'payment_verification', lineageId: id,
+      actorId: actor?.userId || null, deviceId: actor?.deviceId || null,
+    });
+    db.exec('COMMIT');
+    return { verification: persistedVerification, duplicate: false };
   } catch (error) {
-    if (String(error?.message || '').includes('uq_payment_verifications_provider_transaction') ||
-        String(error?.message || '').includes('UNIQUE constraint failed: payment_verifications.organization_id, payment_verifications.provider_id, payment_verifications.observed_transaction_id')) {
-      const conflicting = observedTransactionId
-        ? db.prepare('SELECT * FROM payment_verifications WHERE organization_id = ? AND provider_id = ? AND observed_transaction_id = ? ORDER BY created_at DESC LIMIT 1')
-          .get(organizationId, providerId, observedTransactionId)
-        : null;
-      if (conflicting && String(conflicting.payment_id || '') !== String(paymentId || '')) {
-        throw Object.assign(new Error('Provider transaction identity is already bound to another payment'), {
-          statusCode: 409, code: 'PROVIDER_TRANSACTION_DUPLICATE',
-          paymentId: conflicting.payment_id, verificationId: conflicting.id,
-        });
-      }
-      const existing = db.prepare(
-        'SELECT * FROM payment_verifications WHERE evidence_id = ? AND verifier = ? AND (verifier_version = ? OR (verifier_version IS NULL AND ? IS NULL)) ORDER BY created_at DESC LIMIT 1'
-      ).get(evidence.id, verifier, verifierVersion, verifierVersion);
-      if (existing) return { verification: paymentVerificationFromRow(existing), duplicate: true };
-    }
+    try { db.exec('ROLLBACK'); } catch {}
     throw error;
   }
-  const persistedVerification = paymentVerificationFromRow(db.prepare('SELECT * FROM payment_verifications WHERE id = ?').get(id));
-  audit(String(chatId), 'payment.verification.recorded', 'payment_verification', id, {
-    paymentId: persistedVerification.paymentId,
-    paymentIntentId: persistedVerification.paymentIntentId,
-    evidenceId: persistedVerification.evidenceId,
-    providerId: persistedVerification.providerId,
-    result: persistedVerification.result,
-    observedTransactionId: persistedVerification.observedTransactionId,
-    observedAt: persistedVerification.observedAt,
-    verifier: persistedVerification.verifier,
-    verifierVersion: persistedVerification.verifierVersion,
-    provenanceSource: persistedVerification.provenanceSource,
-    provenanceOperation: persistedVerification.provenanceOperation,
-  }, {
-    organizationId,
-    lineageType: 'payment_verification',
-    lineageId: id,
-    actorId: actor?.userId || null,
-    deviceId: actor?.deviceId || null,
-  });
-  return { verification: persistedVerification, duplicate: false };
 }
 export async function listPaymentVerifications(chatId, paymentId) {
   ensureDatabase();
