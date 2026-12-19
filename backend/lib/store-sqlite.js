@@ -12842,27 +12842,33 @@ function fulfillmentBatchFromRow(row) {
 
 function fulfillmentProgressFromBatches(orderJson, batches) {
   const items = Array.isArray(orderJson?.items) ? orderJson.items : [];
-  const batchLines = batches.flatMap(batch => batch.lines || []);
   const byOrderLine = new Map();
-  for (const line of batchLines) {
-    const key = String(line.orderLineId || '');
-    if (!key) continue;
-    const current = byOrderLine.get(key) || { allocated: 0, fulfilled: 0 };
-    current.allocated += Number(line.quantityAllocated || 0);
-    current.fulfilled += Number(line.quantityFulfilled || 0);
-    byOrderLine.set(key, current);
+  for (const batch of batches) {
+    const reserves = !['cancelled', 'failed'].includes(String(batch.status || '').toLowerCase());
+    for (const line of batch.lines || []) {
+      const key = String(line.orderLineId || '');
+      if (!key) continue;
+      const current = byOrderLine.get(key) || { reserved: 0, fulfilled: 0 };
+      const allocated = Number(line.quantityAllocated || 0);
+      const fulfilled = Number(line.quantityFulfilled || 0);
+      current.fulfilled += fulfilled;
+      if (reserves) current.reserved += Math.max(0, allocated - fulfilled);
+      byOrderLine.set(key, current);
+    }
   }
   const lines = items.map(item => {
     const orderLineId = String(item?.order_line_id || '');
     const itemId = String(item?.item_id ?? item?.product_id ?? item?.id ?? '');
     const ordered = Number(item?.qty ?? item?.quantity ?? 0);
-    const totals = byOrderLine.get(orderLineId) || { allocated: 0, fulfilled: 0 };
-    const remaining = Math.max(0, ordered - totals.allocated);
+    const totals = byOrderLine.get(orderLineId) || { reserved: 0, fulfilled: 0 };
+    const allocated = totals.reserved + totals.fulfilled;
+    const unallocated = Math.max(0, ordered - allocated);
+    const unfulfilled = Math.max(0, ordered - totals.fulfilled);
     const status = totals.fulfilled >= ordered && ordered > 0
       ? 'fulfilled'
       : totals.fulfilled > 0
         ? 'partially_fulfilled'
-        : totals.allocated > 0
+        : totals.reserved > 0
           ? 'allocated'
           : 'pending';
     return {
@@ -12872,9 +12878,10 @@ function fulfillmentProgressFromBatches(orderJson, batches) {
       catalogItemType: item?.catalog_item_type || null,
       priceTreatment: item?.price_treatment || 'CHARGEABLE',
       orderedQuantity: Number.isFinite(ordered) ? ordered : 0,
-      allocatedQuantity: totals.allocated,
+      allocatedQuantity: allocated,
       fulfilledQuantity: totals.fulfilled,
-      remainingQuantity: remaining,
+      unfulfilledQuantity: unfulfilled,
+      remainingQuantity: unallocated,
       status,
     };
   });
