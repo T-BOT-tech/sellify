@@ -1,8 +1,8 @@
 # Batch C2 — Component-aware Fulfillment and Split Shipments
 
 **Date:** 19 December 2026  
-**Status:** C2.1 legacy Order-line identity foundation implemented; CI passed on code commit `bafe92110cd16328e2aab3d1834b5bbf40e49072` (run 50507728397). C2.2–C2.4 remain planned.  
-**Branch:** `batch3/fulfillment-batches-20261219`  
+**Status:** C2.1 legacy Order-line identity foundation passed CI; C2.2 batch persistence/allocation implementation is in progress and awaiting current-head CI. C2.3–C2.4 remain planned.  
+**Branch:** `batch3/fulfillment-batch-allocation-c22-20261219`  
 **Dependencies:** PR #397 Catalog Identity Foundation and PR #398 Batch C1 Service Component Handoff
 
 ## Objective
@@ -51,24 +51,21 @@ Keep the existing one-parent-per-Order constraint and existing legacy lifecycle.
 
 A batch represents one shipment, pickup, collection or other independently executable group within the parent Fulfillment.
 
-A batch owns:
-- its own status and version;
-- its own tracking and proof-of-delivery evidence;
-- its own optional Logistics delivery assignment;
-- its allocated Order lines and quantities;
-- its own idempotent create/transition commands.
+**C2.2 implemented scope:** a batch has an `OPEN` or `CANCELLED` state, a version, tenant/organization/order/parent references, immutable Order-line allocations, and durable create/cancel command identities. Multiple batches may exist for one Order and may be active concurrently. The first batch command may initialize the existing parent Fulfillment in `pending`; it does not advance the parent lifecycle.
 
-Multiple batches may exist for one Order and may be active concurrently.
+**Later C2.3 scope:** batch-specific execution transitions, tracking/proof-of-delivery evidence and optional Logistics assignment. These are not implemented by C2.2.
 
 ### Batch lines
 
-Each batch line references one immutable `order_line_id` and records its allocated quantity and outcome.
+Each C2.2 batch line references one immutable `order_line_id` and records its exact allocated quantity in integer quantity units plus the accepted line precision.
 
 - One Order line may be allocated across multiple batches.
-- The sum of active/fulfilled allocations must never exceed the accepted Order-line quantity.
-- A batch may contain multiple Order lines.
+- The sum of allocations in non-cancelled batches cannot exceed the accepted Order-line quantity; validation is serialized in a SQLite write transaction.
+- A batch may contain multiple Order lines, but each Order line appears at most once in a batch.
+- Only lines with a server-owned `catalog_item_type=product` snapshot are eligible; unknown line type fails closed.
 - A batch may not contain a Service or `DISPLAY_ONLY` component.
 - `INCLUDED` physical Product components remain fulfillable and require stock accounting even when their commercial price is zero.
+- Cancelling an `OPEN` batch before parent execution releases its allocations. Cancellation is version-checked and idempotent.
 
 ## Inventory boundary
 
@@ -110,14 +107,15 @@ Every batch creation, allocation, transition, delivery assignment and Inventory 
 
 ## API direction
 
-Proposed route family (final paths must follow existing route conventions after implementation audit):
+**C2.2 implemented routes:**
 
+- `GET /tenants/:chatId/orders/:serverOrderId/fulfillment/batches`
 - `POST /tenants/:chatId/orders/:serverOrderId/fulfillment/batches`
-- `POST /tenants/:chatId/orders/:serverOrderId/fulfillment/batches/:batchId/transition`
-- `POST /tenants/:chatId/orders/:serverOrderId/fulfillment/batches/:batchId/delivery-assignment`
-- Existing Fulfillment read endpoint returns parent, batches, allocations and per-line outcomes.
+- `POST /tenants/:chatId/orders/:serverOrderId/fulfillment/batches/:batchId/cancel`
 
-Existing parent-only routes remain compatible for Orders without batches. They must fail closed if a parent transition would bypass active child batches.
+Create and cancel commands require `Idempotency-Key`; cancellation also requires `expectedVersion`. The existing parent read endpoint remains unchanged.
+
+C2.3 will add batch transition and batch delivery-assignment commands. Existing parent-only Fulfillment transitions and courier assignments fail closed while an `OPEN` batch exists, preventing the parent all-lines Inventory consequence from bypassing child allocations.
 
 ## Required regression coverage
 
@@ -139,7 +137,7 @@ Existing parent-only routes remain compatible for Orders without batches. They m
 ## Implementation sequence
 
 - **C2.1 — implemented:** legacy Order-line identity sidecar and immutable read projection.
-- **C2.2:** parent-child batch and batch-line persistence, allocation validation and idempotent commands.
+- **C2.2 — implementation in progress:** parent-child batch and batch-line persistence, exact quantity allocation, cancellation, parent bypass protection and idempotent commands.
 - **C2.3:** batch-scoped Logistics assignments/proof and per-allocation Inventory consequences.
 - **C2.4:** operator workspace, Order-level progress projection and cross-pack read-model integration.
 
