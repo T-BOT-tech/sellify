@@ -77,6 +77,8 @@ try {
   assert.equal(first.batch.status, 'OPEN');
   assert.equal(first.batch.lines.length, 2);
   assert.equal(first.batch.lines.find(line => line.orderLineId === productLine.order_line_id).allocatedQuantity, '2.25');
+  assert.equal(first.batch.lines.find(line => line.orderLineId === productLine.order_line_id).unitCode, 'kg',
+    'batch allocation must preserve the accepted unit alongside integer quantity units');
   assert.equal(first.batch.lines.find(line => line.orderLineId === includedLine.order_line_id).allocatedQuantity, '2');
   const parent = await getOrderFulfillment(chatId, orderId);
   assert.equal(parent.status, 'pending', 'creating the first batch initializes but does not advance parent Fulfillment');
