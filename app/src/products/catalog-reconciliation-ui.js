@@ -41,10 +41,10 @@ function renderSession() {
       refresh.addEventListener('click',()=>refreshInventoryForConflict(item,refresh,status));
       card.append(note,refresh,status);
     }
-    else { const group=node('div'); group.style.cssText='display:flex;gap:12px;flex-wrap:wrap;'; for (const choice of item.allowedResolutions) { const label=choice==='local'?'Keep my device value':choice==='remote'?'Use server value':'Delete product'; const wrap=node('label'); wrap.style.cssText='display:flex;align-items:center;gap:6px;'; const radio=node('input',{type:'radio',name:`resolution-${item.conflictId}`,value:choice}); radio.checked=choices[item.conflictId]===choice; radio.addEventListener('change',()=>{choices[item.conflictId]=choice; apply.disabled=activeResult.conflicts.some(conflict=>!choices[conflict.conflictId]||conflict.allowedResolutions.includes('refresh-inventory'));}); wrap.append(radio,document.createTextNode(label)); group.append(wrap); } card.append(group); }
+    else { const group=node('div'); group.style.cssText='display:flex;gap:12px;flex-wrap:wrap;'; for (const choice of item.allowedResolutions) { const label=choice==='local'?'Keep my device value':choice==='remote'?'Use server value':'Delete product'; const wrap=node('label'); wrap.style.cssText='display:flex;align-items:center;gap:6px;'; const radio=node('input',{type:'radio',name:`resolution-${item.conflictId}`,value:choice}); radio.checked=choices[item.conflictId]===choice; radio.addEventListener('change',()=>{choices[item.conflictId]=choice; apply.disabled=activeResult.conflicts.some(conflict=>!choices[conflict.conflictId]);}); wrap.append(radio,document.createTextNode(label)); group.append(wrap); } card.append(group); }
     rows.append(card);
   }
-  apply.disabled=activeResult.conflicts.some(item=>!choices[item.conflictId]||item.allowedResolutions.includes('refresh-inventory'));
+  apply.disabled=activeResult.conflicts.some(item=>!choices[item.conflictId]);
   apply.textContent=activeResult.conflicts.length?'Apply resolved changes':'Accept merged Catalog'; root.style.display='block';
 }
 
