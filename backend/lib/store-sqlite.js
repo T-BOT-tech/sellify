@@ -13775,7 +13775,7 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
     `).run(id, fulfillment.id, batchId, organizationId, locationId ? String(locationId) : null, selectedCourierUserId, key, actorUserId, now, now, key);
     const row = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(id);
     audit(String(chatId), 'delivery.assignment.created', 'delivery_assignment', id, {
-      orderId: String(serverOrderId), courierUserId: selectedCourierUserId, locationId: locationId ? String(locationId) : null,
+      orderId: String(serverOrderId), batchId: batchId || null, courierUserId: selectedCourierUserId, locationId: locationId ? String(locationId) : null,
     }, { organizationId, locationId: locationId ? String(locationId) : null, actorId: actorUserId });
     db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, key, String(serverOrderId), assignmentFingerprint, id, now);
@@ -14905,7 +14905,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       const newId = crypto.randomUUID();
       db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(newId, exception.fulfillment_id, batchId, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
       const result = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(newId);
-      audit(String(chatId), 'delivery.assignment.exception_resolved', 'delivery_assignment', newId, { orderId: String(serverOrderId), previousAssignmentId: exception.id, previousStatus: exception.status, previousCourierUserId: String(exception.courier_user_id), courierUserId: targetCourierId, commandKey, resolutionReason: exceptionReason }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      audit(String(chatId), 'delivery.assignment.exception_resolved', 'delivery_assignment', newId, { orderId: String(serverOrderId), batchId: batchId || null, previousAssignmentId: exception.id, previousStatus: exception.status, previousCourierUserId: String(exception.courier_user_id), courierUserId: targetCourierId, commandKey, resolutionReason: exceptionReason }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
       db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, newId, now);
       db.exec('COMMIT');
@@ -15091,7 +15091,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       const assignmentKey = String(input.assignmentKey || input.assignment_key || ('reassign:' + serverOrderId + ':' + targetCourierId + ':' + commandKey)).trim();
       db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(crypto.randomUUID(), active.fulfillment_id, batchId, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
       result = db.prepare('SELECT * FROM delivery_assignments WHERE fulfillment_id = ? AND batch_id IS ? AND status = \'ASSIGNED\' ORDER BY updated_at DESC LIMIT 1').get(active.fulfillment_id, batchId);
-      audit(String(chatId), 'delivery.assignment.reassigned', 'delivery_assignment', result.id, { orderId: String(serverOrderId), previousCourierUserId: String(active.courier_user_id), courierUserId: targetCourierId, commandKey }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      audit(String(chatId), 'delivery.assignment.reassigned', 'delivery_assignment', result.id, { orderId: String(serverOrderId), batchId: batchId || null, previousCourierUserId: String(active.courier_user_id), courierUserId: targetCourierId, commandKey }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
     } else if (normalizedAction === 'DELIVERED') {
       if (batchId) {
         const freshBatch = db.prepare("SELECT * FROM fulfillment_batches WHERE id = ? AND server_order_id = ? AND organization_id = ? AND status = 'OPEN'")
@@ -15110,7 +15110,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
         audit(String(chatId), 'delivery.assignment.delivered', 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, proofAttached: true, inventoryMovementIds: inventoryMovements.map(item => item.id) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
       }
     } else {
-      audit(String(chatId), 'delivery.assignment.' + normalizedAction.toLowerCase(), 'delivery_assignment', active.id, { orderId: String(serverOrderId), from: current, to: normalizedAction, commandKey, ...(exceptionReason ? { exceptionReason } : {}) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      audit(String(chatId), 'delivery.assignment.' + normalizedAction.toLowerCase(), 'delivery_assignment', active.id, { orderId: String(serverOrderId), batchId: batchId || null, from: current, to: normalizedAction, commandKey, ...(exceptionReason ? { exceptionReason } : {}) }, { organizationId, locationId: active.location_id, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
     }
     db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, result.id, now);
