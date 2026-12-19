@@ -1,7 +1,7 @@
 # Batch C2 — Component-aware Fulfillment and Split Shipments
 
 **Date:** 19 December 2026  
-**Status:** Design baseline; implementation not yet certified  
+**Status:** C2.1 legacy Order-line identity foundation implemented; CI passed on code commit `bafe92110cd16328e2aab3d1834b5bbf40e49072` (run 50507728397). C2.2–C2.4 remain planned.  
 **Branch:** `batch3/fulfillment-batches-20261219`  
 **Dependencies:** PR #397 Catalog Identity Foundation and PR #398 Batch C1 Service Component Handoff
 
@@ -138,10 +138,20 @@ Existing parent-only routes remain compatible for Orders without batches. They m
 
 ## Implementation sequence
 
-- **C2.1:** legacy Order-line identity sidecar and immutable read projection.
+- **C2.1 — implemented:** legacy Order-line identity sidecar and immutable read projection.
 - **C2.2:** parent-child batch and batch-line persistence, allocation validation and idempotent commands.
 - **C2.3:** batch-scoped Logistics assignments/proof and per-allocation Inventory consequences.
 - **C2.4:** operator workspace, Order-level progress projection and cross-pack read-model integration.
+
+## C2.1 validation
+
+[Sellify CI run 50507728397](https://github.com/T-BOT-tech/sellify/actions/runs/50507728397) passed all five jobs on code commit `bafe92110cd16328e2aab3d1834b5bbf40e49072`.
+
+- The Node 24 baseline completed 183 steps successfully, including the dedicated legacy Order-line migration/retry regression and GAP-2 production-readiness assertions for migrations 99 and 100.
+- The Phase 13 workflow passed, including historical 13.11.20/13.11.21 continuity, the 13.11.22 current source-hash gate and Service Booking operator browser regression.
+- Logistics L18, Logistics exit certification and Phase 21 capacity evidence passed.
+
+The regression confirms identical legacy lines receive distinct IDs; Order JSON remains byte-for-byte unchanged; partial backfill retry preserves committed identities; and a changed line signature fails closed. These are temporary CI database results, not a representative production backup/migration/restore rehearsal.
 
 ## Release gate
 
