@@ -14,21 +14,99 @@ import { config, orders } from '../state.js';
 import { saveJSON } from '../storage/json.js';
 import { STORAGE_KEYS } from '../constants.js';
 import { authHeaders } from '../auth/tenant.js';
-import { enqueueCommand } from '../sync/outbox.js';
+import { enqueueCommand, getPendingCommands, getFailedCommands } from '../sync/outbox.js';
 import { t } from '../ui/i18n.js';
 import { showToast } from '../ui/toast.js';
 import { renderLogistics } from './ui.js';
 
 export let deliveryAssignments = [];
+export let fulfillmentBatches = [];
 let deliveryAssignmentRefreshSequence = 0;
 let deliveryAssignmentRefreshInFlight = null;
+let fulfillmentBatchRefreshSequence = 0;
+let fulfillmentBatchRefreshInFlight = null;
+let deliveryAssignmentOutboxFlushInFlight = null;
+
 export function canonicalDeliveryAssignment(order) {
   if (!order?.server_order_id) return null;
-  return deliveryAssignments.find(a => String(a.server_order_id) === String(order.server_order_id)) || null;
+  return deliveryAssignments.find(a =>
+    a.batch_id == null && String(a.server_order_id) === String(order.server_order_id)
+  ) || null;
 }
 
 function deliveryAssignmentsEndpoint() {
   return `/tenants/${encodeURIComponent(config.chatId)}/delivery-assignments`;
+}
+
+function fulfillmentBatchesEndpoint() {
+  return `/tenants/${encodeURIComponent(config.chatId)}/fulfillment-batches`;
+}
+
+function deliveryAssignmentCommandTypes() {
+  return ['delivery.assignment.assign', 'delivery.assignment.transition'];
+}
+
+function commandCreatedAt(command) {
+  const value = command?.createdAt || command?.created_at || command?.timestamp || 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : Number(value) || 0;
+}
+
+export function getDeliveryAssignmentCommandState({ batchId = null, serverOrderId = null } = {}) {
+  const aggregateType = batchId ? 'fulfillment_batch' : 'delivery_assignment';
+  const aggregateId = String(batchId || serverOrderId || '');
+  if (!aggregateId) return null;
+  const entries = [];
+  for (const commandType of deliveryAssignmentCommandTypes()) {
+    for (const command of getPendingCommands(commandType) || []) {
+      if (String(command.aggregateType || '') === aggregateType && String(command.aggregateId || '') === aggregateId) {
+        entries.push({ command, syncStatus: 'queued' });
+      }
+    }
+    for (const command of getFailedCommands(commandType) || []) {
+      if (String(command.aggregateType || '') === aggregateType && String(command.aggregateId || '') === aggregateId) {
+        entries.push({ command, syncStatus: 'failed' });
+      }
+    }
+  }
+  entries.sort((a, b) => commandCreatedAt(a.command) - commandCreatedAt(b.command));
+  const latest = entries.at(-1);
+  if (!latest) return null;
+  const payload = latest.command.payload || {};
+  return {
+    syncStatus: latest.syncStatus,
+    syncTarget: String(payload.action || (payload.courierUserId ? 'ASSIGNED' : 'ASSIGN')).toUpperCase(),
+    syncError: latest.command.lastError || latest.command.error || null,
+    syncCommandId: latest.command.id || latest.command.eventId || null,
+  };
+}
+
+function decorateFulfillmentBatch(batch) {
+  const sync = getDeliveryAssignmentCommandState({ batchId: batch?.id });
+  return sync ? { ...batch, ...sync } : { ...batch, syncStatus: 'confirmed', syncTarget: null, syncError: null, syncCommandId: null };
+}
+
+function batchExecutionStatus(batch, assignment = batch?.logisticsAssignment) {
+  const assignmentStatus = String(assignment?.status || '').toUpperCase();
+  if (String(batch?.status || '').toUpperCase() === 'CANCELLED') return 'CANCELLED';
+  if (!assignmentStatus || ['CANCELLED', 'REASSIGNED'].includes(assignmentStatus)) return 'UNASSIGNED';
+  return assignmentStatus;
+}
+
+async function flushDeliveryAssignmentOutbox() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (deliveryAssignmentOutboxFlushInFlight) return deliveryAssignmentOutboxFlushInFlight;
+  const promise = (async () => {
+    const { flushCommandOutbox } = await import('../sync/outbox.js');
+    for (const commandType of deliveryAssignmentCommandTypes()) {
+      await flushCommandOutbox(commandType);
+    }
+    return true;
+  })().finally(() => {
+    if (deliveryAssignmentOutboxFlushInFlight === promise) deliveryAssignmentOutboxFlushInFlight = null;
+  });
+  deliveryAssignmentOutboxFlushInFlight = promise;
+  return promise;
 }
 
 export async function listLogisticsStaff() {
@@ -42,36 +120,15 @@ export async function listLogisticsStaff() {
   return Array.isArray(data.memberships) ? data.memberships : [];
 }
 
-export async function assignDeliveryCourierForOrder(order, courierUserId = null, input = {}) {
-  if (!order?.server_order_id || !config.chatId || !config.sessionToken) return null;
-  const idempotencyKey = String(input.idempotencyKey || `delivery-assignment:${order.server_order_id}:${courierUserId || 'auto'}`);
-  const endpoint = `${(config.syncUrl || window.location.origin).replace(/\/$/, '')}/tenants/${encodeURIComponent(config.chatId)}/orders/${encodeURIComponent(order.server_order_id)}/delivery-assignment`;
-  const body = {
-    locationId: input.locationId || config.locationId || null,
-    idempotencyKey,
-  };
-  if (courierUserId) body.courierUserId = String(courierUserId);
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders(), 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error?.message || `Courier assignment failed (${response.status})`);
-  const assignment = data?.assignment || null;
-  if (assignment) {
-    deliveryAssignments = [...deliveryAssignments.filter(a => String(a.server_order_id) !== String(order.server_order_id)), assignment];
-    renderLogistics();
-  }
-  return assignment;
-}
 export async function refreshDeliveryAssignments(filters = {}) {
-  if (!config.chatId || !config.sessionToken || (typeof navigator !== 'undefined' && !navigator.onLine)) return deliveryAssignments;
+  if (!config.chatId || !config.sessionToken) return deliveryAssignments;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return deliveryAssignments;
+  if (!filters.skipOutboxFlush) await flushDeliveryAssignmentOutbox();
   const tenantId = String(config.chatId);
   const sessionToken = String(config.sessionToken);
   const query = new URLSearchParams();
   if (filters.status) query.set('status', filters.status);
-  if (filters.locationId) query.set('locationId', filters.locationId);
+  if (filters.locationId || config.locationId) query.set('locationId', filters.locationId || config.locationId);
   if (filters.courierUserId) query.set('courierUserId', filters.courierUserId);
   const queryString = query.toString();
   const requestKey = tenantId + ':' + sessionToken + ':' + queryString;
@@ -101,31 +158,184 @@ export async function refreshDeliveryAssignments(filters = {}) {
   return promise;
 }
 
-export async function transitionDeliveryAssignmentForOrder(order, action, input = {}) {
-  if (!order?.server_order_id || !config.chatId || !config.sessionToken) return null;
-  const idempotencyKey = String(input.idempotencyKey || `delivery:${order.server_order_id}:${String(action).toUpperCase()}`);
-  const endpoint = `${(config.syncUrl || window.location.origin).replace(/\/$/, '')}/tenants/${encodeURIComponent(config.chatId)}/orders/${encodeURIComponent(order.server_order_id)}/delivery-assignment`;
-  const response = await fetch(endpoint, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...authHeaders(), 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify({ action: String(action).toUpperCase(), ...input, idempotencyKey }),
+export async function refreshFulfillmentBatches(filters = {}) {
+  if (!config.chatId || !config.sessionToken) return fulfillmentBatches.map(decorateFulfillmentBatch);
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    fulfillmentBatches = fulfillmentBatches.map(decorateFulfillmentBatch);
+    return fulfillmentBatches;
+  }
+  if (!filters.skipOutboxFlush) await flushDeliveryAssignmentOutbox();
+  const tenantId = String(config.chatId);
+  const sessionToken = String(config.sessionToken);
+  const query = new URLSearchParams();
+  if (filters.locationId || config.locationId) query.set('locationId', filters.locationId || config.locationId);
+  if (filters.executionStatus) query.set('executionStatus', filters.executionStatus);
+  if (filters.courierUserId) query.set('courierUserId', filters.courierUserId);
+  if (filters.limit) query.set('limit', String(filters.limit));
+  const queryString = query.toString();
+  const requestKey = tenantId + ':' + sessionToken + ':' + queryString;
+  if (fulfillmentBatchRefreshInFlight?.key === requestKey) return fulfillmentBatchRefreshInFlight.promise;
+  const sequence = ++fulfillmentBatchRefreshSequence;
+  const promise = (async () => {
+    try {
+      const response = await fetch(
+        `${(config.syncUrl || window.location.origin).replace(/\/$/, '')}${fulfillmentBatchesEndpoint()}${queryString ? `?${queryString}` : ''}`,
+        { headers: { ...authHeaders() } },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) return fulfillmentBatches;
+      if (sequence !== fulfillmentBatchRefreshSequence
+          || String(config.chatId) !== tenantId
+          || String(config.sessionToken) !== sessionToken) return fulfillmentBatches;
+      fulfillmentBatches = (Array.isArray(data.batches) ? data.batches : []).map(decorateFulfillmentBatch);
+      renderLogistics();
+    } catch {
+      // Keep the last canonical batch projection and any local QUEUED/FAILED overlay.
+    } finally {
+      if (fulfillmentBatchRefreshInFlight?.sequence === sequence) fulfillmentBatchRefreshInFlight = null;
+    }
+    return fulfillmentBatches;
+  })();
+  fulfillmentBatchRefreshInFlight = { key: requestKey, sequence, promise };
+  return promise;
+}
+
+function assignmentEndpoint(serverOrderId, batchId = null) {
+  const base = `/tenants/${encodeURIComponent(config.chatId)}/orders/${encodeURIComponent(serverOrderId)}`;
+  return batchId
+    ? `${base}/fulfillment/batches/${encodeURIComponent(batchId)}/delivery-assignment`
+    : `${base}/delivery-assignment`;
+}
+
+function normalizeAssignmentResponse(assignment) {
+  if (!assignment) return null;
+  let proof = assignment.proof_json ?? assignment.proof ?? null;
+  if (typeof proof === 'string') {
+    try { proof = JSON.parse(proof); } catch { proof = null; }
+  }
+  return {
+    assignmentId: String(assignment.id || assignment.assignmentId || ''),
+    courierUserId: String(assignment.courier_user_id || assignment.courierUserId || ''),
+    status: String(assignment.status || '').toUpperCase(),
+    version: Number(assignment.version || 1),
+    proof,
+    updatedAt: assignment.updated_at || assignment.updatedAt || null,
+  };
+}
+
+async function submitDeliveryAssignmentCommand({ order = null, batch = null, method, action = null, courierUserId = null, input = {} }) {
+  const serverOrderId = String(batch?.serverOrderId || order?.server_order_id || '');
+  const batchId = batch?.id ? String(batch.id) : null;
+  if (!serverOrderId || !config.chatId || !config.sessionToken) return null;
+  const normalizedAction = action ? String(action).toUpperCase() : null;
+  const expectedVersion = method === 'PATCH' && batchId
+    ? Number(input.expectedVersion ?? batch?.logisticsAssignment?.version)
+    : (input.expectedVersion == null ? null : Number(input.expectedVersion));
+  if (method === 'PATCH' && batchId && !Number.isInteger(expectedVersion)) {
+    throw new Error('Refresh the batch assignment before submitting this action.');
+  }
+  const scope = batchId ? `:batch:${batchId}` : '';
+  const idempotencyKey = String(input.idempotencyKey || (
+    method === 'POST'
+      ? `delivery-assignment:${serverOrderId}${scope}:${courierUserId || 'auto'}`
+      : `delivery:${serverOrderId}${scope}:${normalizedAction}:${expectedVersion ?? 'v1'}`
+  ));
+  const endpoint = assignmentEndpoint(serverOrderId, batchId);
+  const payload = method === 'POST'
+    ? { locationId: input.locationId || batch?.locationId || config.locationId || null, idempotencyKey, ...(courierUserId ? { courierUserId: String(courierUserId) } : {}) }
+    : { ...input, action: normalizedAction, ...(expectedVersion == null ? {} : { expectedVersion }), idempotencyKey };
+  const commandType = method === 'POST' ? 'delivery.assignment.assign' : 'delivery.assignment.transition';
+  const aggregateType = batchId ? 'fulfillment_batch' : 'delivery_assignment';
+  const aggregateId = batchId || serverOrderId;
+  const queueCommand = () => enqueueCommand({
+    commandType, endpoint, method, payload, idempotencyKey, aggregateType, aggregateId,
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(data?.error?.message || `Delivery assignment request failed (${response.status})`);
-    error.status = response.status;
-    error.code = data?.error?.code;
-    throw error;
-  }
-  const assignment = data?.assignment || null;
-  if (assignment) {
-    deliveryAssignments = [
-      ...deliveryAssignments.filter(a => String(a.id) !== String(assignment.id) && String(a.server_order_id) !== String(order.server_order_id)),
-      assignment,
-    ];
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offline) {
+    queueCommand();
+    if (batchId) fulfillmentBatches = fulfillmentBatches.map(item => item.id === batchId ? decorateFulfillmentBatch(item) : item);
     renderLogistics();
+    showToast('Delivery action queued locally — not yet accepted by the server.');
+    return { queued: true, unknown: true, idempotencyKey };
   }
-  return assignment;
+  try {
+    const response = await fetch(
+      `${(config.syncUrl || window.location.origin).replace(/\/$/, '')}${endpoint}`,
+      {
+        method,
+        headers: { 'Content-Type': 'application/json', ...authHeaders(), 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify(payload),
+      },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data?.error?.message || `Delivery assignment request failed (${response.status})`);
+      error.status = response.status;
+      error.code = data?.error?.code;
+      if (response.status === 408 || response.status === 429 || response.status >= 500) {
+        queueCommand();
+        renderLogistics();
+        showToast('Delivery action outcome is unknown — queued for idempotent reconciliation.');
+        return { queued: true, unknown: true, idempotencyKey };
+      }
+      throw error;
+    }
+    const assignment = data?.assignment || null;
+    if (!assignment) {
+      queueCommand();
+      renderLogistics();
+      showToast('Server response did not confirm the delivery action — queued for reconciliation.');
+      return { queued: true, unknown: true, idempotencyKey };
+    }
+    if (batchId) {
+      const normalized = normalizeAssignmentResponse(assignment);
+      fulfillmentBatches = fulfillmentBatches.map(item => item.id === batchId
+        ? decorateFulfillmentBatch({
+          ...item,
+          logisticsAssignment: normalized,
+          executionStatus: batchExecutionStatus(item, normalized),
+        })
+        : item);
+    } else {
+      deliveryAssignments = [
+        ...deliveryAssignments.filter(item => String(item.server_order_id) !== serverOrderId || item.batch_id != null),
+        assignment,
+      ];
+    }
+    renderLogistics();
+    return assignment;
+  } catch (error) {
+    if (error?.status && error.status !== 408 && error.status !== 429 && error.status < 500) throw error;
+    queueCommand();
+    renderLogistics();
+    showToast('Delivery action outcome is unknown — queued for idempotent reconciliation.');
+    return { queued: true, unknown: true, idempotencyKey };
+  }
+}
+
+export async function assignDeliveryCourierForOrder(order, courierUserId = null, input = {}) {
+  return submitDeliveryAssignmentCommand({ order, method: 'POST', courierUserId, input });
+}
+
+export async function transitionDeliveryAssignmentForOrder(order, action, input = {}) {
+  return submitDeliveryAssignmentCommand({ order, method: 'PATCH', action, input });
+}
+
+export async function assignDeliveryCourierForBatch(batch, courierUserId = null, input = {}) {
+  return submitDeliveryAssignmentCommand({ batch, method: 'POST', courierUserId, input });
+}
+
+export async function transitionDeliveryAssignmentForBatch(batch, action, input = {}) {
+  return submitDeliveryAssignmentCommand({ batch, method: 'PATCH', action, input });
+}
+
+export async function reconcileQueuedDeliveryAssignments() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  await flushDeliveryAssignmentOutbox();
+  await Promise.all([
+    refreshDeliveryAssignments({ skipOutboxFlush: true }),
+    refreshFulfillmentBatches({ skipOutboxFlush: true }),
+  ]);
 }
 
 export let selectedFulfillmentType = null;
