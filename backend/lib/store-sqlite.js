@@ -190,10 +190,10 @@ function queuedOrderIdentityHash(order, expectedCurrency, storedOrder = false) {
   const normalized = validateAndTotalOrderItems(order?.items, expectedCurrency).items
     .map(item => ({
       itemId: String(item.item_id ?? item.product_id ?? item.id ?? ''),
-      name: String(item.name ?? item.title ?? ''),
+      name: String(line.name ?? line.title ?? ''),
       price: Number(item.price),
       qty: Number(item.qty),
-      unit: String(item.unit ?? ''),
+      unit: String(line.unit ?? ''),
       quantityPrecision: Number(item.quantity_precision ?? item.quantityPrecision ?? 0),
       category: String(item.category ?? ''),
       itemType: String(item.item_type ?? item.itemType ?? 'product').toLowerCase(),
@@ -4243,7 +4243,7 @@ if (!applied.includes(39)) {
       CREATE INDEX IF NOT EXISTS idx_order_line_identity_map_order
         ON order_line_identity_map (organization_id, server_order_id, line_index);
     `);
-    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(99, nowIso());
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(99, nowIso());
   }
 
 }
@@ -8375,20 +8375,21 @@ function productFromRow(row) {
 }
 
 function orderLineIdentitySignature(item = {}) {
+  const line = item && typeof item === 'object' && !Array.isArray(item) ? item : {};
   const signature = {
-    item_id: String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? ''),
-    name: String(item.name ?? item.title ?? ''),
-    quantity: item.qty ?? item.quantity ?? null,
-    price: item.price_minor ?? item.unit_price_minor ?? item.price ?? item.unit_price ?? null,
-    currency: String(item.currency ?? ''),
-    unit: String(item.unit ?? ''),
-    quantity_precision: item.quantity_precision ?? item.quantityPrecision ?? null,
-    modifiers: item.modifiers ?? item.options ?? null,
-    offering_id: String(item.offering_id ?? item.offeringId ?? ''),
-    offering_version_id: String(item.offering_version_id ?? item.offeringVersionId ?? ''),
-    offering_component_key: String(item.offering_component_key ?? item.offeringComponentKey ?? ''),
-    price_treatment: String(item.price_treatment ?? item.priceTreatment ?? ''),
-    catalog_item_type: String(item.catalog_item_type ?? item.item_type ?? item.type ?? ''),
+    item_id: String(line.item_id ?? line.product_id ?? line.productId ?? line.id ?? ''),
+    name: String(line.name ?? line.title ?? ''),
+    quantity: line.qty ?? line.quantity ?? null,
+    price: line.price_minor ?? line.unit_price_minor ?? line.price ?? line.unit_price ?? null,
+    currency: String(line.currency ?? ''),
+    unit: String(line.unit ?? ''),
+    quantity_precision: line.quantity_precision ?? line.quantityPrecision ?? null,
+    modifiers: line.modifiers ?? line.options ?? null,
+    offering_id: String(line.offering_id ?? line.offeringId ?? ''),
+    offering_version_id: String(line.offering_version_id ?? line.offeringVersionId ?? ''),
+    offering_component_key: String(line.offering_component_key ?? line.offeringComponentKey ?? ''),
+    price_treatment: String(line.price_treatment ?? line.priceTreatment ?? ''),
+    catalog_item_type: String(line.catalog_item_type ?? line.item_type ?? line.type ?? ''),
   };
   return crypto.createHash('sha256').update(JSON.stringify(signature)).digest('hex');
 }
@@ -8415,7 +8416,8 @@ function backfillLegacyOrderLineIdentityMap() {
       const order = parseJSON(row.order_json, {});
       if (!Array.isArray(order?.items)) continue;
       order.items.forEach((item, lineIndex) => {
-        if (String(item?.order_line_id || '').trim()) return;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+        if (String(item.order_line_id || '').trim()) return;
         const itemId = String(item?.item_id ?? item?.product_id ?? item?.productId ?? item?.id ?? '').trim();
         insert.run(
           String(row.organization_id),
@@ -8429,7 +8431,7 @@ function backfillLegacyOrderLineIdentityMap() {
         );
       });
     }
-    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(100, createdAt);
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(100, createdAt);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -8450,7 +8452,8 @@ function orderFromRow(row) {
       `).all(String(row.chat_id), String(row.server_order_id));
       const byIndex = new Map(mappings.map(mapping => [Number(mapping.line_index), mapping]));
       order.items.forEach((item, lineIndex) => {
-        if (String(item?.order_line_id || '').trim()) return;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+        if (String(item.order_line_id || '').trim()) return;
         const mapping = byIndex.get(lineIndex);
         if (mapping && mapping.item_signature === orderLineIdentitySignature(item)) {
           item.order_line_id = String(mapping.order_line_id);
@@ -8964,7 +8967,7 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
     const lines = Array.isArray(order?.items) ? order.items : [];
     const matchingServiceLines = lines.filter(item =>
       String(item.item_id ?? item.product_id ?? item.id ?? '') === serviceItemId
-      && String(item.catalog_item_type ?? item.item_type ?? item.type ?? '').toLowerCase() === 'service');
+      && String(line.catalog_item_type ?? line.item_type ?? line.type ?? '').toLowerCase() === 'service');
     const actionableServiceLines = matchingServiceLines.filter(item =>
       String(item.price_treatment ?? item.priceTreatment ?? 'CHARGEABLE').toUpperCase() !== 'DISPLAY_ONLY');
     if (matchingServiceLines.length && !actionableServiceLines.length) {
@@ -14576,7 +14579,7 @@ function assessQueuedOrderPricing(chatId, order, items, expectedCurrency, canoni
   }
 
   for (const item of items) {
-    const itemId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
+    const itemId = String(line.item_id ?? line.product_id ?? line.productId ?? line.id ?? '').trim();
     const submittedPriceMinor = Number(item.price);
     if (!itemId) {
       reasonCodes.add('CATALOG_ITEM_REFERENCE_MISSING');
@@ -14792,7 +14795,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
         for (let index = 0; index < validation.items.length; index += 1) {
           const item = validation.items[index];
           if (Number.isInteger(item.qty)) continue;
-          const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
+          const productId = String(line.item_id ?? line.product_id ?? line.productId ?? line.id ?? '').trim();
           const catalogRow = productId
             ? db.prepare(`
                 SELECT cp.product_json FROM catalog_products cp
@@ -14802,7 +14805,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
               `).get(key, productId)
             : null;
           const catalogItem = catalogRow ? normaliseProduct(parseJSON(catalogRow.product_json, {})) : null;
-          const submittedUnit = String(item.unit ?? '').trim();
+          const submittedUnit = String(line.unit ?? '').trim();
           if (!catalogItem
             || !catalogItem.unit
             || catalogItem.unit !== submittedUnit
@@ -14852,7 +14855,7 @@ export async function saveQueuedOrders(chatId, queuedOrders) {
       // idempotency lookup. A retry returns the persisted IDs instead of
       // generating a second set; client-supplied IDs are never authoritative.
       const canonicalOrderItems = items.map(item => {
-        const productId = String(item.item_id ?? item.product_id ?? item.productId ?? item.id ?? '').trim();
+        const productId = String(line.item_id ?? line.product_id ?? line.productId ?? line.id ?? '').trim();
         const catalogRow = productId
           ? db.prepare(`
               SELECT cp.product_json FROM catalog_products cp
