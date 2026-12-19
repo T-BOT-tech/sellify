@@ -24,7 +24,7 @@ try {
     });
     const row = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(tenant.chatId);
     assert.ok(row?.organization_id, 'tenant must have a canonical organization');
-    return { ...tenant, organizationId: row.organization_id };
+    return { ...tenant, userId: user.id, organizationId: row.organization_id };
   }
 
   const seller = await createTenant('seller-a');
@@ -122,6 +122,34 @@ try {
     error => error?.statusCode === 409,
     'retired Catalog identities must not be accepted by new Marketplace checkout',
   );
+  const supplierActor = {
+    userId: seller.userId,
+    role: 'owner',
+    organizationId: seller.organizationId,
+    chatId: seller.chatId,
+  };
+  await store.setProcurementSupplierParticipation(seller.chatId, { status: 'ACTIVE', discoverable: true }, supplierActor);
+  await store.upsertSupplierNetworkProfile(seller.chatId, {
+    displayName: 'Retired Catalog Supplier',
+    description: 'Supplier profile used to verify retired Catalog exclusion',
+    visibility: 'PUBLIC',
+    status: 'PUBLISHED',
+  }, supplierActor);
+  await assert.rejects(
+    store.upsertSupplierNetworkCatalogListing(seller.chatId, {
+      productId: 'legacy-coffee-001',
+      supplierSku: 'RETIRED-SKU',
+      description: 'Must not bind a retired Catalog identity',
+    }, supplierActor),
+    error => error?.code === 'PRODUCT_NOT_FOUND',
+    'Supplier Network cannot create new listings against retired Catalog identities',
+  );
+  const integration = await store.getSupplierNetworkMarketplaceIntegration(
+    seller.chatId, seller.organizationId, supplierActor,
+  );
+  assert.equal(integration.marketplace.listingCount, 0,
+    'Supplier Network integration must not expose retired Catalog items as Marketplace presence');
+
   const retirementAudit = db.prepare(`
     SELECT metadata_json FROM audit_events
     WHERE chat_id = ? AND action = 'catalog.replaced' AND entity_type = 'catalog'
