@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 const memory = new Map();
 globalThis.window = { __APP_CONFIG__: {}, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) };
 globalThis.document = {
+  getElementById() { return null; },
   documentElement: { style: { removeProperty() {}, setProperty() {} }, setAttribute() {} },
   querySelector() { return null; },
   createElement() { return { setAttribute() {}, style: {}, name: '' }; },
