@@ -506,17 +506,32 @@ export function renderLogistics() {
     'ALLOCATED', 'NOT_ALLOCATED', 'UNKNOWN_OR_INCONSISTENT',
   ].map(status => [status, (physicalBatchProgress?.order_lines || [])
     .filter(line => line.status === status).length]));
+  const visibleBatchLineProgress = (physicalBatchProgress?.batches || []).flatMap(batch => batch.lines || []);
+  const visibleBatchLineCounts = Object.fromEntries([
+    'DELIVERED_VERIFIED', 'PARTIALLY_DELIVERED', 'IN_PROGRESS', 'ALLOCATED',
+    'NOT_ALLOCATED', 'UNKNOWN_OR_INCONSISTENT', 'EXCEPTION',
+  ].map(status => [status, visibleBatchLineProgress.filter(line => line.state === status).length]));
   const physicalProgressSummary = physicalBatchProgress
-    ? `<section class="logistics-workspace-summary" data-fulfillment-batch-progress="1" style="margin-bottom:10px;">
-        <div class="logistics-meta"><strong>Physical delivery progress</strong> · ${physicalBatchProgress.summary.physicalOrderLineCount} accepted Product lines</div>
-        <div class="logistics-meta" data-progress-status="DELIVERED_VERIFIED">Verified delivered: ${physicalProgressCounts.DELIVERED_VERIFIED}</div>
-        <div class="logistics-meta" data-progress-status="PARTIALLY_DELIVERED">Partially delivered: ${physicalProgressCounts.PARTIALLY_DELIVERED}</div>
-        <div class="logistics-meta" data-progress-status="IN_PROGRESS">In progress: ${physicalProgressCounts.IN_PROGRESS}</div>
-        <div class="logistics-meta" data-progress-status="ALLOCATED">Allocated: ${physicalProgressCounts.ALLOCATED}</div>
-        <div class="logistics-meta" data-progress-status="NOT_ALLOCATED">Not allocated: ${physicalProgressCounts.NOT_ALLOCATED}</div>
-        <div class="logistics-meta" data-progress-status="UNKNOWN_OR_INCONSISTENT">Unknown or inconsistent evidence: ${physicalProgressCounts.UNKNOWN_OR_INCONSISTENT}</div>
-        <div class="logistics-meta">Physical component progress only; this does not declare overall Order completion.</div>
-      </section>`
+    ? courierMode
+      ? `<section class="logistics-workspace-summary" data-fulfillment-batch-progress="1" style="margin-bottom:10px;">
+          <div class="logistics-meta"><strong>Assigned batch line evidence</strong> · ${visibleBatchLineProgress.length} lines in your visible batches</div>
+          <div class="logistics-meta" data-progress-status="DELIVERED_VERIFIED">Verified delivered: ${visibleBatchLineCounts.DELIVERED_VERIFIED}</div>
+          <div class="logistics-meta" data-progress-status="IN_PROGRESS">In progress: ${visibleBatchLineCounts.IN_PROGRESS}</div>
+          <div class="logistics-meta" data-progress-status="ALLOCATED">Allocated: ${visibleBatchLineCounts.ALLOCATED}</div>
+          <div class="logistics-meta" data-progress-status="UNKNOWN_OR_INCONSISTENT">Unknown or inconsistent evidence: ${visibleBatchLineCounts.UNKNOWN_OR_INCONSISTENT}</div>
+          <div class="logistics-meta" data-progress-status="EXCEPTION">Exception lines: ${visibleBatchLineCounts.EXCEPTION}</div>
+          <div class="logistics-meta">Only your assigned batch lines are shown; this is not an overall Order completion claim.</div>
+        </section>`
+      : `<section class="logistics-workspace-summary" data-fulfillment-batch-progress="1" style="margin-bottom:10px;">
+          <div class="logistics-meta"><strong>Physical delivery progress</strong> · ${physicalBatchProgress.summary.physicalOrderLineCount} accepted Product lines</div>
+          <div class="logistics-meta" data-progress-status="DELIVERED_VERIFIED">Verified delivered: ${physicalProgressCounts.DELIVERED_VERIFIED}</div>
+          <div class="logistics-meta" data-progress-status="PARTIALLY_DELIVERED">Partially delivered: ${physicalProgressCounts.PARTIALLY_DELIVERED}</div>
+          <div class="logistics-meta" data-progress-status="IN_PROGRESS">In progress: ${physicalProgressCounts.IN_PROGRESS}</div>
+          <div class="logistics-meta" data-progress-status="ALLOCATED">Allocated: ${physicalProgressCounts.ALLOCATED}</div>
+          <div class="logistics-meta" data-progress-status="NOT_ALLOCATED">Not allocated: ${physicalProgressCounts.NOT_ALLOCATED}</div>
+          <div class="logistics-meta" data-progress-status="UNKNOWN_OR_INCONSISTENT">Unknown or inconsistent evidence: ${physicalProgressCounts.UNKNOWN_OR_INCONSISTENT}</div>
+          <div class="logistics-meta">Physical component progress only; this does not declare overall Order completion.</div>
+        </section>`
     : '<div class="logistics-meta" data-fulfillment-batch-progress-unavailable="1">Physical delivery progress is temporarily unavailable; refresh to reconcile the source records.</div>';
   const filteredBatchRecords = logisticsDispatchFilters.status
     ? workspace.batch_records.filter(record => record.execution_status === String(logisticsDispatchFilters.status).toUpperCase())
