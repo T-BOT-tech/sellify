@@ -30,7 +30,10 @@ assert.equal(matched.dispatch[0].unresolved_order, false);
 
 const batchProjection = buildLogisticsOperationalWorkspaceProjection({
   orders: [
-    { id: 'local-batched-order', server_order_id: 'server-batched-order', fulfillment_type: 'delivery', fulfillment_status: 'pending' },
+    { id: 'local-batched-order', server_order_id: 'server-batched-order', fulfillment_type: 'delivery', fulfillment_status: 'pending', items: [
+      { order_line_id: 'line-1', item_id: 'product-1', catalog_item_type: 'product', qty: '5.25', quantity_precision: 2, unit: 'kg' },
+      { order_line_id: 'line-2', item_id: 'product-2', catalog_item_type: 'product', qty: '1', quantity_precision: 0, unit: 'each' },
+    ] },
     { id: 'local-parent-order', server_order_id: 'server-parent-order', fulfillment_type: 'delivery', fulfillment_status: 'out_for_delivery' },
   ],
   assignments: [
@@ -39,22 +42,22 @@ const batchProjection = buildLogisticsOperationalWorkspaceProjection({
   ],
   batches: [
     {
-      id: 'batch-delivered', serverOrderId: 'server-batched-order', status: 'OPEN',
+      id: 'batch-delivered', serverOrderId: 'server-batched-order', organizationId: 'org-1', status: 'OPEN',
       fulfillmentType: 'delivery', executionStatus: 'DELIVERED', locationId: 'loc-1',
-      lines: [{ id: 'batch-line-1', orderLineId: 'line-1', itemName: 'Accepted Product', allocatedQuantity: '2.25', unitCode: 'kg' }],
+      lines: [{ id: 'batch-line-1', orderLineId: 'line-1', catalogItemId: 'product-1', itemName: 'Accepted Product', allocatedQuantity: '2.25', orderedQuantity: '5.25', orderedUnit: 'kg', quantityPrecision: 2, unitCode: 'kg', inventoryMovements: [{ eventId: 'fulfillment-batch-sale:batch-delivered:batch-line-1', organizationId: 'org-1', productId: 'product-1', locationId: 'loc-1', quantity: -2.25, movementType: 'SALE', referenceType: 'fulfillment_batch', referenceId: 'batch-delivered', metadata: { batchId: 'batch-delivered', batchLineId: 'batch-line-1', orderLineId: 'line-1', logisticsAssignmentId: 'batch-assignment', allocatedQuantity: '2.25', quantityPrecision: 2 } }] }],
       logisticsAssignment: { assignmentId: 'batch-assignment', courierUserId: 'courier-batch', status: 'DELIVERED', version: 3, proof: { type: 'photo', reference: 'proof://batch-delivered' } },
       order: { id: 'local-batched-order', customerName: 'Buyer' },
     },
     {
-      id: 'batch-unassigned', serverOrderId: 'server-batched-order', status: 'OPEN',
+      id: 'batch-unassigned', serverOrderId: 'server-batched-order', organizationId: 'org-1', status: 'OPEN',
       fulfillmentType: 'delivery', executionStatus: 'UNASSIGNED', locationId: 'loc-1',
-      lines: [{ id: 'batch-line-2', orderLineId: 'line-2', itemName: 'Included Item', allocatedQuantity: '1', unitCode: 'each' }],
+      lines: [{ id: 'batch-line-2', orderLineId: 'line-2', catalogItemId: 'product-2', itemName: 'Included Item', allocatedQuantity: '1', orderedQuantity: '1', orderedUnit: 'each', quantityPrecision: 0, unitCode: 'each', inventoryMovements: [] }],
       logisticsAssignment: null, order: { id: 'local-batched-order', customerName: 'Buyer' },
     },
     {
-      id: 'batch-unresolved', serverOrderId: 'server-unresolved-order', status: 'OPEN',
+      id: 'batch-unresolved', serverOrderId: 'server-unresolved-order', organizationId: 'org-1', status: 'OPEN',
       fulfillmentType: 'delivery', executionStatus: 'FAILED', locationId: 'loc-1',
-      lines: [{ id: 'batch-line-3', orderLineId: 'line-3', itemName: null, allocatedQuantity: '1', unitCode: 'each' }],
+      lines: [{ id: 'batch-line-3', orderLineId: 'line-3', catalogItemId: 'product-3', itemName: null, allocatedQuantity: '1', orderedQuantity: '1', orderedUnit: 'each', quantityPrecision: 0, unitCode: 'each', inventoryMovements: [] }],
       logisticsAssignment: { assignmentId: 'batch-failed-assignment', courierUserId: 'courier-old', status: 'FAILED', version: 2 },
       syncStatus: 'failed', syncError: 'stale assignment version',
       order: { id: 'unresolved-order-id', customerName: null },
@@ -71,6 +74,9 @@ assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'b
   'a delivered batch does not rewrite its canonical allocation status');
 assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-delivered').execution_status, 'DELIVERED');
 assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-delivered').proof_reference.reference, 'proof://batch-delivered');
+assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-delivered').physical_progress.lines[0].state, 'DELIVERED_VERIFIED');
+assert.equal(batchProjection.batch_progress.order_lines.find(line => line.orderLineId === 'line-1').status, 'PARTIALLY_DELIVERED');
+assert.equal(batchProjection.batch_progress.summary.overallOrderCompletionClaim, false);
 assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-unresolved').unresolved_order, true);
 assert.equal(batchProjection.batch_records.find(record => record.batch_id === 'batch-unresolved').exception, 'FAILED');
 assert.equal(batchProjection.batch_counts.unassigned, 1);
