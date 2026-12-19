@@ -13058,7 +13058,7 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
       if (storedQuantityUnits != null) {
         const storedText = String(storedQuantityUnits);
         const storedNumber = Number(storedText);
-        if (!/^\\d+$/.test(storedText) || !Number.isSafeInteger(storedNumber)
+        if (!/^\d+$/.test(storedText) || !Number.isSafeInteger(storedNumber)
           || storedNumber !== parsedOrderedUnits) {
           throw Object.assign(new Error('Accepted Order-line quantity units do not match its quantity snapshot'), {
             statusCode: 409, code: 'FULFILLMENT_BATCH_ORDER_LINE_QUANTITY_SNAPSHOT_INVALID',
