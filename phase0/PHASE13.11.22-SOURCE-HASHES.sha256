@@ -8,7 +8,7 @@ bcd038f0ffacadb2724c822cd504862945705a06664632ebdbd8b52102f0107b  backend/lib/st
 7cc15ad8db64a5291f045513db9d58e3403dc58c44bc371bf456641bafc59569  phase0/phase13.11.16-current-adversarial-regression.mjs
 ae98186c0a3e460f0379df41a32feb83883d6ab20ef106620aab3fdb9a5b1ce4  phase0/phase13.11.17-current-architecture-lint.mjs
 b375c4d788f5a5d2677a820f923e79def9f212551bbb815145b8d0e1200d431f  phase0/phase13.11.20-current-documentation-integrity-regression.mjs
-32492a9951310c54eeaa908a8ea2849dd9aa1dac44b5bb5c940aaa0c1a2a176f  phase0/phase13.11.21-current-snapshot-exit-regression.mjs
+847c631373fad2d89f310f24b298434008a6c5a9623b8e181816a20f198aaa16  phase0/phase13.11.21-current-snapshot-exit-regression.mjs
 2903ae8525e2e162a6eb61f48382771907ca431168543e5019f679ee8c765643  phase0/phase13.11.22-current-verification-gate.mjs
 7ada10841822586db2039035759cbaa00853bc898a2fa56b1c82dc5538ddf465  phase0/phase13.9.1-current-warehouse-pack-boundary-regression.mjs
 95fce7a6486324afa645e7598f4a0dc7896528b00dea74285f2ddc69a7f5870e  phase0/phase13.9.10-current-warehouse-targeted-regression.mjs
