@@ -12854,9 +12854,11 @@ function fulfillmentBatchFromRow(row, projectionContext = null) {
   const logisticsAssignment = projectionContext?.assignmentsByBatchId?.has(batchId)
     ? projectionContext.assignmentsByBatchId.get(batchId)
     : db.prepare(`
-      SELECT id, courier_user_id, status, version, proof_json, updated_at
-      FROM delivery_assignments
-      WHERE batch_id = ? AND organization_id = ?
+      SELECT da.id, da.courier_user_id, u.display_name AS courier_name,
+             da.status, da.version, da.proof_json, da.updated_at
+      FROM delivery_assignments da
+      LEFT JOIN users u ON u.id = da.courier_user_id
+      WHERE da.batch_id = ? AND da.organization_id = ?
       ORDER BY CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
         updated_at DESC, assigned_at DESC, id DESC
       LIMIT 1
@@ -12881,6 +12883,7 @@ function fulfillmentBatchFromRow(row, projectionContext = null) {
     logisticsAssignment: logisticsAssignment ? {
       assignmentId: String(logisticsAssignment.id),
       courierUserId: String(logisticsAssignment.courier_user_id),
+      courierName: logisticsAssignment.courier_name == null ? null : String(logisticsAssignment.courier_name),
       status: String(logisticsAssignment.status),
       version: Number(logisticsAssignment.version || 1),
       proof: parseJSON(logisticsAssignment.proof_json, null),
@@ -13025,9 +13028,11 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
   for (const line of lineRows) linesByBatchId.get(String(line.batch_id))?.push(line);
   const assignmentsByBatchId = new Map(batchIds.map(id => [id, null]));
   const assignmentRows = db.prepare(`
-    SELECT id, batch_id, courier_user_id, status, version, proof_json, updated_at
-    FROM delivery_assignments
-    WHERE organization_id = ? AND batch_id IN (${batchPlaceholders})
+    SELECT da.id, da.batch_id, da.courier_user_id, u.display_name AS courier_name,
+           da.status, da.version, da.proof_json, da.updated_at, da.assigned_at
+    FROM delivery_assignments da
+    LEFT JOIN users u ON u.id = da.courier_user_id
+    WHERE da.organization_id = ? AND da.batch_id IN (${batchPlaceholders})
     ORDER BY batch_id,
       CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
       updated_at DESC, assigned_at DESC, id DESC
