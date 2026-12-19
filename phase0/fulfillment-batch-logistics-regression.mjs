@@ -217,6 +217,12 @@ try {
   assert.deepEqual(finalSecond.proof, secondProof);
   assert.equal(finalFirst.proof.reference === finalSecond.proof.reference, false,
     'each split shipment must retain independent immutable delivery proof');
+  const firstAssignmentRead = await store.getDeliveryAssignment(tenant.chatId, orderId, owner, {
+    fulfillmentBatchId: firstBatchId,
+  });
+  assert.equal(firstAssignmentRead.status, 'DELIVERED');
+  assert.deepEqual(firstAssignmentRead.proof, firstProof);
+  assert.equal(firstAssignmentRead.dispatch.destination.address, 'Bishoftu - Destination A');
   assert.equal((await store.getInventoryBalances(tenant.chatId)).find(item => item.productId === 'batch-logistics-product').quantity, 5,
     'two delivered batches must deduct exactly the full accepted Order-line quantity');
 
