@@ -10,6 +10,7 @@ on:
       - 'app/src/products/catalog.js'
       - 'app/src/products/catalog-reconciliation.js'
       - 'app/src/products/catalog-reconciliation-ui.js'
+      - 'app/src/products/catalog-reconciliation-storage.js'
       - 'app/src/sync/catalog.js'
       - 'phase0/catalog-identity-regression.mjs'
       - 'phase0/catalog-identity-migration-regression.mjs'
