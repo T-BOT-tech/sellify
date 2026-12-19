@@ -145,6 +145,8 @@ jobs:
         run: node phase0/fulfillment-batch-allocation-regression.mjs
       - name: C2.2 authenticated Fulfillment batch HTTP regression
         run: node phase0/fulfillment-batch-http-regression.mjs
+      - name: C2.3 batch Logistics and per-allocation Inventory regression
+        run: node phase0/fulfillment-batch-logistics-regression.mjs
       - name: Order pricing review regression
         run: node phase0/order-pricing-review-regression.mjs
       - name: Order pricing review to Accounts Receivable gate regression
