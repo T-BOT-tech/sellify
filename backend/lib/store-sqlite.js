@@ -4248,6 +4248,76 @@ if (!applied.includes(39)) {
       FROM payment_confirmation_attempts a
       WHERE a.provider_transaction_id IS NOT NULL AND trim(a.provider_transaction_id) <> ''
       ORDER BY a.created_at, a.id;
+
+      -- Fill legacy NULL owner metadata from any matching historical source.
+      -- The preflight above guarantees that all populated Payment IDs agree.
+      UPDATE payment_provider_transaction_ownership
+      SET payment_id = COALESCE(payment_id, (
+            SELECT e.payment_id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND e.payment_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT v.payment_id FROM payment_verifications v
+            WHERE v.organization_id = payment_provider_transaction_ownership.organization_id
+              AND v.provider_id = payment_provider_transaction_ownership.provider_id
+              AND v.observed_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND v.payment_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT a.payment_id FROM payment_confirmation_attempts a
+            WHERE a.organization_id = payment_provider_transaction_ownership.organization_id
+              AND a.provider_id = payment_provider_transaction_ownership.provider_id
+              AND a.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND a.payment_id IS NOT NULL LIMIT 1
+          )),
+          payment_intent_id = COALESCE(payment_intent_id, (
+            SELECT e.payment_intent_id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND e.payment_intent_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT v.payment_intent_id FROM payment_verifications v
+            WHERE v.organization_id = payment_provider_transaction_ownership.organization_id
+              AND v.provider_id = payment_provider_transaction_ownership.provider_id
+              AND v.observed_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND v.payment_intent_id IS NOT NULL LIMIT 1
+          )),
+          payment_account_id = COALESCE(payment_account_id, (
+            SELECT e.payment_account_id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND e.payment_account_id IS NOT NULL LIMIT 1
+          ), (
+            SELECT a.payment_account_id FROM payment_confirmation_attempts a
+            WHERE a.organization_id = payment_provider_transaction_ownership.organization_id
+              AND a.provider_id = payment_provider_transaction_ownership.provider_id
+              AND a.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+              AND a.payment_account_id IS NOT NULL LIMIT 1
+          )),
+          first_evidence_id = COALESCE(first_evidence_id, (
+            SELECT e.id FROM payment_evidence e
+            WHERE e.organization_id = payment_provider_transaction_ownership.organization_id
+              AND e.provider_id = payment_provider_transaction_ownership.provider_id
+              AND e.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+            ORDER BY e.created_at, e.id LIMIT 1
+          )),
+          first_verification_id = COALESCE(first_verification_id, (
+            SELECT v.id FROM payment_verifications v
+            WHERE v.organization_id = payment_provider_transaction_ownership.organization_id
+              AND v.provider_id = payment_provider_transaction_ownership.provider_id
+              AND v.observed_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+            ORDER BY v.created_at, v.id LIMIT 1
+          )),
+          first_confirmation_attempt_id = COALESCE(first_confirmation_attempt_id, (
+            SELECT a.id FROM payment_confirmation_attempts a
+            WHERE a.organization_id = payment_provider_transaction_ownership.organization_id
+              AND a.provider_id = payment_provider_transaction_ownership.provider_id
+              AND a.provider_transaction_id = payment_provider_transaction_ownership.provider_transaction_id
+            ORDER BY a.created_at, a.id LIMIT 1
+          ));
     `);
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(97, nowIso());
   }
