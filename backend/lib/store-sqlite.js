@@ -12868,7 +12868,8 @@ function fulfillmentBatchFromRow(row) {
   const latestAssignment = db.prepare(`
     SELECT * FROM delivery_assignments
     WHERE fulfillment_batch_id = ?
-    ORDER BY updated_at DESC, assigned_at DESC, id DESC
+    ORDER BY CASE WHEN status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+      updated_at DESC, assigned_at DESC, id DESC
     LIMIT 1
   `).get(String(row.id));
   return {
@@ -13544,7 +13545,13 @@ function markParentFulfillmentDeliveredIfComplete(fulfillmentRow, orderJson, act
   if (!fulfillmentRow || String(fulfillmentRow.fulfillment_type) !== 'delivery') return false;
   const expectedByLine = new Map();
   for (const line of (Array.isArray(orderJson?.items) ? orderJson.items : [])) {
-    if (String(line?.catalog_item_type || '').trim().toLowerCase() !== 'product') continue;
+    const itemType = String(line?.catalog_item_type || '').trim().toLowerCase();
+    if (itemType === 'service') continue;
+    if (itemType !== 'product') {
+      throw Object.assign(new Error('Accepted Order-line type is required for batch completion'), {
+        statusCode: 409, code: 'FULFILLMENT_ORDER_LINE_TYPE_UNKNOWN',
+      });
+    }
     const treatment = String(line?.price_treatment ?? line?.priceTreatment ?? 'CHARGEABLE').trim().toUpperCase();
     if (treatment === 'DISPLAY_ONLY') continue;
     if (!['CHARGEABLE', 'INCLUDED'].includes(treatment)) {
@@ -13998,7 +14005,8 @@ export async function getDeliveryAssignment(chatId, serverOrderId, actor = null,
         JOIN fulfillment_batches b ON b.id = da.fulfillment_batch_id
         LEFT JOIN locations l ON l.id = da.location_id AND l.organization_id = da.organization_id
         WHERE f.server_order_id = ? AND da.organization_id = ? AND da.fulfillment_batch_id = ?
-        ORDER BY da.updated_at DESC, da.assigned_at DESC, da.id DESC
+        ORDER BY CASE WHEN da.status IN ('ASSIGNED','ACCEPTED','OUT_FOR_DELIVERY') THEN 0 ELSE 1 END,
+          da.updated_at DESC, da.assigned_at DESC, da.id DESC
         LIMIT 1
       `).get(String(serverOrderId), String(tenant.organization_id), batchId)
     : db.prepare(`
