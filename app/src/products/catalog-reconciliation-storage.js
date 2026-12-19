@@ -15,6 +15,11 @@ export async function loadCatalogConflictSessionForTenant(tenantId) {
   return loadJSONAsync(sessionKey(tenantId), null);
 }
 
+export async function restoreCatalogBaseSnapshotForTenant(tenantId, snapshot) {
+  if (!tenantId || String(config.chatId || '') !== String(tenantId)) return false;
+  return saveJSONAsync(baseKey(tenantId), snapshot == null ? null : structuredClone(snapshot));
+}
+
 export async function persistAcceptedCatalogBase(tenantId, products, version) {
   if (!tenantId || String(config.chatId || '') !== String(tenantId) || !Array.isArray(products) || !Number.isInteger(version) || version < 0) return false;
   return saveJSONAsync(baseKey(tenantId), { tenantId:String(tenantId), products:structuredClone(products), version, acceptedAt:Date.now() });
