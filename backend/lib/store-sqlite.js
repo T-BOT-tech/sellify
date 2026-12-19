@@ -13037,6 +13037,11 @@ export async function createFulfillmentBatch(chatId, serverOrderId, input = {}, 
           statusCode: 409, code: 'FULFILLMENT_BATCH_DISPLAY_ONLY_LINE',
         });
       }
+      if (!['CHARGEABLE', 'INCLUDED'].includes(priceTreatment)) {
+        throw Object.assign(new Error('Order-line price treatment is not eligible for physical Fulfillment'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_PRICE_TREATMENT_INVALID',
+        });
+      }
       const precision = Number(line.quantity_precision ?? line.quantityPrecision ?? 0);
       if (!Number.isInteger(precision) || precision < 0 || precision > 6) {
         throw Object.assign(new Error('Order-line quantity precision is invalid'), {
@@ -13402,7 +13407,7 @@ export async function assignDeliveryCourier(chatId, serverOrderId, courierUserId
 
     const openBatchCount = Number(db.prepare(`
       SELECT COUNT(*) AS count FROM fulfillment_batches
-      WHERE server_order_id = ? AND organization_id = ? AND status = 'OPEN'
+      WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
     `).get(String(serverOrderId), organizationId)?.count || 0);
     if (openBatchCount > 0) {
       throw Object.assign(new Error('Parent-level courier assignment cannot bypass open shipment batches'), {
@@ -14823,7 +14828,7 @@ export async function transitionOrderFulfillment(chatId, serverOrderId, nextStat
     }
     const activeBatchCount = Number(db.prepare(`
       SELECT COUNT(*) AS count FROM fulfillment_batches
-      WHERE server_order_id = ? AND organization_id = ? AND status = 'OPEN'
+      WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
     `).get(String(serverOrderId), organizationId)?.count || 0);
     if (activeBatchCount > 0) {
       throw Object.assign(new Error('Parent Fulfillment cannot advance while open shipment batches own its Order-line allocations'), {
