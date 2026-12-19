@@ -16,6 +16,7 @@ const { InvariantGate } = await import('../backend/lib/payments/invariant-gate.j
 const { PaymentDecisionEngine } = await import('../backend/lib/payments/decision-engine.js');
 
 let calls = 0;
+let forcedProviderStatus = null;
 registerPaymentProvider({
   id: 'telebirr',
   name: 'GAP-1.11 test Telebirr',
@@ -24,7 +25,7 @@ registerPaymentProvider({
     calls += 1;
     await new Promise(resolve => setTimeout(resolve, 30));
     return {
-      status: payment.metadata?.status || 'COMPLETED',
+      status: forcedProviderStatus || payment.metadata?.status || 'COMPLETED',
       transactionId: payment.metadata?.transactionId || `TX-${payment.id}`,
       amountMinor: payment.amountMinor,
       currency: payment.currency,
@@ -469,6 +470,43 @@ test('GAP-1.24 concurrent recovery after committed transition returns one canoni
   }).catch(error => error);
   assert.equal(commandRow?.code, 'IDEMPOTENCY_KEY_REUSE',
     'recovery must leave one completed command bound to its original request fingerprint');
+});
+
+test('GAP-1.25 contradictory terminal FAILED observation cannot downgrade an already VERIFIED Payment', async () => {
+  const base = await setup('COMPLETED');
+  const paymentCore = core();
+  const verified = await paymentCore.queryStatus({
+    chatId: base.chatId,
+    paymentId: base.payment.id,
+    actor: null,
+    idempotencyKey: 'gap1-25-terminal-verified-' + crypto.randomUUID(),
+  });
+  assert.equal(verified.payment.state, 'VERIFIED');
+  const ledgerBeforeContradiction = await store.listPaymentLedger(base.chatId, base.payment.id);
+  const decisionsBeforeContradiction = await store.listPaymentDecisions(base.chatId, base.payment.id);
+
+  // Simulate a later-arriving contradictory terminal observation. Its timestamp
+  // is deliberately later; timestamp recency is not authority to reverse a
+  // previously committed terminal decision.
+  forcedProviderStatus = 'FAILED';
+  const contradictory = await paymentCore.queryStatus({
+    chatId: base.chatId,
+    paymentId: base.payment.id,
+    actor: null,
+    idempotencyKey: 'gap1-25-terminal-conflict-' + crypto.randomUUID(),
+  });
+
+  assert.equal((await store.getPayment(base.chatId, base.payment.id)).state, 'VERIFIED',
+    'a later FAILED observation must not downgrade authoritative VERIFIED state');
+  assert.deepEqual(await store.listPaymentLedger(base.chatId, base.payment.id), ledgerBeforeContradiction,
+    'contradictory observation must not append a reversal/downgrade ledger transition');
+  assert.equal((await store.listPaymentDecisions(base.chatId, base.payment.id)).length,
+    decisionsBeforeContradiction.length,
+    'contradictory terminal evidence requires explicit review, not an automatic decision');
+  assert.ok(contradictory.status === 'UNKNOWN' || contradictory.status === 'CONFLICT' ||
+    contradictory.status === 'MISMATCH',
+    'the observation must remain visible as a non-authoritative conflict/exception');
+  forcedProviderStatus = null;
 });
 
 test.after(async () => {
