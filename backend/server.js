@@ -3585,8 +3585,13 @@ async function handleDeliveryAssignmentsList(req, res, chatId) {
   const session = await requireSession(req, chatId);
   const url = new URL(req.url, `http://${req.headers.host}`);
   const locationId = String(url.searchParams.get('locationId') || '').trim() || null;
+  const scopedLocationId = locationId || session.locationId || null;
+  const scopedLocation = scopedLocationId ? await getOrganizationLocation(chatId, scopedLocationId) : null;
+  if (scopedLocationId && !scopedLocation) throw Object.assign(new Error('Logistics location is outside the tenant organization'), {
+    statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+  });
   await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
-    location: locationId || session.locationId || null,
+    location: scopedLocation,
     deniedMessage: 'Logistics delivery view permission required',
   });
   const assignments = await listDeliveryAssignments(chatId, session, {
@@ -3606,16 +3611,27 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId, batchId
     : null;
   if (batchId && !batch) return sendJSON(res, 404, { error: { message: 'Fulfillment batch not found', status: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND' } }, req);
   const batchLocationId = batch?.locationId || null;
+  const parentFulfillment = !batchId ? await getOrderFulfillment(chatId, serverOrderId) : null;
+  const parentLocationId = parentFulfillment?.locationId || null;
   if (req.method === 'GET') {
+    const readLocationId = batchLocationId || parentLocationId || session.locationId || null;
+    const readLocation = readLocationId ? await getOrganizationLocation(chatId, readLocationId) : null;
+    if (readLocationId && !readLocation) throw Object.assign(new Error('Logistics location is outside the tenant organization'), {
+      statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+    });
     await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:view', {
-      location: batchLocationId || session.locationId || null, deniedMessage: 'Logistics delivery view permission required',
+      location: readLocation, deniedMessage: 'Logistics delivery view permission required',
     });
     const assignment = await getDeliveryAssignment(chatId, serverOrderId, session, { batchId, includeTerminal: Boolean(batchId) });
     return sendJSON(res, 200, { assignment }, req);
   }
 
   const body = await readBody(req);
-  const location = batchLocationId || body.locationId || body.location_id || session.locationId || null;
+  const location = batchLocationId || parentLocationId || body.locationId || body.location_id || session.locationId || null;
+  const locationRecord = location ? await getOrganizationLocation(chatId, location) : null;
+  if (location && !locationRecord) throw Object.assign(new Error('Logistics location is outside the tenant organization'), {
+    statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+  });
   if (batchLocationId && (body.locationId || body.location_id)
     && String(body.locationId || body.location_id) !== String(batchLocationId)) {
     throw Object.assign(new Error('Delivery assignment location must match the Fulfillment batch'), {
@@ -3628,7 +3644,7 @@ async function handleDeliveryAssignment(req, res, chatId, serverOrderId, batchId
     const courierActions = new Set(['ACCEPTED','OUT_FOR_DELIVERY','DELIVERED']);
     if (courierActor && courierActions.has(action)) {
       await requireAuthorization(session, tenant, 'logistics', 'logistics:deliveries:update_assigned', {
-        location, deniedMessage: 'Assigned delivery update permission required',
+        location: locationRecord, deniedMessage: 'Assigned delivery update permission required',
       });
       if (batchId) await assertCourierOwnsDelivery(chatId, serverOrderId, session, { batchId });
       else await assertCourierOwnsDelivery(chatId, serverOrderId, session);
