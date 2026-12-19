@@ -2,7 +2,7 @@
 4767299d8352d581983c419e9bd157fa83b84f7c9c6d903fe18310367bfe479c  phase0/PHASE13.11.20-SOURCE-HASHES.sha256
 114aa26649e2abf50dc1cc8e3f22f575267b943fb16630d66439b311efdb0851  phase0/PHASE13.11.21-SOURCE-HASHES.sha256
 f938850281243c99fe50d9edf40e160ae083490aae01b17a82b1c4c1a230acb5  phase0/PHASE13.11.22-CURRENT-VERIFICATION.md
-5c95240e5c2d286da180b8fc7b01152c56ddfe440ecfda4be69cad245d90de7b  phase0/gap-2-production-readiness-regression.mjs
+40519b4ae7f8f0298e2b856b58477f0db923c877810fad2f2ad77ee8b72a3a24  phase0/gap-2-production-readiness-regression.mjs
 09ac516f03ef59c5f8f902b3c174273033d56a7f3de7d7f90c3f6f1b4c258e0f  backend/lib/store-sqlite.js
 7aee04ec5c1341a17b6c467f90519b7ca492d0fa79ca01490d9f23a6e357b3a3  phase0/phase13.11.12-current-regression.mjs
 7cc15ad8db64a5291f045513db9d58e3403dc58c44bc371bf456641bafc59569  phase0/phase13.11.16-current-adversarial-regression.mjs
