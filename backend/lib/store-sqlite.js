@@ -14834,6 +14834,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
   const organizationId = String(order.tenant_organization_id || '');
   if (organizationId !== String(tenant.organization_id)) throw Object.assign(new Error('Order organization mismatch'), { statusCode: 403 });
   const normalizedAction = String(action || '').trim().toUpperCase();
+  const batchId = String(input.fulfillmentBatchId || input.fulfillment_batch_id || '').trim() || null;
   const targetCourierId = String(input.courierUserId || input.courier_user_id || '').trim();
   const exceptionReason = String(input.reason || input.exceptionReason || input.exception_reason || '').trim().slice(0, 500);
   const commandKey = String(input.idempotencyKey || input.idempotency_key || '').trim();
@@ -14843,6 +14844,7 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
   // would make a committed retry depend on stale pre-transaction order data.
   const commandFingerprint = crypto.createHash('sha256').update(JSON.stringify({
     action: normalizedAction,
+    fulfillment_batch_id: batchId,
     target_courier_id: targetCourierId || null,
     reason: exceptionReason || null,
     proof: input.proof === undefined ? null : input.proof,
@@ -14863,7 +14865,24 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
           statusCode: 409, code: 'ORDER_ORGANIZATION_MISMATCH',
         });
       }
-      const canonicalLocationId = freshOrderRow.location_id ? String(freshOrderRow.location_id) : null;
+      const batchRow = batchId ? db.prepare(`
+        SELECT * FROM fulfillment_batches
+        WHERE id = ? AND server_order_id = ? AND organization_id = ? AND status = 'OPEN'
+      `).get(batchId, String(serverOrderId), organizationId) : null;
+      if (batchId && !batchRow) throw Object.assign(new Error('Open Fulfillment batch not found'), {
+        statusCode: 404, code: 'FULFILLMENT_BATCH_NOT_FOUND',
+      });
+      if (!batchId) {
+        const nonCancelledBatchCount = Number(db.prepare(`
+          SELECT COUNT(*) AS count FROM fulfillment_batches
+          WHERE server_order_id = ? AND organization_id = ? AND status <> 'CANCELLED'
+        `).get(String(serverOrderId), organizationId)?.count || 0);
+        if (nonCancelledBatchCount > 0) throw Object.assign(new Error('Parent-level reassignment cannot bypass shipment batches'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_LOGISTICS_HANDOFF_REQUIRED',
+        });
+      }
+      const canonicalLocationId = (batchRow?.location_id || freshOrderRow.location_id)
+        ? String(batchRow?.location_id || freshOrderRow.location_id) : null;
       // Replay an already-committed command before checking mutable courier
       // membership. A role revoked after the original success must not turn a
       // safe retry into a different outcome. Tenant/order scope and fingerprint
@@ -14905,7 +14924,12 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       if (!freshCourierGrants.length) throw Object.assign(new Error('Target courier does not have an active logistics courier role'), {
         statusCode: 403, code: 'COURIER_ROLE_REQUIRED',
       });
-      const exception = db.prepare(`SELECT da.* FROM delivery_assignments da JOIN fulfillments f ON f.id = da.fulfillment_id WHERE f.server_order_id = ? AND da.organization_id = ? AND da.status IN ('CANCELLED','FAILED') ORDER BY da.updated_at DESC LIMIT 1`).get(String(serverOrderId), organizationId);
+      const exception = batchId
+        ? db.prepare(`SELECT da.* FROM delivery_assignments da WHERE da.fulfillment_batch_id = ? AND da.organization_id = ? AND da.status IN ('CANCELLED','FAILED') ORDER BY da.updated_at DESC LIMIT 1`).get(batchId, organizationId)
+        : db.prepare(`SELECT da.* FROM delivery_assignments da WHERE da.fulfillment_id = ? AND da.fulfillment_batch_id IS NULL AND da.organization_id = ? AND da.status IN ('CANCELLED','FAILED') ORDER BY da.updated_at DESC LIMIT 1`).get(
+          db.prepare('SELECT id FROM fulfillments WHERE server_order_id = ? AND organization_id = ?').get(String(serverOrderId), organizationId)?.id,
+          organizationId,
+        );
       if (!exception) throw Object.assign(new Error('No unresolved delivery exception exists'), { statusCode: 409, code: 'EXCEPTION_NOT_FOUND' });
       const exceptionFulfillment = db.prepare('SELECT location_id FROM fulfillments WHERE id = ? AND organization_id = ?').get(exception.fulfillment_id, organizationId);
       if (canonicalLocationId && (String(exception.location_id || '') !== canonicalLocationId || String(exceptionFulfillment?.location_id || '') !== canonicalLocationId)) {
@@ -14916,14 +14940,19 @@ export async function transitionDeliveryAssignment(chatId, serverOrderId, action
       }
       if (String(targetCourierId) === String(exception.courier_user_id)) throw Object.assign(new Error('A different courier is required to resolve a delivery exception'), { statusCode: 400, code: 'REASSIGNMENT_TARGET_REQUIRED' });
       const locationId = canonicalLocationId || exception.location_id || order.location_id || input.locationId || input.location_id || null;
+      if (batchId && String(exception.fulfillment_id) !== String(batchRow.fulfillment_id)) {
+        throw Object.assign(new Error('Delivery exception does not belong to the requested batch parent'), {
+          statusCode: 409, code: 'FULFILLMENT_BATCH_PARENT_MISMATCH',
+        });
+      }
       if (!hasCourierLocationGrant(freshCourierGrants, locationId)) throw Object.assign(new Error('Target courier is outside the delivery location scope'), { statusCode: 403, code: 'COURIER_SCOPE_DENIED' });
       const now = nowIso();
       db.prepare('UPDATE delivery_assignments SET status = \'REASSIGNED\', last_command_key = ?, updated_at = ?, version = version + 1 WHERE id = ?').run(commandKey, now, exception.id);
       const assignmentKey = String(input.assignmentKey || input.assignment_key || ('exception-reassign:' + serverOrderId + ':' + targetCourierId + ':' + commandKey)).trim();
       const newId = crypto.randomUUID();
-      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(newId, exception.fulfillment_id, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
+      db.prepare(`INSERT INTO delivery_assignments (id,fulfillment_id,fulfillment_batch_id,organization_id,location_id,courier_user_id,status,assignment_key,assigned_by_user_id,assigned_at,updated_at,version,last_command_key) VALUES (?,?,?,?,?,?,'ASSIGNED',?,?,?,?,1,?)`).run(newId, exception.fulfillment_id, batchId, organizationId, locationId ? String(locationId) : null, targetCourierId, assignmentKey, actor?.userId || null, now, now, commandKey);
       const result = db.prepare('SELECT * FROM delivery_assignments WHERE id = ?').get(newId);
-      audit(String(chatId), 'delivery.assignment.exception_resolved', 'delivery_assignment', newId, { orderId: String(serverOrderId), previousAssignmentId: exception.id, previousStatus: exception.status, previousCourierUserId: String(exception.courier_user_id), courierUserId: targetCourierId, commandKey, resolutionReason: exceptionReason }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
+      audit(String(chatId), 'delivery.assignment.exception_resolved', 'delivery_assignment', newId, { orderId: String(serverOrderId), fulfillmentBatchId: batchId, previousAssignmentId: exception.id, previousStatus: exception.status, previousCourierUserId: String(exception.courier_user_id), courierUserId: targetCourierId, commandKey, resolutionReason: exceptionReason }, { organizationId, locationId, actorId: actor?.userId || null, deviceId: actor?.deviceId || null });
       db.prepare('INSERT INTO delivery_assignment_commands (organization_id, command_key, server_order_id, command_fingerprint, result_assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(organizationId, commandKey, String(serverOrderId), commandFingerprint, newId, now);
       db.exec('COMMIT');
