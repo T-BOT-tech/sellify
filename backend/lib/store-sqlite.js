@@ -10874,13 +10874,13 @@ export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
   if (paymentId) {
     const payment = db.prepare('SELECT id, payment_intent_id, provider_id, payment_account_id FROM payments WHERE id = ? AND organization_id = ?')
       .get(String(paymentId), organizationId);
+    if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
     paymentAccountId = paymentAccountId || payment.payment_account_id || null;
     if (paymentAccountId && payment.payment_account_id && String(paymentAccountId) !== String(payment.payment_account_id)) {
       throw Object.assign(new Error('Evidence payment account does not match canonical Payment account'), {
         statusCode: 409, code: 'EVIDENCE_PAYMENT_ACCOUNT_MISMATCH',
       });
     }
-    if (!payment) throw Object.assign(new Error('Payment not found'), { statusCode: 404, code: 'PAYMENT_NOT_FOUND' });
     if (String(payment.payment_intent_id || '') !== intentId) {
       throw Object.assign(new Error('Evidence payment does not match payment intent'), {
         statusCode: 409, code: 'EVIDENCE_INTENT_PAYMENT_MISMATCH',
@@ -10904,13 +10904,23 @@ export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
   const fingerprint = String(input.fingerprint || hashPaymentRequest({ providerId, channel, evidenceType, externalReference: input.externalReference || input.external_reference || null, providerTransactionId, normalizedPayload, rawPayload })).trim();
   if (!fingerprint) throw Object.assign(new Error('Evidence fingerprint is required'), { statusCode: 400, code: 'EVIDENCE_FINGERPRINT_REQUIRED' });
   const id = String(input.id || crypto.randomUUID()); const now = nowIso();
-  claimPaymentProviderTransactionOwnership({
-    organizationId, providerId, providerTransactionId, paymentId, paymentIntentId: intentId,
-    paymentAccountId, evidenceId: id,
-  });
-  const duplicate = db.prepare('SELECT * FROM payment_evidence WHERE organization_id = ? AND provider_id = ? AND fingerprint = ?').get(organizationId, providerId, fingerprint);
-  if (duplicate) return { evidence: paymentEvidenceFromRow(duplicate), duplicate: true };
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const duplicate = db.prepare('SELECT * FROM payment_evidence WHERE organization_id = ? AND provider_id = ? AND fingerprint = ?').get(organizationId, providerId, fingerprint);
+    if (duplicate) {
+      claimPaymentProviderTransactionOwnership({
+        organizationId, providerId, providerTransactionId, paymentId, paymentIntentId: intentId,
+        paymentAccountId, evidenceId: duplicate.id,
+      });
+      db.exec('COMMIT');
+      return { evidence: paymentEvidenceFromRow(duplicate), duplicate: true };
+    }
+    // Claim identity first inside the same SQLite transaction, then attach the
+    // evidence FK after the append-only observation row exists.
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, providerTransactionId, paymentId, paymentIntentId: intentId,
+      paymentAccountId,
+    });
     db.prepare("INSERT INTO payment_evidence (id, organization_id, location_id, payment_id, payment_intent_id, payment_account_id, provider_id, channel, evidence_type, external_reference, provider_transaction_id, fingerprint, raw_payload_json, normalized_payload_json, source, observed_at, received_at, submitted_by_user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?)").run(
       id, organizationId, locationId, paymentId ? String(paymentId) : null, intentId, paymentAccountId || null, providerId, channel, evidenceType,
       input.externalReference || input.external_reference || null, providerTransactionId,
@@ -10918,31 +10928,29 @@ export async function insertPaymentEvidence(chatId, input = {}, actor = null) {
       source, input.observedAt || input.observed_at || null, now,
       source === 'caller.submitted' ? (actor?.userId || null) : null, now, now
     );
+    claimPaymentProviderTransactionOwnership({
+      organizationId, providerId, providerTransactionId, paymentId, paymentIntentId: intentId,
+      paymentAccountId, evidenceId: id,
+    });
+    const persistedEvidence = paymentEvidenceFromRow(db.prepare('SELECT * FROM payment_evidence WHERE id = ?').get(id));
+    audit(String(chatId), 'payment.evidence.recorded', 'payment_evidence', id, {
+      paymentId: persistedEvidence.paymentId,
+      paymentIntentId: persistedEvidence.paymentIntentId,
+      providerId: persistedEvidence.providerId,
+      evidenceType: persistedEvidence.evidenceType,
+      fingerprint: persistedEvidence.fingerprint,
+      source: persistedEvidence.source,
+      observedAt: persistedEvidence.observedAt,
+    }, {
+      organizationId, actorId: actor?.userId || null, locationId, deviceId: actor?.deviceId || null,
+      lineageType: 'payment_evidence', lineageId: id,
+    });
+    db.exec('COMMIT');
+    return { evidence: persistedEvidence, duplicate: false };
   } catch (error) {
-    if (String(error?.message || '').includes('UNIQUE constraint failed: payment_evidence')) {
-      const existing = db.prepare('SELECT * FROM payment_evidence WHERE organization_id = ? AND provider_id = ? AND fingerprint = ?').get(organizationId, providerId, fingerprint);
-      if (existing) return { evidence: paymentEvidenceFromRow(existing), duplicate: true };
-    }
+    if (db.isTransaction) db.exec('ROLLBACK');
     throw error;
   }
-  const persistedEvidence = paymentEvidenceFromRow(db.prepare('SELECT * FROM payment_evidence WHERE id = ?').get(id));
-  audit(String(chatId), 'payment.evidence.recorded', 'payment_evidence', id, {
-    paymentId: persistedEvidence.paymentId,
-    paymentIntentId: persistedEvidence.paymentIntentId,
-    providerId: persistedEvidence.providerId,
-    evidenceType: persistedEvidence.evidenceType,
-    fingerprint: persistedEvidence.fingerprint,
-    source: persistedEvidence.source,
-    observedAt: persistedEvidence.observedAt,
-  }, {
-    organizationId,
-    locationId,
-    actorId: actor?.userId || null,
-    deviceId: actor?.deviceId || null,
-    lineageType: 'payment_evidence',
-    lineageId: id,
-  });
-  return { evidence: persistedEvidence, duplicate: false };
 }
 export async function listPaymentEvidence(chatId, paymentId) {
   ensureDatabase();
