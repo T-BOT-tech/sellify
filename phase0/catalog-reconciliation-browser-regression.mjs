@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { chromium } from 'playwright';
+
+const HOST = '127.0.0.1';
+async function reservePort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, HOST, resolve); });
+  const port = server.address().port;
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+async function waitForServer(url, child) {
+  for (let i = 0; i < 100; i += 1) {
+    if (child.exitCode !== null) throw new Error('Sellify dev server exited before browser test');
+    try { if ((await fetch(url)).status === 200) return; } catch {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('Sellify dev server did not become ready');
+}
+
+const port = await reservePort();
+const baseUrl = `http://${HOST}:${port}`;
+const child = spawn(process.execPath, ['app/dev-server.mjs'], {
+  cwd: process.cwd(), env: { ...process.env, HOST, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+});
+let browser;
+try {
+  await waitForServer(baseUrl, child);
+  browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.stack || error.message));
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.readyState === 'complete');
+
+  const first = await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/storage/json.js');
+    const constants = await import('/src/constants.js');
+    const reconciliationStorage = await import('/src/products/catalog-reconciliation-storage.js');
+    const reconciliationUi = await import('/src/products/catalog-reconciliation-ui.js');
+    const catalog = await import('/src/products/catalog.js');
+    const tenantId = 'browser-reconcile-tenant-a';
+    state.setConfig({ ...state.config, chatId: tenantId, syncUrl: 'http://127.0.0.1:9' });
+    await storage.saveJSONAsync(constants.STORAGE_KEYS.config, state.config);
+    const base = [{ id: 'p-1', name: 'Coffee', category: 'Beans', price: 100, stock: 10 }];
+    const local = [{ id: 'p-1', name: 'Coffee', category: 'Specialty beans', price: 100, stock: 10 }];
+    const remote = [{ id: 'p-1', name: 'Coffee', category: 'Roasted beans', price: 100, stock: 10 }];
+    state.setProducts(local);
+    await storage.saveJSONAsync(constants.STORAGE_KEYS.products, local);
+    await reconciliationStorage.persistAcceptedCatalogBase(tenantId, base, 4);
+    await reconciliationStorage.captureCatalogConflict(tenantId, local, remote, 5);
+    const opened = await reconciliationUi.openCatalogReconciliationForTenant(tenantId);
+    return { opened, tenantId, version: catalog.getCatalogVersion() };
+  });
+  assert.equal(first.opened, true, 'durable conflict session must open in the real browser UI');
+  await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).waitFor({ state: 'visible' });
+  await page.getByText('Specialty beans', { exact: true }).waitFor();
+  await page.getByText('Roasted beans', { exact: true }).waitFor();
+  assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
+    'Apply must remain disabled until an explicit choice is made');
+
+  await page.getByLabel('Keep my device value').check();
+  assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), false,
+    'an explicit field choice must enable Apply');
+  await page.getByRole('button', { name: 'Close — keep pending edits' }).click();
+  assert.equal(await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).isVisible(), false,
+    'closing the dialog must not apply or discard pending edits');
+
+  await page.evaluate(async () => {
+    const ui = await import('/src/products/catalog-reconciliation-ui.js');
+    await ui.openCatalogReconciliationForTenant('browser-reconcile-tenant-a');
+  });
+  await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).waitFor({ state: 'visible' });
+  await page.getByLabel('Keep my device value').check();
+  await page.getByRole('button', { name: 'Apply resolved changes' }).click();
+  await page.getByText('Catalog conflicts resolved and saved locally. Sync the merged changes when ready.').waitFor().catch(() => {});
+  const applied = await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/storage/json.js');
+    const constants = await import('/src/constants.js');
+    const catalog = await import('/src/products/catalog.js');
+    const records = await storage.loadJSONAsync(constants.STORAGE_KEYS.products, []);
+    return { products: records, version: catalog.getCatalogVersion(), dirty: catalog.isCatalogDirty(), memory: state.products };
+  });
+  assert.equal(applied.products[0].category, 'Specialty beans', 'explicit local choice must be durably applied');
+  assert.equal(applied.version, 5, 'resolved local Catalog must carry the current remote version');
+  assert.equal(applied.dirty, true, 'resolved changes must remain pending for separately initiated sync');
+  assert.equal(applied.memory[0].category, 'Specialty beans', 'memory and durable Catalog must agree');
+
+  // A separate Inventory conflict must remain blocked by the Catalog dialog.
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/storage/json.js');
+    const reconciliationStorage = await import('/src/products/catalog-reconciliation-storage.js');
+    const ui = await import('/src/products/catalog-reconciliation-ui.js');
+    const tenantId = 'browser-reconcile-tenant-a';
+    const base = [{ id: 'p-1', name: 'Coffee', category: 'Beans', price: 100, stock: 10 }];
+    const local = [{ ...base[0], stock: 8 }];
+    const remote = [{ ...base[0], stock: 9 }];
+    state.setProducts(local);
+    await reconciliationStorage.persistAcceptedCatalogBase(tenantId, base, 5);
+    await reconciliationStorage.captureCatalogConflict(tenantId, local, remote, 6);
+    await ui.openCatalogReconciliationForTenant(tenantId);
+  });
+  await page.getByRole('dialog', { name: 'Resolve Catalog changes' }).waitFor({ state: 'visible' });
+  await page.getByText(/Inventory-managed value: this requires an Inventory-authority refresh/).waitFor();
+  assert.equal(await page.locator('#catalogReconciliationApply').isDisabled(), true,
+    'Catalog must not resolve Inventory-authority stock conflicts');
+
+  const isolation = await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    const storage = await import('/src/products/catalog-reconciliation-storage.js');
+    state.setConfig({ ...state.config, chatId: 'browser-reconcile-tenant-b' });
+    return {
+      base: await storage.loadCatalogBaseSnapshotForTenant('browser-reconcile-tenant-a'),
+      conflict: await storage.loadCatalogConflictSessionForTenant('browser-reconcile-tenant-a'),
+    };
+  });
+  assert.equal(isolation.base, null, 'a different active tenant must not read the prior tenant base snapshot');
+  assert.equal(isolation.conflict, null, 'a different active tenant must not read the prior tenant conflict session');
+  assert.deepEqual(pageErrors, [], 'browser reconciliation journey must not throw uncaught exceptions');
+  console.log('Catalog reconciliation browser regression: PASS');
+} finally {
+  await browser?.close().catch(() => {});
+  child.kill('SIGTERM');
+  await Promise.race([new Promise(resolve => child.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 3000))]);
+  if (child.exitCode === null) child.kill('SIGKILL');
+}
