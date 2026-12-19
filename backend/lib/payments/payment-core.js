@@ -1012,6 +1012,62 @@ export class PaymentCore {
       ? this.decisionEngine.decide({ verification, invariants, payment })
       : { decision: 'RETRY_VERIFICATION', targetState: null, reasonCodes: verification.reasonCodes || [] };
 
+    const priorState = String(payment.state || '').toUpperCase();
+    const targetState = String(decision.targetState || '').toUpperCase();
+    const positiveTerminal = new Set(['VERIFIED', 'RECONCILED']);
+    const negativeTerminal = new Set(['REJECTED', 'DUPLICATE', 'MISMATCH', 'EXPIRED']);
+    const contradictoryTerminalObservation =
+      (positiveTerminal.has(priorState) && negativeTerminal.has(targetState)) ||
+      (negativeTerminal.has(priorState) && positiveTerminal.has(targetState));
+    if (contradictoryTerminalObservation) {
+      const conflictReasons = [...new Set([
+        ...(decision.reasonCodes || []),
+        'CONTRADICTORY_TERMINAL_OBSERVATION',
+        'MANUAL_REVIEW_REQUIRED',
+      ])];
+      const persistedVerificationResult = await this.store.insertPaymentVerification(chatId, {
+        paymentId,
+        paymentIntentId: intent.id,
+        evidenceId: evidence.id,
+        providerId: payment.providerId,
+        ...boundVerification,
+        result: verification.result === 'UNKNOWN' ? 'PENDING' : verification.result,
+        reasonCodes: conflictReasons,
+        verifier: 'payment-core.provider-status',
+        verifierVersion: '1',
+      }, command.actor || null);
+      const persistedVerification = persistedVerificationResult.verification || persistedVerificationResult;
+      if (typeof this.store.recordPaymentStatusObservationConflict !== 'function') {
+        throw Object.assign(new Error('Payment status conflict review storage is unavailable'), {
+          statusCode: 503, code: 'PAYMENT_STATUS_CONFLICT_REVIEW_UNAVAILABLE',
+        });
+      }
+      const conflict = await this.store.recordPaymentStatusObservationConflict(chatId, {
+        paymentId,
+        paymentIntentId: intent.id,
+        evidenceId: evidence.id,
+        verificationId: persistedVerification.id,
+        priorPaymentState: priorState,
+        observedStatus: verification.result,
+        providerTransactionId: verification.observedTransactionId || null,
+        reasonCodes: conflictReasons,
+      }, command.actor || null);
+      return {
+        payment,
+        status: 'CONFLICT',
+        supported: true,
+        evidence,
+        verification: persistedVerification,
+        conflict,
+        invariants,
+        decision: {
+          decision: 'REVIEW_CONFLICT',
+          targetState: null,
+          reasonCodes: conflictReasons,
+        },
+      };
+    }
+
     if (!decision.targetState) {
       const persistedVerificationResult = await this.store.insertPaymentVerification(chatId, {
         paymentId,
