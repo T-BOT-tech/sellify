@@ -12914,6 +12914,8 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
   if (!tenant?.organizationId) return [];
   const organizationId = String(tenant.organizationId);
   const locationId = String(filters.locationId || filters.location_id || '').trim();
+  const locationIds = [...new Set((Array.isArray(filters.locationIds) ? filters.locationIds : [])
+    .map(value => String(value || '').trim()).filter(Boolean))];
   const courierUserId = String(filters.courierUserId || filters.courier_user_id || '').trim();
   const executionStatus = String(filters.executionStatus || filters.execution_status || filters.status || '').trim().toUpperCase();
   const fulfillmentType = String(filters.fulfillmentType || filters.fulfillment_type || '').trim().toLowerCase();
@@ -12943,6 +12945,22 @@ export async function listFulfillmentBatches(chatId, actor = null, filters = {})
     }
     clauses.push('b.location_id = ?');
     params.push(locationId);
+  } else if (locationIds.length) {
+    for (const scopedId of locationIds) {
+      const location = db.prepare('SELECT id FROM locations WHERE id = ? AND organization_id = ?')
+        .get(scopedId, organizationId);
+      if (!location) throw Object.assign(new Error('Location does not belong to this organization'), {
+        statusCode: 403, code: 'LOCATION_SCOPE_DENIED',
+      });
+      if (courierScope.isCourier && !courierScope.hasBroadCourierScope
+        && !courierScope.scopedLocations.includes(scopedId)) {
+        throw Object.assign(new Error('Courier workload is outside the delivery location scope'), {
+          statusCode: 403, code: 'COURIER_SCOPE_DENIED',
+        });
+      }
+    }
+    clauses.push(`b.location_id IN (${locationIds.map(() => '?').join(', ')})`);
+    params.push(...locationIds);
   } else if (courierScope.isCourier && !courierScope.hasBroadCourierScope) {
     if (!courierScope.scopedLocations.length) throw Object.assign(new Error('Courier workload is outside the delivery location scope'), {
       statusCode: 403, code: 'COURIER_SCOPE_DENIED',
