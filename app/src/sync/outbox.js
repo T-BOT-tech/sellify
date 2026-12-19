@@ -174,7 +174,7 @@ export function enqueueEvent(eventType, payload, { aggregateType = '', aggregate
 export function enqueueCommand({ commandType, endpoint, method = 'POST', payload = {}, idempotencyKey, aggregateType = '', aggregateId = null } = {}) {
   if (!commandType || !endpoint || !idempotencyKey || !payload || typeof payload !== 'object') return null;
   const tenantChatId = String(config.chatId || '');
-  const existing = outboxEvents.find(e => e.kind === 'command' && e.tenantChatId === tenantChatId && e.idempotencyKey === String(idempotencyKey));
+  const existing = outboxEvents.find(e => e.kind === 'command' && e.status !== 'dismissed' && e.tenantChatId === tenantChatId && e.idempotencyKey === String(idempotencyKey));
   if (existing) return existing;
   const command = {
     kind: 'command',
