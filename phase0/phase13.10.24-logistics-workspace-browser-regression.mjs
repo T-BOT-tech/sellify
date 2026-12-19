@@ -259,6 +259,7 @@ try {
         { order_line_id: 'order-line-progress-1', item_id: 'product-progress-1', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '4', quantity_precision: 0, unit: 'each' },
         { order_line_id: 'order-line-progress-2', item_id: 'product-progress-2', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '3', quantity_precision: 0, unit: 'each' },
         { order_line_id: 'order-line-progress-3', item_id: 'product-progress-3', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '1', quantity_precision: 0, unit: 'each' },
+        { order_line_id: 'order-line-progress-4', item_id: 'product-progress-4', catalog_item_type: 'product', price_treatment: 'STANDARD', qty: '2', quantity_precision: 0, unit: 'each' },
       ],
     }]);
     state.setFulfillmentBatches([{
@@ -277,6 +278,8 @@ try {
         catalogItemId: 'product-progress-1',
         unitCode: 'each',
         allocatedQuantity: '2',
+        orderedQuantity: '4',
+        orderedUnit: 'each',
         quantityPrecision: 0,
         inventoryMovements: [{
           eventId: 'fulfillment-batch-sale:batch-progress-1:batch-line-progress-1',
@@ -317,23 +320,48 @@ try {
         catalogItemId: 'product-progress-3',
         unitCode: 'each',
         allocatedQuantity: '1',
+        orderedQuantity: '1',
+        orderedUnit: 'each',
         quantityPrecision: 0,
         inventoryMovements: [],
       }],
+    }, {
+      id: 'batch-progress-location-2', serverOrderId: 'server-order-progress-1',
+      fulfillmentId: 'fulfillment-progress-1', organizationId: 'org-browser-1',
+      fulfillmentType: 'delivery', status: 'OPEN', executionStatus: 'ASSIGNED', locationId: 'loc-browser-2',
+      logisticsAssignment: { assignmentId: 'assignment-progress-location-2', courierUserId: 'courier-browser-2', status: 'ASSIGNED' },
+      lines: [{ id: 'batch-line-progress-location-2', orderLineId: 'order-line-progress-4',
+        catalogItemId: 'product-progress-4', unitCode: 'each', allocatedQuantity: '2',
+        orderedQuantity: '2', orderedUnit: 'each', quantityPrecision: 0, inventoryMovements: [] }],
     }]);
     const logistics = await import('/src/logistics/ui.js');
     logistics.renderLogistics();
   });
   await page.locator('[data-fulfillment-batch-progress="1"]').waitFor();
   const progressText = await page.locator('[data-fulfillment-batch-progress="1"]').innerText();
-  assert.match(progressText, /Partially delivered: 1/,
-    'verified batch delivery must contribute to physical Order-line progress');
-  assert.match(progressText, /Not allocated: 1/,
-    'accepted physical Order lines without a batch must remain visible');
-  assert.match(progressText, /does not declare overall Order completion/,
-    'component progress must not claim overall Order completion');
-  assert.match(progressText, /Unknown or inconsistent evidence: 1/,
-    'delivered Logistics state without exact Inventory evidence must remain unknown');
+  assert.match(progressText, /Partially delivered: 1/);
+  assert.match(progressText, /Not allocated: 0/,
+    'location manager must not see unallocated sibling Order lines without authoritative mapping');
+  assert.match(progressText, /2 accepted Product lines/,
+    'location progress must contain only exact lines from visible batches');
+  assert.match(progressText, /does not declare overall Order completion/);
+  assert.match(progressText, /Unknown or inconsistent evidence: 1/);
+  assert.doesNotMatch(progressText, /order-line-progress-4/,
+    'sibling batch at another location must not leak through the shared Order ID');
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    state.setConfig({ ...state.config, currentStaffRole: 'manager', authRoles: ['manager'], contextualRoles: [] });
+    const logistics = await import('/src/logistics/ui.js'); logistics.renderLogistics();
+  });
+  const organizationProgressText = await page.locator('[data-fulfillment-batch-progress="1"]').innerText();
+  assert.match(organizationProgressText, /Not allocated: 1/);
+  assert.match(organizationProgressText, /4 accepted Product lines/);
+  await page.evaluate(async () => {
+    const state = await import('/src/state.js');
+    state.setConfig({ ...state.config, currentStaffRole: 'logistics_manager', authRoles: [],
+      contextualRoles: [{ role: 'logistics_manager', scopeType: 'LOCATION', scopeId: 'loc-browser-1' }] });
+    const logistics = await import('/src/logistics/ui.js'); logistics.renderLogistics();
+  });
   await page.evaluate(async () => {
     const state = await import('/src/state.js');
     state.setConfig({
@@ -349,6 +377,28 @@ try {
   assert.match(courierProgressText, /Assigned batch line evidence · 2 lines/,
     'courier progress must be limited to assigned batch lines, not tenant-wide Order totals');
   assert.match(courierProgressText, /Unknown or inconsistent evidence: 1/);
+  assert.doesNotMatch(courierProgressText, /order-line-progress-4/,
+    'courier must not see a sibling batch assigned to another courier');
+  const invalidSnapshotStates = await page.evaluate(async () => {
+    const { buildFulfillmentBatchProgressProjection } = await import('/src/verticals/logistics/fulfillment-batch-progress.js');
+    const batch = { id: 'batch-snapshot', serverOrderId: 'order-snapshot', fulfillmentId: 'fulfillment-snapshot',
+      organizationId: 'org-browser-1', locationId: 'loc-browser-1', status: 'OPEN',
+      lines: [{ id: 'batch-line-snapshot', orderLineId: 'line-snapshot', catalogItemId: 'product-snapshot',
+        unitCode: 'each', allocatedQuantity: '1', quantityPrecision: 0, inventoryMovements: [] }] };
+    const missing = buildFulfillmentBatchProgressProjection({ batches: [batch] });
+    const malformed = buildFulfillmentBatchProgressProjection({ batches: [{ ...batch, id: 'batch-malformed',
+      lines: [{ ...batch.lines[0], id: 'batch-line-malformed', orderedQuantity: 'one', orderedUnit: 'each' }] }] });
+    const mismatch = buildFulfillmentBatchProgressProjection({
+      orders: [{ server_order_id: 'order-mismatch', items: [{ order_line_id: 'line-mismatch',
+        item_id: 'product-mismatch', catalog_item_type: 'product', qty: '4', quantity_precision: 0, unit: 'each' }] }],
+      batches: [{ ...batch, id: 'batch-mismatch', serverOrderId: 'order-mismatch',
+        lines: [{ ...batch.lines[0], id: 'batch-line-mismatch', orderLineId: 'line-mismatch',
+          catalogItemId: 'product-mismatch', orderedQuantity: '3', orderedUnit: 'each' }] }],
+    });
+    return [missing, malformed, mismatch].map(result => result.order_lines[0].status);
+  });
+  assert.deepEqual(invalidSnapshotStates, ['UNKNOWN_OR_INCONSISTENT', 'UNKNOWN_OR_INCONSISTENT', 'UNKNOWN_OR_INCONSISTENT'],
+    'missing, malformed, and mismatched accepted snapshots must remain unknown');
   await page.evaluate(async () => {
     const state = await import('/src/state.js');
     state.setConfig({

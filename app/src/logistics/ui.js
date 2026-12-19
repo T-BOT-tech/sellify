@@ -463,12 +463,37 @@ export function renderLogistics() {
       <button type="button" class="btn-secondary" id="logistics-filter-apply">Filter</button>
       <button type="button" class="btn-secondary" id="logistics-filter-clear">Clear</button>
     </div>`;
+  const contextualLogisticsRoles = Array.isArray(config.contextualRoles) ? config.contextualRoles : [];
+  const organizationWideProgress = ['owner', 'manager'].includes(workspaceRole)
+    || contextualLogisticsRoles.some(grant =>
+      ['logistics_manager', 'logistics_dispatcher', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
+      && String(grant.scopeType || '').toUpperCase() === 'ORGANIZATION'
+    );
+  const progressLocationIds = [...new Set([
+    ...(config.locationId ? [String(config.locationId)] : []),
+    ...contextualLogisticsRoles
+      .filter(grant => ['logistics_manager', 'logistics_dispatcher', 'logistics_viewer'].includes(String(grant.role || '').toLowerCase())
+        && String(grant.scopeType || '').toUpperCase() === 'LOCATION')
+      .map(grant => String(grant.scopeId || '')).filter(Boolean),
+  ])];
   const visibleAssignments = courierMode
     ? canonicalAssignments.filter(a => a.batch_id == null && String(a.courier_user_id || '') === courierId)
     : canonicalAssignments.filter(a => a.batch_id == null);
+  // Enforce the known role scope again at the batch boundary. A shared
+  // serverOrderId must never pull sibling lines into a location/courier view.
   const visibleBatches = courierMode
     ? canonicalBatches.filter(batch => String(batch.logisticsAssignment?.courierUserId || '') === courierId)
-    : canonicalBatches;
+    : organizationWideProgress || !progressLocationIds.length
+      ? canonicalBatches
+      : canonicalBatches.filter(batch => progressLocationIds.includes(String(batch.locationId || '')))
+  .map(batch => ({
+    ...batch,
+    // A missing accepted snapshot must remain invalid; prevent projection
+    // fallback to an unscoped Order quantity.
+    lines: Array.isArray(batch.lines) ? batch.lines.map(line => ({
+      ...line, orderedQuantity: line.orderedQuantity == null ? '' : line.orderedQuantity,
+    })) : batch.lines,
+  }));
   const workspaceOrders = courierMode
     ? orders.filter(order => {
       const assignment = canonicalDeliveryAssignment(order);
@@ -500,7 +525,20 @@ export function renderLogistics() {
     batches: visibleBatches,
     progressOrders,
   });
-  const physicalBatchProgress = workspace.batch_progress || null;
+  const rawPhysicalBatchProgress = workspace.batch_progress || null;
+  const progressLineByKey = new Map((rawPhysicalBatchProgress?.order_lines || [])
+    .map(line => [`${line.orderId}::${line.orderLineId}`, line]));
+  const physicalBatchProgress = rawPhysicalBatchProgress ? {
+    ...rawPhysicalBatchProgress,
+    batches: rawPhysicalBatchProgress.batches.map(batch => ({
+      ...batch,
+      lines: batch.lines.map(line => {
+        const acceptedLine = progressLineByKey.get(`${batch.serverOrderId}::${line.orderLineId}`);
+        return acceptedLine?.status === 'UNKNOWN_OR_INCONSISTENT'
+          ? { ...line, state: 'UNKNOWN_OR_INCONSISTENT' } : line;
+      }),
+    })),
+  } : null;
   const physicalProgressCounts = Object.fromEntries([
     'DELIVERED_VERIFIED', 'PARTIALLY_DELIVERED', 'IN_PROGRESS',
     'ALLOCATED', 'NOT_ALLOCATED', 'UNKNOWN_OR_INCONSISTENT',

@@ -237,7 +237,7 @@ export async function flushCommandOutbox(commandType = '') {
     try {
       await flushCommand(command);
       setOutboxEvents(outboxEvents.filter(event => event.eventId !== command.eventId));
-      persist();
+      await persist();
       processed += 1;
     } catch (error) {
       const retryable = !error.status || error.status === 408 || error.status === 429 || error.status >= 500;
@@ -248,7 +248,7 @@ export async function flushCommandOutbox(commandType = '') {
         lastAttemptAt: Date.now(),
         lastError: error.message,
       } : event));
-      persist();
+      await persist();
       failed += 1;
     }
   }
