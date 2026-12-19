@@ -205,7 +205,7 @@ function proofReferenceLabel(proof) {
   return String(proof.reference || proof.url || proof.id || proof.type || 'Recorded');
 }
 
-function renderOperationalWorkspaceSummary(workspace, views) {
+function renderOperationalWorkspaceSummary(workspace, views, showOrderLineProgress = true) {
   const sections = [];
   if (views.includes('dispatch')) sections.push(`<span>Dispatch: ${workspace.dispatch.length}</span>`);
   if (views.includes('tracking')) sections.push(`<span>Tracking: ${workspace.tracking.length}</span>`);
@@ -236,7 +236,7 @@ function renderOperationalWorkspaceSummary(workspace, views) {
       `<div class="logistics-meta"><strong>${escapeHtml(record.batch_id || record.server_order_id || record.order_id || 'Order')}</strong> ·
        ${escapeHtml(record.exception)}</div>`).join('')
     : '';
-  const physicalProgressRows = views.includes('tracking')
+  const physicalProgressRows = showOrderLineProgress && views.includes('tracking')
     ? (workspace.batch_progress?.order_lines || []).slice(0, 10).map(line => {
       const unit = escapeHtml(line.unitCode || '');
       return `<div class="logistics-meta">
@@ -565,7 +565,7 @@ export function renderLogistics() {
     + renderDeliveryWorkloadSummary(visibleAssignments, visibleBatches);
   html += logisticsSchedulingWorkspaceShell();
   if (composition.views.some(view => view.id === 'tracking')) {
-    html += renderOperationalWorkspaceSummary(workspace, composition.views.map(view => view.id));
+    html += renderOperationalWorkspaceSummary(workspace, composition.views.map(view => view.id), workspaceRole !== 'logistics_courier');
   }
   html += physicalProgressSummary;
   if (batchCards) {
