@@ -301,6 +301,12 @@ try {
   });
   assert.equal(batchAssignment.batch_id, third.batch.id);
   assert.equal(batchAssignment.status, 'ASSIGNED');
+  const assignmentAudit = db.prepare(`
+    SELECT metadata_json FROM audit_events
+    WHERE action = 'delivery.assignment.created' AND entity_id = ?
+  `).get(batchAssignment.id);
+  assert.equal(JSON.parse(assignmentAudit.metadata_json).batchId, third.batch.id,
+    'Logistics assignment audit must preserve batch lineage');
   const assignedBatchProjection = (await getOrderFulfillmentBatches(chatId, orderId))
     .find(batch => batch.id === third.batch.id);
   assert.equal(assignedBatchProjection.logisticsAssignment.status, 'ASSIGNED',
@@ -334,6 +340,12 @@ try {
   assert.equal(recoveryAssignment.status, 'ASSIGNED');
   assert.equal(recoveryAssignment.batch_id, second.batch.id);
   assert.equal(recoveryAssignment.courier_user_id, String(recoveryCourier.id));
+  const recoveryAudit = db.prepare(`
+    SELECT metadata_json FROM audit_events
+    WHERE action = 'delivery.assignment.exception_resolved' AND entity_id = ?
+  `).get(recoveryAssignment.id);
+  assert.equal(JSON.parse(recoveryAudit.metadata_json).batchId, second.batch.id,
+    'Logistics exception audit must preserve batch lineage');
   assert.equal(await getDeliveryAssignment(chatId, orderId), null,
     'legacy parent read must not return a batch assignment');
   const scopedRead = await getDeliveryAssignment(chatId, orderId, courierActor, { batchId: third.batch.id });
@@ -411,6 +423,12 @@ try {
   });
   assert.equal(deliveredBatch.status, 'DELIVERED');
   assert.ok(deliveredBatch.proof_json);
+  const deliveredAudit = db.prepare(`
+    SELECT metadata_json FROM audit_events
+    WHERE action = 'delivery.assignment.batch_delivered' AND entity_id = ?
+  `).get(deliveredBatch.id);
+  assert.equal(JSON.parse(deliveredAudit.metadata_json).batchId, third.batch.id,
+    'Batch delivery audit must preserve the exact batch lineage');
   const deliveredBatchProjection = (await getOrderFulfillmentBatches(chatId, orderId))
     .find(batch => batch.id === third.batch.id);
   assert.equal(deliveredBatchProjection.status, 'OPEN',
