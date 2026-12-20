@@ -67,12 +67,23 @@ export function sanitizeRemoteProducts(rawList) {
 export function sanitizeRemoteListings(rawList) {
   return (Array.isArray(rawList) ? rawList : []).map(l => {
     const numericPrice = Number(l.price);
+    const unit = typeof l.unit === 'string' ? l.unit.trim().slice(0, 40) : '';
+    const rawPrecision = Number(l.quantity_precision ?? l.quantityPrecision ?? 0);
+    // Cached/feed metadata is untrusted. Keep precision only when it is a
+    // supported integer and the canonical unit is present. Checkout still
+    // resolves both values from the seller catalog on the server.
+    const quantity_precision = Number.isInteger(rawPrecision)
+      && rawPrecision >= 0 && rawPrecision <= 6
+      && (rawPrecision === 0 || Boolean(unit))
+      ? rawPrecision : 0;
     return {
       ...l,
       listing_id: l.listing_id !== undefined ? sanitizeId(l.listing_id) : l.listing_id,
       // Older marketplace caches may use the legacy `type: 'service'` alias.
       // Preserve canonical item_type precedence; server catalog data remains authoritative.
       item_type: String(l.item_type || l.type || 'product').trim().toLowerCase() === 'service' ? 'service' : 'product',
+      unit,
+      quantity_precision,
       price: Number.isFinite(numericPrice) ? Math.max(0, Math.round(numericPrice)) : 0
     };
   });
