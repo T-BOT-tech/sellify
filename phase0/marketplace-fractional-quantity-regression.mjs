@@ -51,7 +51,7 @@ assert.match(storeSource, /const quantityUnit = typeof value\.unit === 'string'/
 assert.match(storeSource, /CATALOG_QUANTITY_CONTRACT_LOCKED/);
 assert.match(storeSource, /GROUP BY location_id/,
   'Catalog quantity contract lock must assess each location independently');
-assert.match(storeSource, /ABS\(ROUND\(balance \* 1000000\)\) > 0/,
+assert.match(storeSource, /ABS\(balance\) > 0\.000000000001/,
   'offsetting inventory balances across locations must not hide on-hand stock');
 assert.match(storeSource, /restoredUnits > BigInt\(Number\.MAX_SAFE_INTEGER\)/,
   'cancellation must reject unsafe restoration instead of clamping the stock projection');
