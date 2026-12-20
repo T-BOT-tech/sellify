@@ -45,6 +45,7 @@ jobs:
           node --check app/src/marketplace/checkout.js
           node --check app/src/main.js
           node --check app/src/window-bridge.js
+          node --check app/browser-backend-modules.mjs
       - name: Verify shared exact quantity contract
         run: node phase0/shared-quantity-contract-regression.mjs
       - name: Verify Marketplace cart currency and fractional quantity totals
