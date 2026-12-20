@@ -2689,6 +2689,18 @@ try {
   assert.equal(invalidExpectedCurrencyResponse.status, 400);
   assert.equal((await invalidExpectedCurrencyResponse.json()).error?.code, 'MARKETPLACE_CURRENCY_EXPECTATION_INVALID');
 
+  const invalidExpectedCurrencyTypeResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-invalid-currency-type-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-invalid-currency-type-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, currency: ['ETB'] })),
+    }),
+  });
+  assert.equal(invalidExpectedCurrencyTypeResponse.status, 400);
+  assert.equal((await invalidExpectedCurrencyTypeResponse.json()).error?.code, 'MARKETPLACE_CURRENCY_EXPECTATION_INVALID');
+
   const staleCheckoutDb = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const balance = staleCheckoutDb.prepare(
@@ -2701,6 +2713,7 @@ try {
       'fractional-conflicting-price-buyer-http',
       'fractional-invalid-price-buyer-http',
       'fractional-invalid-currency-buyer-http',
+      'fractional-invalid-currency-type-buyer-http',
     ]) {
       assert.equal(staleCheckoutDb.prepare(
         'SELECT COUNT(*) AS n FROM marketplace_orders WHERE buyer_identity = ?'
