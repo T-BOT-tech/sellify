@@ -150,7 +150,7 @@ export function renderMarketplace() {
             </div>
           </div>
           <div style="font-family:var(--mono); font-weight:700; font-size:15px; color:var(--teal); text-align:right;">
-            ${formatMoney(item.price)} ${escapeHtml(curr)}
+            ${formatMoney(item.price, curr)} ${escapeHtml(curr)}
             ${unit ? `<small class="market-unit-price">per ${escapeHtml(unit)}</small>` : ''}
           </div>
         </div>
@@ -166,12 +166,13 @@ export function renderMarketplace() {
               step="${step}"
               value="${escapeAttr(qty)}"
               aria-label="Quantity${unit ? ` in ${escapeAttr(unit)}` : ''}"
-              onchange="updateMarketCartQuantity('${escapeAttr(item.listing_id)}', this.value)"
+              data-listing-id="${escapeAttr(item.listing_id)}"
+              onchange="updateMarketCartQuantity(this.dataset.listingId, this.value)"
             >
           </label>
           <div class="stepper">
-            <button type="button" aria-label="Decrease quantity" onclick="updateMarketCartQty('${escapeAttr(item.listing_id)}', -1)">−</button>
-            <button type="button" aria-label="Increase quantity" onclick="updateMarketCartQty('${escapeAttr(item.listing_id)}', 1)">+</button>
+            <button type="button" aria-label="Decrease quantity" data-listing-id="${escapeAttr(item.listing_id)}" onclick="updateMarketCartQty(this.dataset.listingId, -1)">−</button>
+            <button type="button" aria-label="Increase quantity" data-listing-id="${escapeAttr(item.listing_id)}" onclick="updateMarketCartQty(this.dataset.listingId, 1)">+</button>
           </div>
         </div>
       </div>
