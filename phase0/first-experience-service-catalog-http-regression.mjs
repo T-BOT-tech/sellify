@@ -2773,22 +2773,21 @@ try {
   );
   assert.equal((await store.getCatalog(tenant.chatId)).products.find(product => product.id === 'soap-http').unit, 'kg');
 
-  // Simulate a legacy/manual metadata drift outside the Catalog write boundary.
+  // Simulate legacy/manual metadata drift outside the Catalog write boundary.
   // An exact retry must replay the original result before consulting mutable
-  // Catalog metadata; cancellation must still use the accepted reservation.
+  // Catalog quantity/price data; cancellation still uses the accepted snapshot.
   const metadataDriftDb = new DatabaseSync(dbPath);
   try {
     const row = metadataDriftDb.prepare(
       'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
     ).get(String(tenant.chatId), 'soap-http');
     const product = JSON.parse(row.product_json);
-    // Keep the unit stable; a lower precision is enough to prove that the
-    // accepted reservation snapshot controls cancellation after out-of-band
-    // Catalog metadata drift.
+    // Keep the unit stable; a lower precision and changed price prove that the
+    // successful idempotency replay preserves the original accepted amount.
     product.quantity_precision = 2;
     metadataDriftDb.prepare(
-      'UPDATE catalog_products SET product_json = ? WHERE chat_id = ? AND product_id = ?'
-    ).run(JSON.stringify(product), String(tenant.chatId), 'soap-http');
+      'UPDATE catalog_products SET product_json = ?, price_minor = ? WHERE chat_id = ? AND product_id = ?'
+    ).run(JSON.stringify(product), 6000, String(tenant.chatId), 'soap-http');
   } finally {
     metadataDriftDb.close();
   }
@@ -2799,7 +2798,10 @@ try {
   });
   assert.equal(fractionalReplayResponse.status, 200,
     'fractional idempotency replay must not be blocked by later Catalog unit/precision changes');
-  assert.equal((await fractionalReplayResponse.json()).marketplace_order_id, fractionalCommittedBody.marketplace_order_id);
+  const fractionalReplayBody = await fractionalReplayResponse.json();
+  assert.equal(fractionalReplayBody.marketplace_order_id, fractionalCommittedBody.marketplace_order_id);
+  assert.equal(fractionalOrder.items[0].total, 2500,
+    'successful idempotency replay must retain the original accepted price after Catalog price drift');
 
   await store.updateMarketplaceOrderStatus(tenant.chatId, fractionalOrder.id, 'cancelled');
   const fractionalCancellationDb = new DatabaseSync(dbPath, { readOnly: true });
