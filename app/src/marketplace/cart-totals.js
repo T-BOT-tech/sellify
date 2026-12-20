@@ -11,8 +11,8 @@ export function calculateMarketplaceCartSummary(entries) {
     const listing = entry?.listing || {};
     const quantity = Number(entry?.qty);
     const unitPriceMinor = Number(listing.price);
-    if (!Number.isFinite(quantity) || quantity < 0) {
-      throw new TypeError('Marketplace cart quantity must be a non-negative finite number');
+    if (!Number.isSafeInteger(quantity) || quantity < 0) {
+      throw new TypeError('Marketplace cart quantity must be a non-negative safe integer until fractional checkout is supported');
     }
     if (!Number.isSafeInteger(unitPriceMinor) || unitPriceMinor < 0) {
       throw new TypeError('Marketplace listing price must be a non-negative integer in minor units');
@@ -25,6 +25,9 @@ export function calculateMarketplaceCartSummary(entries) {
     }
 
     totalQuantity += quantity;
+    if (!Number.isSafeInteger(totalQuantity)) {
+      throw new RangeError('Marketplace cart quantity total exceeds supported integer precision');
+    }
     totals.set(currency, (totals.get(currency) || 0) + lineTotalMinor);
     stalls.add(String(listing.seller_name || listing.seller_id || ''));
   }
