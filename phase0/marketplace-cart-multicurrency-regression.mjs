@@ -22,6 +22,11 @@ assert.deepEqual(
 );
 
 assert.throws(
+  () => calculateMarketplaceCartSummary([{ qty: 0.5, listing: { price: 100, currency: 'ETB' } }]),
+  /safe integer until fractional checkout/,
+  'fractional cart quantities remain disabled until the full stock/order contract is ready',
+);
+assert.throws(
   () => calculateMarketplaceCartSummary([{ qty: 1, listing: { price: 1.25, currency: 'ETB' } }]),
   /integer in minor units/,
   'cart summary rejects non-integer minor-unit prices',
