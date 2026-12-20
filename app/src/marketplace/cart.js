@@ -71,6 +71,16 @@ export function updateMarketCartQuantity(listingId, rawQuantity) {
     renderMarketplace();
     return;
   }
+  const existing = marketplaceCart[listingId];
+  if (existing) {
+    try {
+      rebaseMarketplaceCartEntry(existing, listing);
+    } catch (error) {
+      showToast(error?.message || 'This listing quantity changed. Remove it and add it again.');
+      renderMarketplace();
+      return;
+    }
+  }
   try {
     marketplaceCart[listingId] = parseMarketplaceCartQuantity(raw, listing);
   } catch (error) {
