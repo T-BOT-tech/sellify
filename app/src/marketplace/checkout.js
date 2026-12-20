@@ -320,7 +320,10 @@ async function submitMarketplaceOrderOnce() {
   }
   const currencyCodes = Object.keys(totalsByCurrency).sort();
   const isSingleCurrency = currencyCodes.length === 1;
-  const hasFractionalQuantities = checkoutEntries.some(({ entry }) => marketplaceCartEntryIsFractional(entry));
+  const requiresCanonicalQuantityApi = checkoutEntries.some(({ entry }) => {
+    const contract = marketplaceCartEntryContract(entry);
+    return contract.precision > 0 || Boolean(contract.unit);
+  });
   const request = {
     buyer_id: buyerIdentity,
     buyer_identity: buyerIdentity,
@@ -331,9 +334,9 @@ async function submitMarketplaceOrderOnce() {
   };
   const intent = { idempotencyKey: 'marketplace-' + uid(), request, createdAt: Date.now() };
 
-  // The legacy Telegram bot handoff has a whole-number quantity contract.
-  // Fractional and mixed-currency carts use the canonical API, which enforces
-  // exact quantity snapshots and preserves separate currency totals.
+  // The legacy Telegram bot handoff has no unit/precision contract. Any
+  // unit-aware or fractional listing, plus every mixed-currency cart, uses
+  // the canonical API so exact quantity snapshots and currency boundaries hold.
   const twaPayload = {
     type: 'marketplace',
     is_marketplace: true,
@@ -350,7 +353,7 @@ async function submitMarketplaceOrderOnce() {
     }),
     items: items.map(item => ({ ...item, qty: Number(item.qty) })),
   };
-  if (platform.id === 'telegram' && platform.isActive() && isSingleCurrency && !hasFractionalQuantities) {
+  if (platform.id === 'telegram' && platform.isActive() && isSingleCurrency && !requiresCanonicalQuantityApi) {
     // Persist a separate handoff record before transport. Do not reuse the API
     // retry queue: an unacknowledged Telegram handoff must not be POSTed again
     // automatically, because the bot may already have received it.
