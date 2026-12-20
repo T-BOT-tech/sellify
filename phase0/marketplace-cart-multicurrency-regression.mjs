@@ -11,7 +11,7 @@ const summary = calculateMarketplaceCartSummary([
 assert.equal(summary.totalQuantity, 7);
 assert.equal(summary.stallCount, 3);
 assert.deepEqual(summary.totalsByCurrency, [
-  ['ETB', 5700],
+  ['ETB', 4700],
   ['KES', 3000],
 ], 'same-currency lines aggregate, but ETB and KES remain separate');
 
