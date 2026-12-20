@@ -15,12 +15,17 @@ export function marketplaceQuantityContract(listing, { strict = false } = {}) {
   }
   const precision = validPrecision && validUnit ? rawPrecision : 0;
   const scale = 10 ** precision;
+  const itemType = String(listing?.item_type ?? listing?.itemType ?? listing?.type ?? '').trim().toLowerCase();
+  const serviceProfile = String(listing?.service_profile ?? listing?.serviceProfile ?? '').trim().toUpperCase();
+  const singleUnitOnly = itemType === 'service'
+    && ['B2C_DELIVERY', 'P2P_DELIVERY'].includes(serviceProfile);
   return {
     unit: unit || null,
     precision,
     scale,
-    inputStep: 1 / scale,
-    stepUnits: precision === 0 ? scale : Math.max(1, scale / 10),
+    inputStep: singleUnitOnly ? 1 : 1 / scale,
+    stepUnits: singleUnitOnly ? scale : (precision === 0 ? scale : Math.max(1, scale / 10)),
+    singleUnitOnly,
   };
 }
 
@@ -31,6 +36,9 @@ export function createMarketplaceCartEntry(listing, quantityUnits) {
   }
   if (quantityUnits > 100000 * contract.scale) {
     throw new RangeError('Marketplace quantity exceeds the supported 100,000-unit limit');
+  }
+  if (contract.singleUnitOnly && quantityUnits !== contract.scale) {
+    throw new RangeError('Marketplace delivery service quantity must be exactly one');
   }
   return {
     listing,
