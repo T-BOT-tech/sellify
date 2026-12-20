@@ -129,10 +129,9 @@ export function renderMarketplace() {
   container.innerHTML = filtered.map(item => {
     const inCart = marketplaceCart[item.listing_id];
     const qty = inCart ? formatMarketplaceCartEntryQuantity(inCart) : '0';
-    const quantityContract = inCart
-      ? marketplaceQuantityContract(inCart, { strict: true })
-      : marketplaceQuantityContract(item);
-    const unit = inCart?.unit || quantityContract.unit;
+    const quantityContract = marketplaceQuantityContract(item);
+    const cartUnit = inCart ? inCart.unit : quantityContract.unit;
+    const unitChanged = Boolean(inCart) && (inCart.unit ?? null) !== (quantityContract.unit ?? null);
     const step = quantityContract.inputStep;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
@@ -151,12 +150,12 @@ export function renderMarketplace() {
           </div>
           <div style="font-family:var(--mono); font-weight:700; font-size:15px; color:var(--teal); text-align:right;">
             ${formatMoney(item.price, curr)} ${escapeHtml(curr)}
-            ${unit ? `<small class="market-unit-price">per ${escapeHtml(unit)}</small>` : ''}
+            ${quantityContract.unit ? `<small class="market-unit-price">per ${escapeHtml(quantityContract.unit)}</small>` : ''}
           </div>
         </div>
         <div class="market-quantity-row">
           <label class="market-quantity-control">
-            <span>Quantity${unit ? ` (${escapeHtml(unit)})` : ''}</span>
+            <span>Quantity${cartUnit ? ` (${escapeHtml(cartUnit)})` : ''}</span>
             <input
               class="market-qty-input"
               type="number"
@@ -165,7 +164,7 @@ export function renderMarketplace() {
               max="100000"
               step="${step}"
               value="${escapeAttr(qty)}"
-              aria-label="Quantity${unit ? ` in ${escapeAttr(unit)}` : ''}"
+              aria-label="Quantity${cartUnit ? ` in ${escapeAttr(cartUnit)}` : ''}"
               data-listing-id="${escapeAttr(item.listing_id)}"
               onchange="updateMarketCartQuantity(this.dataset.listingId, this.value)"
             >
@@ -175,6 +174,7 @@ export function renderMarketplace() {
             <button type="button" aria-label="Increase quantity" data-listing-id="${escapeAttr(item.listing_id)}" onclick="updateMarketCartQty(this.dataset.listingId, 1)">+</button>
           </div>
         </div>
+        ${unitChanged ? '<small class="market-quantity-warning">This listing unit changed. Set quantity to 0, then add it again.</small>' : ''}
       </div>
     `;
   }).join('');
