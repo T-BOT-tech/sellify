@@ -33,6 +33,7 @@ jobs:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_model: gemini-3.8-flash
           workflow_name: sellify-gemini-chat
           github_issue_number: ${{ github.event.issue.number }}
           github_pr_number: ${{ github.event.issue.pull_request && github.event.issue.number || '' }}
@@ -108,6 +109,7 @@ jobs:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_model: gemini-3.8-flash
           workflow_name: sellify-gemini-execute
           github_issue_number: ${{ github.event.issue.number }}
           github_pr_number: ${{ github.event.issue.pull_request && github.event.issue.number || '' }}
