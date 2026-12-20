@@ -62,6 +62,8 @@ assert.match(storeSource, /MARKETPLACE_CURRENCY_CHANGED/);
 assert.match(storeSource, /MARKETPLACE_LINE_EXPECTATION_CONFLICT/);
 assert.match(storeSource, /expected_price_minor/);
 assert.match(storeSource, /expected_currency/);
+assert.match(storeSource, /const sellerCurrency = tenantCurrency\(sellerId\)/,
+  'the expected currency check and accepted seller order must use the same canonical tenant currency');
 assert.match(storeSource, /Hash the buyer's normalized decimal intent and optional displayed-price/);
 assert.match(storeSource, /if \(idempotencyKey\) \{/,
   'idempotency replay must be checked before Catalog quantity resolution');
