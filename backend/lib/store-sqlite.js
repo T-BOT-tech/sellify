@@ -14981,7 +14981,10 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
               unit: quantityLine.unit,
             },
           }, null);
-          product.stock = canonicalBalance - qty;
+          product.stock = marketplaceQuantityNumber(
+            availableUnits - quantityLine.quantity_units,
+            quantityLine.quantity_precision,
+          );
           product.stock_revision = (Number.isInteger(row.stock_revision) ? row.stock_revision : 0) + 1;
           insertProduct(sellerId, product);
         }
@@ -15242,7 +15245,12 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
         // Marketplace cancellation restores physical stock only. Services
         // never had a physical deduction, so they must not create a return
         // movement (which the canonical inventory authority correctly rejects).
-        if (String((payload => payload.item_type ?? payload.type ?? '')(parseJSON(productRow.product_json, {}))).trim().toLowerCase() === 'service') continue;
+        const currentProduct = productFromRow(productRow);
+        if (currentProduct.item_type === 'service') continue;
+        const currentPrecision = Number.isInteger(currentProduct.quantity_precision)
+          && currentProduct.quantity_precision >= 0 && currentProduct.quantity_precision <= 6
+          ? currentProduct.quantity_precision : quantityPrecision;
+        const stockPrecision = Math.max(quantityPrecision, currentPrecision);
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
         const defaultLocation = tenant?.organization_id
           ? db.prepare("SELECT id FROM locations WHERE organization_id = ? AND code = 'DEFAULT' LIMIT 1").get(String(tenant.organization_id))
@@ -15253,7 +15261,14 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
           FROM inventory_movements
           WHERE organization_id = ? AND location_id = ? AND product_id = ?
         `).get(String(tenant.organization_id), String(defaultLocation.id), String(itemId))?.quantity || 0);
-        const restoredStock = Math.min(1000000000, canonicalBalance + qty);
+        const currentBalanceUnits = marketplaceStockQuantityUnits(canonicalBalance, stockPrecision);
+        const returnedUnits = marketplaceStockQuantityUnits(qty, stockPrecision);
+        const maximumStockUnits = 1000000000n * (10n ** BigInt(stockPrecision));
+        const restoredUnits = BigInt(currentBalanceUnits) + BigInt(returnedUnits);
+        const restoredStock = marketplaceQuantityNumber(
+          Number(restoredUnits > maximumStockUnits ? maximumStockUnits : restoredUnits),
+          stockPrecision,
+        );
         const movementEventId = `marketplace-cancel:${order.marketplace_order_id}:${key}:${itemId}`;
         appendInventoryMovementInTransaction(key, String(tenant.organization_id), {
           productId: itemId,
@@ -15274,7 +15289,7 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
             unit: quantityUnit,
           },
         }, null);
-        const product = productFromRow(productRow);
+        const product = currentProduct;
         product.stock = restoredStock;
         product.stock_revision = (Number.isInteger(productRow.stock_revision) ? productRow.stock_revision : 0) + 1;
         insertProduct(key, product);
