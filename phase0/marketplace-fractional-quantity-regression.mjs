@@ -45,6 +45,7 @@ assert.match(storeSource, /normalizeMarketplaceQuantity/);
 assert.match(storeSource, /quantity_units:\s*quantityLine\.quantity_units/);
 assert.match(storeSource, /quantity_precision:\s*quantityLine\.quantity_precision/);
 assert.match(storeSource, /marketplaceStockQuantityUnits/);
+assert.match(storeSource, /CATALOG_QUANTITY_CONTRACT_LOCKED/);
 assert.match(storeSource, /items: requestIntentItems/);
 assert.match(storeSource, /Hash the buyer's normalized decimal intent before reading mutable Catalog/);
 assert.match(storeSource, /if \(idempotencyKey\) \{/,
