@@ -9392,11 +9392,14 @@ export async function saveCatalog(chatId, incomingProducts) {
         || product.quantity_precision < previousPrecision;
       if (quantityContractWouldReinterpretInventory) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
-        const hasInventoryHistory = tenant?.organization_id && db.prepare(
-          'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? AND quantity != 0 LIMIT 1'
-        ).get(String(tenant.organization_id), String(product.id));
-        if (hasInventoryHistory) {
-          throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease after physical inventory history exists'), {
+        const balance = tenant?.organization_id ? db.prepare(`
+          SELECT COALESCE(SUM(quantity), 0) AS quantity
+          FROM inventory_movements
+          WHERE organization_id = ? AND product_id = ?
+        `).get(String(tenant.organization_id), String(product.id)) : null;
+        const hasOnHandInventory = Math.abs(Math.round(Number(balance?.quantity || 0) * 1000000)) > 0;
+        if (hasOnHandInventory) {
+          throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease while physical stock remains on hand'), {
             statusCode: 409, code: 'CATALOG_QUANTITY_CONTRACT_LOCKED',
           });
         }
