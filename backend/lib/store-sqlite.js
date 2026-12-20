@@ -14676,6 +14676,82 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
 
   const buyerIdentity = String(buyer_identity || buyer_id || 'anonymous').trim().slice(0, 200) || 'anonymous';
   const idempotencyKey = String(idempotency_key || '').trim().slice(0, 200);
+
+  let normalizedServiceDelivery = null;
+  if (service_delivery !== null && service_delivery !== undefined) {
+    if (!service_delivery || typeof service_delivery !== 'object' || Array.isArray(service_delivery)) {
+      throw Object.assign(new Error('service_delivery must be an object'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_INVALID' });
+    }
+    const pickupDetails = String(service_delivery.pickup_details || '').trim();
+    const destinationDetails = String(service_delivery.destination_details || '').trim();
+    const customerNote = String(service_delivery.customer_note || '').trim();
+    if (pickupDetails.length < 3 || pickupDetails.length > 500) {
+      throw Object.assign(new Error('service_delivery.pickup_details must be 3-500 characters'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_DETAILS_INVALID' });
+    }
+    if (destinationDetails.length < 3 || destinationDetails.length > 500) {
+      throw Object.assign(new Error('service_delivery.destination_details must be 3-500 characters'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_DETAILS_INVALID' });
+    }
+    if (customerNote.length > 1000) {
+      throw Object.assign(new Error('service_delivery.customer_note must be at most 1000 characters'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_DETAILS_INVALID' });
+    }
+    normalizedServiceDelivery = {
+      pickup_details: pickupDetails,
+      destination_details: destinationDetails,
+      customer_note: customerNote,
+    };
+  }
+
+  // Hash the buyer's normalized decimal intent before reading mutable Catalog
+  // metadata. This preserves idempotent retries even if a seller later changes
+  // the unit/precision contract; whole-number hashes remain backward compatible.
+  const requestIntentBySeller = new Map();
+  for (const raw of items) {
+    const sellerId = raw && raw.seller_id;
+    const itemId = raw && raw.item_id;
+    if (!sellerId || !itemId) {
+      throw Object.assign(new Error('Invalid line item — each item needs seller_id and item_id'), {
+        statusCode: 400, code: 'MARKETPLACE_LINE_ITEM_INVALID',
+      });
+    }
+    const sellerKey = String(sellerId);
+    const itemKey = String(itemId);
+    const intentQuantity = normalizeMarketplaceQuantity(raw.qty, { unit: 'intent', quantity_precision: 6 });
+    if (!requestIntentBySeller.has(sellerKey)) requestIntentBySeller.set(sellerKey, new Map());
+    const sellerIntent = requestIntentBySeller.get(sellerKey);
+    const previous = sellerIntent.get(itemKey) || 0;
+    sellerIntent.set(itemKey, aggregateMarketplaceQuantityUnits(previous, intentQuantity.quantity_units, 6));
+  }
+  const requestIntentItems = [];
+  for (const [sellerId, sellerLines] of requestIntentBySeller) {
+    for (const [itemId, units] of sellerLines) {
+      requestIntentItems.push({
+        seller_id: sellerId,
+        item_id: itemId,
+        qty: marketplaceQuantityNumber(units, 6),
+      });
+    }
+  }
+  requestIntentItems.sort((a, b) => `${a.seller_id}:${a.item_id}`.localeCompare(`${b.seller_id}:${b.item_id}`));
+  const requestHash = crypto.createHash('sha256').update(JSON.stringify({
+    buyerIdentity,
+    customerName: String(customer_name || '').trim(),
+    customerPhone: String(customer_phone || '').trim(),
+    items: requestIntentItems,
+    serviceDelivery: normalizedServiceDelivery,
+  })).digest('hex');
+
+  if (idempotencyKey) {
+    const existing = db.prepare('SELECT response_json, request_hash FROM marketplace_checkout_idempotency WHERE idempotency_key = ?')
+      .get(idempotencyKey);
+    if (existing) {
+      if (existing.request_hash !== requestHash) {
+        throw Object.assign(new Error('Idempotency key was already used with a different checkout request'), {
+          statusCode: 409, code: 'IDEMPOTENCY_KEY_REUSED',
+        });
+      }
+      return parseJSON(existing.response_json, {});
+    }
+  }
   const normalizedItems = [];
   const bySeller = new Map();
   for (const raw of items) {
@@ -14719,29 +14795,7 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
   }
   normalizedItems.sort((a, b) => `${a.seller_id}:${a.item_id}`.localeCompare(`${b.seller_id}:${b.item_id}`));
 
-  let normalizedServiceDelivery = null;
-  if (service_delivery !== null && service_delivery !== undefined) {
-    if (!service_delivery || typeof service_delivery !== 'object' || Array.isArray(service_delivery)) {
-      throw Object.assign(new Error('service_delivery must be an object'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_INVALID' });
-    }
-    const pickupDetails = String(service_delivery.pickup_details || '').trim();
-    const destinationDetails = String(service_delivery.destination_details || '').trim();
-    const customerNote = String(service_delivery.customer_note || '').trim();
-    if (pickupDetails.length < 3 || pickupDetails.length > 500) {
-      throw Object.assign(new Error('service_delivery.pickup_details must be 3-500 characters'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_DETAILS_INVALID' });
-    }
-    if (destinationDetails.length < 3 || destinationDetails.length > 500) {
-      throw Object.assign(new Error('service_delivery.destination_details must be 3-500 characters'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_DETAILS_INVALID' });
-    }
-    if (customerNote.length > 1000) {
-      throw Object.assign(new Error('service_delivery.customer_note must be at most 1000 characters'), { statusCode: 400, code: 'LOGISTICS_SERVICE_DELIVERY_DETAILS_INVALID' });
-    }
-    normalizedServiceDelivery = {
-      pickup_details: pickupDetails,
-      destination_details: destinationDetails,
-      customer_note: customerNote,
-    };
-  }
+
 
   // Preflight logistics intake before any inventory movement or order mutation.
   // The catalog remains authoritative for item type, profile, and delivery model.
@@ -14780,15 +14834,7 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
     });
   }
 
-  const requestHash = crypto.createHash('sha256').update(JSON.stringify({
-    buyerIdentity,
-    customerName: String(customer_name || '').trim(),
-    customerPhone: String(customer_phone || '').trim(),
-    // Keep the idempotency identity independent of mutable catalog metadata.
-    // For whole-number legacy requests this preserves the original hash shape.
-    items: normalizedItems.map(({ seller_id, item_id, qty }) => ({ seller_id, item_id, qty })),
-    serviceDelivery: normalizedServiceDelivery,
-  })).digest('hex');
+
 
   const marketplaceOrderId = crypto.randomUUID();
   const trackingToken = crypto.randomBytes(24).toString('base64url');
