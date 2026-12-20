@@ -1737,6 +1737,11 @@
     outline: 2px solid var(--teal);
     outline-offset: 2px;
   }
+  .market-quantity-warning {
+    color: var(--brick);
+    font: 600 11px var(--sans);
+    text-align: right;
+  }
   .market-quantity-row .stepper { flex-shrink: 0; }
   .market-quantity-row .stepper button {
     min-width: 34px;
