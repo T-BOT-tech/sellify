@@ -9404,7 +9404,7 @@ export async function saveCatalog(chatId, incomingProducts) {
             WHERE organization_id = ? AND product_id = ?
             GROUP BY location_id
           )
-          WHERE ABS(ROUND(balance * 1000000)) > 0
+          WHERE ABS(balance) > 0.000000000001
           LIMIT 1
         `).get(String(tenant.organization_id), String(product.id))) : false;
         const hasCancelableMarketplaceReservation = db.prepare(`
