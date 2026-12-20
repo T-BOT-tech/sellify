@@ -12,6 +12,7 @@
 // documents for its own sibling modules.
 import { marketplaceListings, renderMarketplace } from './listings.js';
 import { formatMoney } from '../utils/money.js';
+import { calculateMarketplaceCartSummary } from './cart-totals.js';
 
 export let marketplaceCart = {}; // { listing_id: { listing, qty } }
 export function setMarketplaceCart(next) { marketplaceCart = next; }
@@ -44,13 +45,13 @@ export function updateMultiCartBar() {
     return;
   }
 
+  const summary = calculateMarketplaceCartSummary(entries);
   bar.style.display = 'flex';
-  const totalItems = entries.reduce((s, e) => s + e.qty, 0);
-  const totalSum = entries.reduce((s, e) => s + (e.qty * e.listing.price), 0);
-  const stalls = new Set(entries.map(e => e.listing.seller_name || e.listing.seller_id));
-  const curr = entries[0] ? (entries[0].listing.currency || 'ETB') : 'ETB';
-
-  document.getElementById('multiCartSummary').innerText = `${totalItems} item${totalItems === 1 ? '' : 's'} in cart`;
-  document.getElementById('multiCartStalls').innerText = `Across ${stalls.size} vendor stall${stalls.size === 1 ? '' : 's'}`;
-  document.getElementById('multiCartTotal').innerText = `${formatMoney(totalSum)} ${curr}`;
+  document.getElementById('multiCartSummary').innerText =
+    `${summary.totalQuantity} item${summary.totalQuantity === 1 ? '' : 's'} in cart`;
+  document.getElementById('multiCartStalls').innerText =
+    `Across ${summary.stallCount} vendor stall${summary.stallCount === 1 ? '' : 's'}`;
+  document.getElementById('multiCartTotal').innerText = summary.totalsByCurrency
+    .map(([currency, amount]) => `${formatMoney(amount, currency)} ${currency}`)
+    .join(' + ');
 }
