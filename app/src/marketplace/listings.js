@@ -194,7 +194,7 @@ export function renderMarketplace() {
               onchange="updateMarketCartQuantity(this.dataset.listingId, this.value)"
             >
           </label>
-          <div class="stepper">
+          <div class="stepper ${quantityContract.singleUnitOnly ? 'single-unit' : ''}">
             <button type="button" aria-label="Decrease quantity" data-listing-id="${escapeAttr(item.listing_id)}" ${quantityContract.singleUnitOnly && !inCart ? 'disabled' : ''} onclick="updateMarketCartQty(this.dataset.listingId, -1)">−</button>
             <button type="button" aria-label="${quantityContract.singleUnitOnly ? (inCart ? 'Already added' : 'Add one delivery service') : 'Increase quantity'}" data-listing-id="${escapeAttr(item.listing_id)}" ${quantityContract.singleUnitOnly && inCart ? 'disabled' : ''} onclick="updateMarketCartQty(this.dataset.listingId, 1)">${quantityContract.singleUnitOnly ? (inCart ? 'Added' : 'Add') : '+'}</button>
           </div>
