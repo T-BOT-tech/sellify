@@ -9388,6 +9388,7 @@ export async function saveCatalog(chatId, incomingProducts) {
       // precision reductions would reinterpret historical quantities, so they
       // are locked once commercial or inventory history exists.
       const quantityContractWouldReinterpretInventory = previousUnit !== (product.unit || '')
+        || !Number.isInteger(previousPrecision)
         || product.quantity_precision < previousPrecision;
       if (quantityContractWouldReinterpretInventory) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
