@@ -96,6 +96,10 @@ assert.doesNotMatch(checkoutSource, /item\.qty\s*\*\s*item\.price|e\.qty\s*\*\s*
   'Marketplace checkout must not calculate money with floating-point quantity multiplication');
 assert.match(listingsSource, /type="number"[\s\S]*?step="\$\{step\}"[\s\S]*?updateMarketCartQuantity\(this\.dataset\.listingId, this\.value\)/,
   'listing cards must expose unit-aware decimal quantity input');
+assert.match(listingsSource, /rebaseMarketplaceCartEntry\(entry, currentListing\)/,
+  'listing refresh must update compatible cart price snapshots without changing quantity semantics');
+assert.match(listingsSource, /quantityContractChanged/,
+  'unit or precision drift must be visible before checkout');
 assert.match(windowBridgeSource, /updateMarketCartQuantity/,
   'the decimal input handler must be exposed to the PWA inline event bridge');
 
