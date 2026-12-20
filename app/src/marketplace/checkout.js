@@ -79,33 +79,37 @@ export function openMarketCheckoutModal() {
   const grouped = {};
   const totalsByCurrency = new Map();
 
-  checkoutEntries.forEach(({ entry, listing }) => {
-    const sId = listing.seller_id;
-    const sName = listing.seller_name || 'Store';
-    const vCode = listing.vendor_code || sId;
-    const currency = String(listing.currency || 'ETB').trim().toUpperCase();
-    const groupKey = `${sId}:${currency}`;
+  try {
+    for (const { entry, listing } of checkoutEntries) {
+      const sId = listing.seller_id;
+      const sName = listing.seller_name || 'Store';
+      const vCode = listing.vendor_code || sId;
+      const currency = String(listing.currency || 'ETB').trim().toUpperCase();
+      const groupKey = `${sId}:${currency}`;
 
-    if (!grouped[groupKey]) {
-      grouped[groupKey] = { seller_name: sName, vendor_code: vCode, currency, items: [], sub_total: 0 };
+      if (!grouped[groupKey]) {
+        grouped[groupKey] = { seller_name: sName, vendor_code: vCode, currency, items: [], sub_total: 0 };
+      }
+      const itemTotal = marketplaceCartEntryLineTotal(entry);
+      const groupTotal = grouped[groupKey].sub_total + itemTotal;
+      const currencyTotal = (totalsByCurrency.get(currency) || 0) + itemTotal;
+      if (!Number.isSafeInteger(groupTotal) || !Number.isSafeInteger(currencyTotal)) {
+        throw new RangeError('Marketplace checkout total exceeds supported money precision.');
+      }
+      const contract = marketplaceCartEntryContract(entry);
+      grouped[groupKey].items.push({
+        name: listing.title,
+        qty: formatMarketplaceCartEntryQuantity(entry),
+        unit: contract.unit,
+        total: itemTotal,
+      });
+      grouped[groupKey].sub_total = groupTotal;
+      totalsByCurrency.set(currency, currencyTotal);
     }
-    const itemTotal = marketplaceCartEntryLineTotal(entry);
-    const groupTotal = grouped[groupKey].sub_total + itemTotal;
-    const currencyTotal = (totalsByCurrency.get(currency) || 0) + itemTotal;
-    if (!Number.isSafeInteger(groupTotal) || !Number.isSafeInteger(currencyTotal)) {
-      showToast('Marketplace checkout total exceeds supported money precision.');
-      return;
-    }
-    const contract = marketplaceCartEntryContract(entry);
-    grouped[groupKey].items.push({
-      name: listing.title,
-      qty: formatMarketplaceCartEntryQuantity(entry),
-      unit: contract.unit,
-      total: itemTotal,
-    });
-    grouped[groupKey].sub_total = groupTotal;
-    totalsByCurrency.set(currency, currencyTotal);
-  });
+  } catch (error) {
+    showToast(error?.message || 'Marketplace checkout total exceeds supported money precision.');
+    return;
+  }
 
   if (container) {
     container.innerHTML = Object.entries(grouped).map(([sId, g]) => `
