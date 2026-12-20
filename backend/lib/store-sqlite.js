@@ -9398,7 +9398,15 @@ export async function saveCatalog(chatId, incomingProducts) {
           WHERE organization_id = ? AND product_id = ?
         `).get(String(tenant.organization_id), String(product.id)) : null;
         const hasOnHandInventory = Math.abs(Math.round(Number(balance?.quantity || 0) * 1000000)) > 0;
-        if (hasOnHandInventory) {
+        const hasCancelableMarketplaceReservation = db.prepare(`
+          SELECT 1
+          FROM marketplace_inventory_reservations r
+          JOIN marketplace_seller_orders so ON so.id = r.seller_order_id
+          WHERE r.seller_id = ? AND r.product_id = ? AND r.status = 'consumed'
+            AND so.status IN ('queued', 'confirmed', 'preparing')
+          LIMIT 1
+        `).get(key, String(product.id));
+        if (hasOnHandInventory || hasCancelableMarketplaceReservation) {
           throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease while physical stock remains on hand'), {
             statusCode: 409, code: 'CATALOG_QUANTITY_CONTRACT_LOCKED',
           });
