@@ -9386,7 +9386,7 @@ export async function saveCatalog(chatId, incomingProducts) {
       // A precision increase is backward-compatible: prior quantities
       // remain exactly representable at the finer scale. Unit changes and
       // precision reductions would reinterpret on-hand stock, so they are
-      // locked while the canonical inventory balance is non-zero.
+      // locked while stock is on hand or a Marketplace order can still be cancelled.
       const quantityContractWouldReinterpretInventory = previousUnit !== (product.unit || '')
         || !Number.isInteger(previousPrecision)
         || product.quantity_precision < previousPrecision;
@@ -9407,7 +9407,7 @@ export async function saveCatalog(chatId, incomingProducts) {
           LIMIT 1
         `).get(key, String(product.id));
         if (hasOnHandInventory || hasCancelableMarketplaceReservation) {
-          throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease while physical stock remains on hand'), {
+          throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease while stock remains on hand or a Marketplace reservation is cancellable'), {
             statusCode: 409, code: 'CATALOG_QUANTITY_CONTRACT_LOCKED',
           });
         }
