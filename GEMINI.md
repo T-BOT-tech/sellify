@@ -22,7 +22,7 @@ Preserve the full commerce lifecycle and its boundaries:
 - Accepted commercial snapshots are immutable.
 - Offline queueing is not server acceptance. Unknown outcomes remain unknown until reconciled.
 - Backend authorization is authoritative. Do not create competing identity, membership, financial or inventory authorities.
-- Preserve exact GAP-1.25 fallback behavior: \`TX-\${payment.id}\`.
+- Preserve exact GAP-1.25 fallback behavior: \`TX-${payment.id}\`.
 - Preserve tenant isolation, idempotency, append-only evidence, auditability, financial invariants and rollback safety.
 - Do not weaken tests, remove assertions, or rewrite unrelated subsystems to make a task pass.
 
