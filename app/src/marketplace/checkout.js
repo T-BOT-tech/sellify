@@ -35,7 +35,6 @@ import { showToast } from '../ui/toast.js';
 import {
   formatMarketplaceCartEntryQuantity,
   marketplaceCartEntryContract,
-  marketplaceCartEntryIsFractional,
   marketplaceCartEntryLineTotal,
   rebaseMarketplaceCartEntry,
 } from './quantity.js';
