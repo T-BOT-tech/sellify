@@ -85,7 +85,9 @@ const [checkoutSource, listingsSource, windowBridgeSource] = await Promise.all([
 assert.match(checkoutSource, /qty: formatMarketplaceCartEntryQuantity\(entry\)/,
   'checkout must persist canonical decimal text rather than floating-point quantity values');
 assert.match(checkoutSource, /!requiresCanonicalQuantityApi/,
-  'fractional carts must bypass the legacy whole-number Telegram handoff');
+  'unit-aware and fractional carts must bypass the legacy Telegram handoff');
+assert.match(checkoutSource, /contract\.precision > 0 \|\| Boolean\(contract\.unit\)/,
+  'even whole-number quantities with a physical unit must use the canonical API');
 assert.match(checkoutSource, /writePendingMarketplaceIntent\(intent\)/,
   'fractional API checkout must retain the existing durable idempotent intent queue');
 assert.match(checkoutSource, /String\(item\.qty\) === formatMarketplaceCartEntryQuantity\(entry\)/,
