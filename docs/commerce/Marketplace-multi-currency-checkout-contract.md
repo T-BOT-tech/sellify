@@ -36,7 +36,7 @@ A single Marketplace parent order may coordinate seller orders denominated in di
 
 ## Channel behavior
 
-The web/API checkout supports mixed-currency baskets. The legacy Telegram `sendData` handoff has neither a unit/precision contract nor the expected-price/currency precondition path, so it is retained only for single-currency, unitless, whole-number carts. Unit-aware/fractional and mixed-currency Telegram WebApp baskets use the canonical API checkout with the verified Telegram buyer identity.
+The web/API checkout supports mixed-currency baskets. The legacy Telegram `sendData` handoff retains its single-scalar-total contract and is used only for single-currency baskets; mixed-currency Telegram WebApp baskets use the canonical API checkout with the verified Telegram buyer identity.
 
 ## Non-goals
 
