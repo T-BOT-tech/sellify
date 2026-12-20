@@ -17,6 +17,15 @@ A single Marketplace parent order may coordinate seller orders denominated in di
 - The buyer sees separate totals, for example `ETB 2,400 + KES 1,500`.
 - FX display/conversion requires a separately sourced, timestamped, expiring quote and explicit buyer acceptance. It must not rewrite seller obligations or settlement currencies.
 
+## Buyer price/currency consent
+
+- Buyer-provided `price` (integer minor units) and `currency` are optional expected-value preconditions, not monetary authority.
+- When supplied, the backend compares them with the current seller Catalog price and seller transaction currency before any inventory/order mutation.
+- A mismatch returns `409 MARKETPLACE_PRICE_CHANGED` or `409 MARKETPLACE_CURRENCY_CHANGED`; the client must refresh the listing and obtain buyer review before submitting a new checkout intent.
+- The server always calculates seller-order totals from current Catalog price and seller currency. It never uses the buyer's expected values to calculate or persist the amount.
+- Expected price/currency values participate in the idempotency request hash when present. A successful retry replays the original accepted order before consulting mutable Catalog data; it does not reprice an already accepted order.
+- Legacy clients that omit these optional fields retain their existing request-hash compatibility, but do not receive stale-price protection until they send the expected values.
+
 ## Persistence contract
 
 - `marketplace_orders.currency = MULTI` is an internal parent marker only; it is not a transaction currency.

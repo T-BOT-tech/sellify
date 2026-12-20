@@ -14745,9 +14745,10 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
     };
   }
 
-  // Hash the buyer's normalized decimal intent before reading mutable Catalog
-  // metadata. This preserves idempotent retries even if a seller later changes
-  // the unit/precision contract; whole-number hashes remain backward compatible.
+  // Hash the buyer's normalized decimal intent and optional displayed-price
+  // preconditions before reading mutable Catalog metadata. Expected price and
+  // currency are checks only; the server Catalog remains the amount authority.
+  // Omitting these optional fields preserves legacy whole-number request hashes.
   const requestIntentBySeller = new Map();
   for (const raw of items) {
     const sellerId = raw && raw.seller_id;
@@ -14760,19 +14761,49 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
     const sellerKey = String(sellerId);
     const itemKey = String(itemId);
     const intentQuantity = normalizeMarketplaceQuantity(raw.qty, { unit: 'intent', quantity_precision: 6 });
+    const hasExpectedPrice = raw.price !== undefined && raw.price !== null;
+    const expectedPriceMinor = !hasExpectedPrice ? null
+      : (typeof raw.price === 'number' ? raw.price
+        : (typeof raw.price === 'string' && /^\d+$/.test(raw.price.trim()) ? Number(raw.price.trim()) : NaN));
+    if (expectedPriceMinor !== null && (!Number.isSafeInteger(expectedPriceMinor) || expectedPriceMinor < 0)) {
+      throw Object.assign(new Error('Expected Marketplace price must be a non-negative integer in minor units'), {
+        statusCode: 400, code: 'MARKETPLACE_PRICE_EXPECTATION_INVALID',
+      });
+    }
+    const expectedCurrency = raw.currency === undefined || raw.currency === null
+      ? null : (typeof raw.currency === 'string' ? raw.currency.trim().toUpperCase() : '');
+    if (expectedCurrency !== null && !/^[A-Z]{3}$/.test(expectedCurrency)) {
+      throw Object.assign(new Error('Expected Marketplace currency must be a three-letter currency code'), {
+        statusCode: 400, code: 'MARKETPLACE_CURRENCY_EXPECTATION_INVALID',
+      });
+    }
     if (!requestIntentBySeller.has(sellerKey)) requestIntentBySeller.set(sellerKey, new Map());
     const sellerIntent = requestIntentBySeller.get(sellerKey);
-    const previous = sellerIntent.get(itemKey) || 0;
-    sellerIntent.set(itemKey, aggregateMarketplaceQuantityUnits(previous, intentQuantity.quantity_units, 6));
+    const previous = sellerIntent.get(itemKey);
+    if (previous && (previous.expected_price_minor !== expectedPriceMinor
+      || previous.expected_currency !== expectedCurrency)) {
+      throw Object.assign(new Error('Duplicate Marketplace lines must agree on their displayed price and currency'), {
+        statusCode: 409, code: 'MARKETPLACE_LINE_EXPECTATION_CONFLICT',
+      });
+    }
+    const previousUnits = previous?.quantity_units || 0;
+    sellerIntent.set(itemKey, {
+      quantity_units: aggregateMarketplaceQuantityUnits(previousUnits, intentQuantity.quantity_units, 6),
+      expected_price_minor: expectedPriceMinor,
+      expected_currency: expectedCurrency,
+    });
   }
   const requestIntentItems = [];
   for (const [sellerId, sellerLines] of requestIntentBySeller) {
-    for (const [itemId, units] of sellerLines) {
-      requestIntentItems.push({
+    for (const [itemId, intent] of sellerLines) {
+      const intentItem = {
         seller_id: sellerId,
         item_id: itemId,
-        qty: marketplaceQuantityNumber(units, 6),
-      });
+        qty: marketplaceQuantityNumber(intent.quantity_units, 6),
+      };
+      if (intent.expected_price_minor !== null) intentItem.expected_price_minor = intent.expected_price_minor;
+      if (intent.expected_currency !== null) intentItem.expected_currency = intent.expected_currency;
+      requestIntentItems.push(intentItem);
     }
   }
   requestIntentItems.sort((a, b) => `${a.seller_id}:${a.item_id}`.localeCompare(`${b.seller_id}:${b.item_id}`));
@@ -14826,10 +14857,13 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
     const quantityUnits = previous
       ? aggregateMarketplaceQuantityUnits(previous.quantity_units, quantity.quantity_units, quantity.quantity_precision)
       : quantity.quantity_units;
+    const expectedIntent = requestIntentBySeller.get(sellerKey)?.get(itemKey);
     sellerLines.set(itemKey, {
       ...quantity,
       quantity_units: quantityUnits,
       qty: marketplaceQuantityNumber(quantityUnits, quantity.quantity_precision),
+      expected_price_minor: expectedIntent?.expected_price_minor ?? null,
+      expected_currency: expectedIntent?.expected_currency ?? null,
     });
   }
   for (const [sellerId, sellerLines] of bySeller) {
@@ -14931,7 +14965,7 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
 
       const sellerItems = [];
       let subtotal = 0;
-      const sellerCurrency = normaliseCurrency(tenant.branding_json ? parseJSON(tenant.branding_json, {})?.currency : null, 'ETB');
+      const sellerCurrency = tenantCurrency(sellerId);
 
       let serviceDeliveryRequest = null;
       for (const [itemId, quantityLine] of sellerLines) {
@@ -14939,6 +14973,18 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
         const row = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(sellerId, itemId);
         if (!row) throw Object.assign(new Error(`Item no longer listed: ${itemId}`), { statusCode: 409 });
         const product = productFromRow(row);
+        if (quantityLine.expected_price_minor !== null
+          && Number(row.price_minor) !== quantityLine.expected_price_minor) {
+          throw Object.assign(new Error('Marketplace listing price changed. Refresh the listing and review the new total.'), {
+            statusCode: 409, code: 'MARKETPLACE_PRICE_CHANGED',
+          });
+        }
+        if (quantityLine.expected_currency !== null
+          && quantityLine.expected_currency !== sellerCurrency) {
+          throw Object.assign(new Error('Marketplace seller currency changed. Refresh the listing and review the new total.'), {
+            statusCode: 409, code: 'MARKETPLACE_CURRENCY_CHANGED',
+          });
+        }
         const currentQuantity = normalizeMarketplaceQuantity(quantityLine.qty, product);
         if (currentQuantity.quantity_units !== quantityLine.quantity_units
           || currentQuantity.quantity_precision !== quantityLine.quantity_precision

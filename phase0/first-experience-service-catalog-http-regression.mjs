@@ -2621,10 +2621,108 @@ try {
     // Duplicate lines must aggregate in exact scaled units before stock and
     // money calculations; 0.125 kg + 0.375 kg = 0.500 kg.
     items: [
-      { seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.125' },
-      { seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.375' },
+      { seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.125', price: 5000, currency: 'ETB' },
+      { seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.375', price: 5000, currency: 'ETB' },
     ],
   };
+
+  const stalePriceResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-stale-price-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-stale-price-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, price: 4999 })),
+    }),
+  });
+  assert.equal(stalePriceResponse.status, 409, 'stale displayed price must be rejected before order creation');
+  assert.equal((await stalePriceResponse.json()).error?.code, 'MARKETPLACE_PRICE_CHANGED');
+
+  const staleCurrencyResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-stale-currency-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-stale-currency-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, currency: 'KES' })),
+    }),
+  });
+  assert.equal(staleCurrencyResponse.status, 409, 'stale displayed currency must be rejected before order creation');
+  assert.equal((await staleCurrencyResponse.json()).error?.code, 'MARKETPLACE_CURRENCY_CHANGED');
+
+  const conflictingDuplicatePriceResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-conflicting-price-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-conflicting-price-buyer-http',
+      items: [
+        { ...fractionalMarketplaceRequest.items[0] },
+        { ...fractionalMarketplaceRequest.items[1], price: 4999 },
+      ],
+    }),
+  });
+  assert.equal(conflictingDuplicatePriceResponse.status, 409);
+  assert.equal((await conflictingDuplicatePriceResponse.json()).error?.code, 'MARKETPLACE_LINE_EXPECTATION_CONFLICT');
+
+  const invalidExpectedPriceResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-invalid-price-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-invalid-price-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, price: true })),
+    }),
+  });
+  assert.equal(invalidExpectedPriceResponse.status, 400);
+  assert.equal((await invalidExpectedPriceResponse.json()).error?.code, 'MARKETPLACE_PRICE_EXPECTATION_INVALID');
+
+  const invalidExpectedCurrencyResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-invalid-currency-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-invalid-currency-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, currency: '123' })),
+    }),
+  });
+  assert.equal(invalidExpectedCurrencyResponse.status, 400);
+  assert.equal((await invalidExpectedCurrencyResponse.json()).error?.code, 'MARKETPLACE_CURRENCY_EXPECTATION_INVALID');
+
+  const invalidExpectedCurrencyTypeResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-invalid-currency-type-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-invalid-currency-type-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, currency: ['ETB'] })),
+    }),
+  });
+  assert.equal(invalidExpectedCurrencyTypeResponse.status, 400);
+  assert.equal((await invalidExpectedCurrencyTypeResponse.json()).error?.code, 'MARKETPLACE_CURRENCY_EXPECTATION_INVALID');
+
+  const staleCheckoutDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const balance = staleCheckoutDb.prepare(
+      'SELECT COALESCE(SUM(quantity), 0) AS quantity FROM inventory_movements WHERE organization_id = ? AND location_id = ? AND product_id = ?'
+    ).get(String(session.organizationId), String(defaultLocationId), 'soap-http');
+    assert.equal(Number(balance.quantity), 6, 'stale price/currency and conflicting duplicate lines must not move stock');
+    for (const buyer of [
+      'fractional-stale-price-buyer-http',
+      'fractional-stale-currency-buyer-http',
+      'fractional-conflicting-price-buyer-http',
+      'fractional-invalid-price-buyer-http',
+      'fractional-invalid-currency-buyer-http',
+      'fractional-invalid-currency-type-buyer-http',
+    ]) {
+      assert.equal(staleCheckoutDb.prepare(
+        'SELECT COUNT(*) AS n FROM marketplace_orders WHERE buyer_identity = ?'
+      ).get(buyer).n, 0, 'rejected commercial expectation must not create an order');
+    }
+  } finally {
+    staleCheckoutDb.close();
+  }
+
   const fractionalMarketplaceHeaders = {
     'Content-Type': 'application/json',
     'Idempotency-Key': 'fractional-marketplace-checkout-http-1',
@@ -2714,22 +2812,21 @@ try {
   );
   assert.equal((await store.getCatalog(tenant.chatId)).products.find(product => product.id === 'soap-http').unit, 'kg');
 
-  // Simulate a legacy/manual metadata drift outside the Catalog write boundary.
+  // Simulate legacy/manual metadata drift outside the Catalog write boundary.
   // An exact retry must replay the original result before consulting mutable
-  // Catalog metadata; cancellation must still use the accepted reservation.
+  // Catalog quantity/price data; cancellation still uses the accepted snapshot.
   const metadataDriftDb = new DatabaseSync(dbPath);
   try {
     const row = metadataDriftDb.prepare(
       'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
     ).get(String(tenant.chatId), 'soap-http');
     const product = JSON.parse(row.product_json);
-    // Keep the unit stable; a lower precision is enough to prove that the
-    // accepted reservation snapshot controls cancellation after out-of-band
-    // Catalog metadata drift.
+    // Keep the unit stable; a lower precision and changed price prove that the
+    // successful idempotency replay preserves the original accepted amount.
     product.quantity_precision = 2;
     metadataDriftDb.prepare(
-      'UPDATE catalog_products SET product_json = ? WHERE chat_id = ? AND product_id = ?'
-    ).run(JSON.stringify(product), String(tenant.chatId), 'soap-http');
+      'UPDATE catalog_products SET product_json = ?, price_minor = ? WHERE chat_id = ? AND product_id = ?'
+    ).run(JSON.stringify(product), 6000, String(tenant.chatId), 'soap-http');
   } finally {
     metadataDriftDb.close();
   }
@@ -2740,7 +2837,10 @@ try {
   });
   assert.equal(fractionalReplayResponse.status, 200,
     'fractional idempotency replay must not be blocked by later Catalog unit/precision changes');
-  assert.equal((await fractionalReplayResponse.json()).marketplace_order_id, fractionalCommittedBody.marketplace_order_id);
+  const fractionalReplayBody = await fractionalReplayResponse.json();
+  assert.equal(fractionalReplayBody.marketplace_order_id, fractionalCommittedBody.marketplace_order_id);
+  assert.equal(fractionalOrder.items[0].total, 2500,
+    'successful idempotency replay must retain the original accepted price after Catalog price drift');
 
   await store.updateMarketplaceOrderStatus(tenant.chatId, fractionalOrder.id, 'cancelled');
   const fractionalCancellationDb = new DatabaseSync(dbPath, { readOnly: true });
