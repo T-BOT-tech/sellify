@@ -9383,9 +9383,13 @@ export async function saveCatalog(chatId, incomingProducts) {
       const nextType = product.item_type === 'service' ? 'service' : 'product';
       const previousUnit = typeof previousPayload.unit === 'string' ? previousPayload.unit.trim().slice(0, 40) : '';
       const previousPrecision = Number(previousPayload.quantity_precision ?? previousPayload.quantityPrecision ?? 0);
-      const quantityContractChanged = previousUnit !== (product.unit || '')
-        || previousPrecision !== product.quantity_precision;
-      if (quantityContractChanged) {
+      // A precision increase is backward-compatible: prior quantities
+      // remain exactly representable at the finer scale. Unit changes and
+      // precision reductions would reinterpret historical quantities, so they
+      // are locked once commercial or inventory history exists.
+      const quantityContractWouldReinterpretHistory = previousUnit !== (product.unit || '')
+        || product.quantity_precision < previousPrecision;
+      if (quantityContractWouldReinterpretHistory) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
         const hasInventoryHistory = tenant?.organization_id && db.prepare(
           'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? LIMIT 1'
@@ -9397,7 +9401,7 @@ export async function saveCatalog(chatId, incomingProducts) {
           );
         });
         if (hasInventoryHistory || hasOrderHistory) {
-          throw Object.assign(new Error('Catalog quantity unit and precision cannot change after order or physical inventory history exists'), {
+          throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease after order or physical inventory history exists'), {
             statusCode: 409, code: 'CATALOG_QUANTITY_CONTRACT_LOCKED',
           });
         }
