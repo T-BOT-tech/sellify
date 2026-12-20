@@ -67,6 +67,26 @@ assert.equal(formatMarketplaceCartEntryQuantity(whole), '2');
 assert.equal(marketplaceCartEntryIsFractional(whole), false);
 assert.equal(marketplaceCartEntryStepperUnits(whole), 1);
 
+const delivery = {
+  listing_id: 'parcel-service',
+  item_type: 'service',
+  service_profile: 'B2C_DELIVERY',
+  price: 2500,
+  currency: 'ETB',
+  unit: 'shipment',
+  quantity_precision: 2,
+};
+const oneDelivery = parseMarketplaceCartQuantity('1', delivery);
+assert.equal(formatMarketplaceCartEntryQuantity(oneDelivery), '1');
+assert.equal(marketplaceCartEntryStepperUnits(delivery), 100,
+  'delivery service cart control must step by exactly one');
+assert.throws(() => parseMarketplaceCartQuantity('0.5', delivery),
+  /quantity must be exactly one/,
+  'delivery services must not allow fractional quantity');
+assert.throws(() => parseMarketplaceCartQuantity('2', delivery),
+  /quantity must be exactly one/,
+  'delivery services must not allow multiple units');
+
 for (const invalid of ['0', '-1', '1.2345', '1e-2', 'NaN']) {
   assert.throws(() => parseMarketplaceCartQuantity(invalid, kg),
     /positive|decimal|precision/i, 'invalid UI quantity must fail closed: ' + invalid);
@@ -102,6 +122,8 @@ assert.match(listingsSource, /const unitChanged = Boolean\(inCart\)/,
   'unit drift must be visible before checkout');
 assert.match(listingsSource, /const precisionChanged = Boolean\(inCart\)/,
   'precision drift must be visible before checkout');
+assert.match(listingsSource, /quantityContract\.singleUnitOnly/,
+  'B2C/P2P delivery services must render a fixed one-unit buyer selection');
 assert.match(windowBridgeSource, /updateMarketCartQuantity/,
   'the decimal input handler must be exposed to the PWA inline event bridge');
 
