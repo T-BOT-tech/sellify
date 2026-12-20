@@ -26,6 +26,30 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preflight Gemini API key and model without generation
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GEMINI_API_KEY:-}" ]]; then
+            echo "::error::GEMINI_API_KEY is not configured."
+            exit 1
+          fi
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+            --request POST \
+            "https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:countTokens" \
+            --header "x-goog-api-key: ${GEMINI_API_KEY}" \
+            --header 'Content-Type: application/json' \
+            --data '{"contents":[{"parts":[{"text":"Sellify Gemini API preflight"}]}]}')"
+          if [[ "$status" != "200" ]] || ! jq -e '.totalTokens > 0' "$response_file" >/dev/null; then
+            echo "::error::Gemini countTokens preflight failed (HTTP ${status}). Generation was not attempted."
+            exit 1
+          fi
+          echo "Gemini API key accepted and model ${GEMINI_MODEL} recognized by countTokens. No generation request was made."
       - name: Run read-only Gemini assistant
         id: gemini
         uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489
