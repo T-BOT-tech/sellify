@@ -153,7 +153,7 @@ export function renderMarketplace() {
     const quantityContract = marketplaceQuantityContract(item);
     const cartUnit = inCart ? inCart.unit : quantityContract.unit;
     const previousQuantityContract = inCart
-      ? marketplaceQuantityContract(inCart.listing, { strict: true })
+      ? marketplaceQuantityContract(inCart, { strict: true })
       : null;
     const unitChanged = Boolean(inCart) && (inCart.unit ?? null) !== (quantityContract.unit ?? null);
     const precisionChanged = Boolean(inCart)
