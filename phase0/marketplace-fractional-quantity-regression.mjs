@@ -46,7 +46,7 @@ assert.match(storeSource, /quantity_units:\s*quantityLine\.quantity_units/);
 assert.match(storeSource, /quantity_precision:\s*quantityLine\.quantity_precision/);
 assert.match(storeSource, /marketplaceStockQuantityUnits/);
 assert.match(storeSource, /items: requestIntentItems/);
-assert.match(storeSource, /requestIntentItems before reading mutable Catalog/);
+assert.match(storeSource, /Hash the buyer's normalized decimal intent before reading mutable Catalog/);
 assert.match(storeSource, /if \(idempotencyKey\) \{/,
   'idempotency replay must be checked before Catalog quantity resolution');
 assert.match(storeSource, /quantity_units,\s*quantity_precision,\s*unit,\s*status/);
