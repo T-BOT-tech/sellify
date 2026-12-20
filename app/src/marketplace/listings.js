@@ -152,11 +152,16 @@ export function renderMarketplace() {
     const qty = inCart ? formatMarketplaceCartEntryQuantity(inCart) : '0';
     const quantityContract = marketplaceQuantityContract(item);
     const cartUnit = inCart ? inCart.unit : quantityContract.unit;
+    const previousQuantityContract = inCart
+      ? marketplaceQuantityContract(inCart.listing, { strict: true })
+      : null;
     const unitChanged = Boolean(inCart) && (inCart.unit ?? null) !== (quantityContract.unit ?? null);
     const precisionChanged = Boolean(inCart)
       && Number(inCart.quantity_precision ?? 0) !== quantityContract.precision;
+    const deliveryRuleChanged = Boolean(inCart)
+      && previousQuantityContract.singleUnitOnly !== quantityContract.singleUnitOnly;
     const step = quantityContract.inputStep;
-    const displayedQty = quantityContract.singleUnitOnly ? '1' : qty;
+    const displayedQty = quantityContract.singleUnitOnly && !inCart ? '1' : qty;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
     const vCode = item.vendor_code || item.seller_id;
@@ -201,7 +206,11 @@ export function renderMarketplace() {
         </div>
         ${unitChanged
           ? '<small class="market-quantity-warning">Listing unit changed. Set quantity to 0, then add it again.</small>'
-          : (precisionChanged ? '<small class="market-quantity-warning">Quantity precision changed. Adjust the quantity to the new step or remove and re-add it.</small>' : '')}
+          : (deliveryRuleChanged && quantityContract.singleUnitOnly
+            ? '<small class="market-quantity-warning">This delivery service now requires exactly one unit. Remove it and add it again.</small>'
+            : (precisionChanged
+              ? '<small class="market-quantity-warning">Quantity precision changed. Adjust the quantity to the new step or remove and re-add it.</small>'
+              : (deliveryRuleChanged ? '<small class="market-quantity-warning">Delivery quantity rules changed. Review the cart selection.</small>' : '')))}
       </div>
     `;
   }).join('');
