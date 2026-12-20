@@ -61,6 +61,9 @@ export function marketplaceCartEntryContract(entry) {
   return marketplaceQuantityContract({
     unit: entry?.unit ?? entry?.listing?.unit,
     quantity_precision: entry?.quantity_precision ?? entry?.listing?.quantity_precision,
+    item_type: entry?.listing?.item_type,
+    service_profile: entry?.listing?.service_profile,
+    serviceProfile: entry?.listing?.serviceProfile,
   }, { strict: true });
 }
 
