@@ -2618,7 +2618,12 @@ try {
   const fractionalMarketplaceRequest = {
     buyer_id: 'fractional-marketplace-buyer-http',
     customer_name: 'Fractional Marketplace Buyer',
-    items: [{ seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.500' }],
+    // Duplicate lines must aggregate in exact scaled units before stock and
+    // money calculations; 0.125 kg + 0.375 kg = 0.500 kg.
+    items: [
+      { seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.125' },
+      { seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.375' },
+    ],
   };
   const fractionalMarketplaceHeaders = {
     'Content-Type': 'application/json',
@@ -2670,6 +2675,29 @@ try {
     assert.equal(Number(balance.quantity), 5.5, 'fractional checkout must deduct exactly 0.5 kg from 6 kg');
   } finally {
     fractionalDb.close();
+  }
+
+  const insufficientStockResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-insufficient-stock-http-1' },
+    body: JSON.stringify({
+      buyer_id: 'fractional-insufficient-stock-buyer-http',
+      items: [{ seller_id: tenant.chatId, item_id: 'soap-http', qty: '6.000' }],
+    }),
+  });
+  assert.equal(insufficientStockResponse.status, 409, 'fractional checkout must reject stock oversell');
+  assert.equal((await insufficientStockResponse.json()).error?.code, 'MARKETPLACE_STOCK_INSUFFICIENT');
+  const insufficientStockDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const balance = insufficientStockDb.prepare(
+      'SELECT COALESCE(SUM(quantity), 0) AS quantity FROM inventory_movements WHERE organization_id = ? AND location_id = ? AND product_id = ?'
+    ).get(String(session.organizationId), String(defaultLocationId), 'soap-http');
+    assert.equal(Number(balance.quantity), 5.5, 'rejected fractional checkout must not move inventory');
+    assert.equal(insufficientStockDb.prepare(
+      'SELECT COUNT(*) AS n FROM marketplace_orders WHERE buyer_identity = ?'
+    ).get('fractional-insufficient-stock-buyer-http').n, 0, 'rejected stock checkout must not create an order');
+  } finally {
+    insufficientStockDb.close();
   }
 
   // Catalog quantity semantics are part of the accepted commercial and
