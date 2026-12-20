@@ -64,8 +64,9 @@ export function marketplaceCartEntryContract(entry) {
     unit: entry?.unit ?? entry?.listing?.unit,
     quantity_precision: entry?.quantity_precision ?? entry?.listing?.quantity_precision,
     item_type: entry?.item_type ?? entry?.listing?.item_type,
-    service_profile: entry?.service_profile ?? entry?.listing?.service_profile,
-    serviceProfile: entry?.service_profile ?? entry?.listing?.serviceProfile,
+    service_profile: entry && Object.prototype.hasOwnProperty.call(entry, 'service_profile')
+      ? entry.service_profile
+      : (entry?.listing?.service_profile ?? entry?.listing?.serviceProfile),
   }, { strict: true });
 }
 
