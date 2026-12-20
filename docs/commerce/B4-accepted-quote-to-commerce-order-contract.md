@@ -1,8 +1,8 @@
 # B4 — Accepted B2B Quote to Canonical Commerce Order
 
-Status: implementation rebased onto `main`; CI rerun required on rebased head before merge; not deployed  
-Branch: `feat/b2b-quote-to-commerce-order-20261210`  
-Base: `main` after PR #365 merge (`63870607aa0d18c73be7a57e77455af720690463`)
+Status: integrated on `main`; current-main regression coverage verified; deployment/production operation not certified  
+Integrated implementation: PR #369/#370 lineage; canonical conversion migration: 94  
+Verification baseline: `7570ffb4ae15617702ecc8d46ddec513a620c9ec` (main snapshot audited 2026-12-21)
 
 ## Scope
 
@@ -56,12 +56,12 @@ Create a seller-side canonical Commerce Order from an already accepted B2B Quote
 
 ## Implementation sequence
 
-1. **Completed:** migration 92 adds conversion idempotency and one-to-one Quote uniqueness without rewriting historical migrations.
+1. **Completed on main:** migration 94 adds conversion idempotency and one-to-one Quote uniqueness without rewriting historical migrations.
 2. **Completed:** store-layer conversion uses immutable Quote snapshots and existing canonical Order/payment linkage.
 3. **Completed:** authenticated POST conversion route uses the existing `b2b:quotes:manage` permission.
 4. **Completed:** Quotes workspace action is limited to ACCEPTED Quotes, collects explicit evidence, and displays the resulting seller Order.
 5. **Completed:** store and real HTTP regressions cover concurrency, replay/conflict, authorization, tenant isolation, rollback, and canonical Orders projection.
-6. **Completed on original stacked head; rerun pending after rebase:** targeted tests, full Sellify CI, and related security/authorization workflows passed on the original head. The rebased mainline head must pass the same gates before merge.
+6. **Integrated and current-main CI verified:** the baseline workflow executes the B4 accepted-Quote-to-seller-Order regression; current main's baseline run passed. This is source/CI evidence, not deployment or production certification.
 
 ## Implementation notes
 
@@ -69,4 +69,4 @@ Create a seller-side canonical Commerce Order from an already accepted B2B Quote
 - `createOrderFromAcceptedQuote` uses `BEGIN IMMEDIATE`, copies Quote line snapshots into the seller Order projection, creates the canonical UNPAID payment shell, records conversion lineage, and writes the conversion audit event in the same transaction. It uses a collision-resistant local Order key and verifies the inserted canonical Order row before creating dependent records; this guards against the shared legacy `INSERT OR IGNORE` helper silently skipping an Order.
 - The authenticated endpoint is `POST /tenants/:chatId/b2b/quotes/:quoteId/convert`; the idempotency key is accepted through the `Idempotency-Key` header.
 - The Quotes workspace exposes conversion only for ACCEPTED Quotes and collects an operator-recorded customer acceptance reference. The reference is not independently verified by this feature. Client-side pricing snapshot/cache correctness is handled separately in PR #368; it is not part of this conversion transaction.
-- The B4 regression covers Quote snapshot preservation after Catalog changes, exact fractional quantity fields, idempotency conflict/replay, concurrent retry convergence, unpaid payment linkage, inventory movement non-mutation, PO coexistence, audit-failure rollback, real HTTP route execution, authorization denial, tenant isolation, and Orders projection visibility. The B4 regression and full Sellify CI passed on head `c2a4a6014c1330a72c825971d7f3d8abab378eaf`.
+- The B4 regression covers Quote snapshot preservation after Catalog changes, exact fractional quantity fields, idempotency conflict/replay, concurrent retry convergence, unpaid payment linkage, inventory movement non-mutation, PO coexistence, audit-failure rollback, real HTTP route execution, authorization denial, tenant isolation, and Orders projection visibility. The B4 regression is part of the current main baseline and passed in the exact-main verification run recorded in the current-main audit.
