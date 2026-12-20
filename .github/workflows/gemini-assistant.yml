@@ -116,7 +116,7 @@ jobs:
             const repo = context.repo.repo;
             const issueNumber = Number(process.env.ISSUE_NUMBER);
             const request = process.env.REQUEST_BODY || '';
-            const match = request.match(/@gemini-cli\\s+\\/execute\\s+(https:\\/\\/github\\.com\\/[^#\\s]+#issuecomment-(\\d+))/i);
+            const match = request.match(/@gemini-cli\s+\/execute\s+(https:\/\/github\.com\/[^#\s]+#issuecomment-(\d+))/i);
 
             if (!match) {
               core.setFailed('Provide the exact URL of the assistant plan comment after /execute.');
