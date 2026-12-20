@@ -110,8 +110,7 @@ jobs:
                   "read_many_files",
                   "list_directory",
                   "glob",
-                  "grep_search",
-                  "update_topic"
+                  "grep_search"
                 ]
               }
             }
