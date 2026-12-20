@@ -2710,7 +2710,7 @@ try {
   await assert.rejects(
     () => store.saveCatalog(tenant.chatId, changedQuantityCatalog),
     error => error?.code === 'CATALOG_QUANTITY_CONTRACT_LOCKED',
-    'Catalog unit/precision changes must be blocked after inventory/order history',
+    'Catalog unit/precision changes must be blocked after physical inventory history',
   );
   assert.equal((await store.getCatalog(tenant.chatId)).products.find(product => product.id === 'soap-http').unit, 'kg');
 
