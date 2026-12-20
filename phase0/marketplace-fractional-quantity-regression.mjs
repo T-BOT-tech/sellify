@@ -32,7 +32,7 @@ assert.equal(marketplaceStockQuantityUnits(0.5, 3), 500);
 assert.equal(marketplaceStockQuantityUnits(0, 3), 0);
 
 assert.throws(() => normalizeMarketplaceQuantity('0.0001', kg), /precision/);
-assert.throws(() => normalizeMarketplaceQuantity('0', kg), /positive/);
+assert.throws(() => normalizeMarketplaceQuantity('0', kg), /greater than zero/);
 assert.throws(() => normalizeMarketplaceQuantity('-1', kg), /positive decimal/);
 assert.throws(() => normalizeMarketplaceQuantity('1.2', product('', 2)), /unit and precision/);
 assert.throws(() => normalizeMarketplaceQuantity('100001', product('each', 0)), /risk limit/);
