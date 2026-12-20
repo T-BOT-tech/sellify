@@ -1297,6 +1297,7 @@ async function handleCatalogGet(req, res, chatId) {
   const catalog = await getCatalog(chatId);
   sendJSON(res, 200, {
     products: catalog.products,
+    catalogVersion: catalog.catalogVersion,
     branding: tenant.branding || undefined,
     seller_name: tenant.sellerName || undefined,
   }, req);
@@ -1304,7 +1305,12 @@ async function handleCatalogGet(req, res, chatId) {
 
 async function handleCatalogPost(req, res, chatId) {
   const body = await readBody(req);
-  const incoming = Array.isArray(body.products) ? body.products : [];
+  if (!Array.isArray(body.products)) {
+    throw Object.assign(new Error('Catalog writes require an explicit products array; use an empty array only to intentionally retire every active item'), {
+      statusCode: 400, code: 'CATALOG_PRODUCTS_REQUIRED',
+    });
+  }
+  const incoming = body.products;
   if (incoming.length > 2000) {
     throw Object.assign(new Error('Catalog is too large (maximum 2000 products)'), { statusCode: 400 });
   }
@@ -1342,21 +1348,24 @@ async function handleCatalogPost(req, res, chatId) {
   const session = await requireSession(req, chatId);
   await requireOwnerRole(session);
 
+  const expectedCatalogVersion = Number.isInteger(body.catalogVersion) ? body.catalogVersion : null;
   let products;
   try {
-    products = await saveCatalog(chatId, incoming);
+    products = await saveCatalog(chatId, incoming, expectedCatalogVersion);
   } catch (error) {
-    if (error?.code === 'CATALOG_STOCK_CONFLICT') {
+    if (['CATALOG_STOCK_CONFLICT', 'CATALOG_VERSION_REQUIRED', 'CATALOG_VERSION_CONFLICT', 'CATALOG_PRODUCT_ID_RETIRED'].includes(error?.code)) {
       const latest = await getCatalog(chatId);
       return sendJSON(res, 409, {
         error: { message: error.message, status: 409, code: error.code },
         products: latest.products,
+        catalogVersion: latest.catalogVersion,
         branding: tenant.branding || undefined,
       }, req);
     }
     throw error;
   }
-  sendJSON(res, 200, { products, branding: tenant.branding || undefined }, req);
+  const latest = await getCatalog(chatId);
+  sendJSON(res, 200, { products, catalogVersion: latest.catalogVersion, branding: tenant.branding || undefined }, req);
 }
 
 async function handleTenantsList(req, res) {

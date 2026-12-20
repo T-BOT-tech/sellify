@@ -351,6 +351,14 @@ try {
   assert.equal(current.versions.find(version => version.versionNumber === 1).status, 'SUPERSEDED');
   assert.equal(current.versions.find(version => version.versionNumber === 2).status, 'PUBLISHED');
 
+  // Retiring a Catalog item preserves the identity/history row but makes
+  // every Offering version that depends on it stale for future publication.
+  await store.saveCatalog(tenant.chatId, revisedCatalog.filter(item => item.id !== 'coffee-beans'));
+  current = await store.getOffering(tenant.chatId, offeringId);
+  const retiredCatalogV2 = current.versions.find(version => version.versionNumber === 2);
+  assert.equal(retiredCatalogV2.catalogValidation.isFresh, false);
+  assert.ok(retiredCatalogV2.catalogValidation.reasonCodes.some(reason => reason.code === 'CATALOG_COMPONENT_NOT_FOUND'));
+
   const suspended = await fetch(baseUrl + pathFor(tenant.chatId) + '/' + encodeURIComponent(offeringId) + '/suspend', {
     method: 'POST', headers: managerHeaders,
     body: JSON.stringify({

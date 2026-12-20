@@ -595,7 +595,24 @@ assert.match(mainSource, /window\.addEventListener\('online', \(\) => \{ retryPe
 
 // Contract guards for the actual client methods: catalog POST sends the live
 // products array; order POST sends queued orders; both use tenant-session auth.
-assert.match(catalogSource, /body:\s*JSON\.stringify\(\{\s*products\s*\}\)/);
+assert.match(catalogSource, /body:\s*JSON\.stringify\(\{\s*products,\s*catalogVersion:\s*getCatalogVersion\(\)\s*\}\)/,
+  'Catalog writes must include the version of the canonical snapshot being edited');
+assert.match(productsCatalogSource, /catalogVersion,\s*updatedAt:\s*Date\.now\(\)/,
+  'offline pending snapshots must durably retain their Catalog version');
+assert.match(productsCatalogSource, /setCatalogVersion\(pending\.catalogVersion\)/,
+  'restored offline Catalog snapshots must restore their original version');
+assert.match(productsCatalogSource, /catalogVersionKey = chatId => `ledger_catalog_version_v1:/,
+  'each tenant must have a durable Catalog version independent of the pending-edit marker');
+assert.match(productsCatalogSource, /export async function restoreCatalogVersionForTenant\(chatId\)/,
+  'the last accepted Catalog version must be recoverable after an offline application restart');
+assert.match(mainSource, /restoreTenantStateForTenant\(config\.chatId\);[\s\S]*?restoreCatalogVersionForTenant\(config\.chatId\);[\s\S]*?restorePendingCatalogForTenant\(config\.chatId\)/,
+  'startup must restore the tenant Catalog version before restoring or syncing pending Catalog edits');
+assert.match(catalogSource, /persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\)[\s\S]*?markCatalogSynced\(\)/,
+  'server-confirmed Catalog versions must be durably stored before clearing the offline pending marker');
+assert.match(catalogSource, /CATALOG_VERSION_REQUIRED.*CATALOG_VERSION_CONFLICT.*CATALOG_PRODUCT_ID_RETIRED/,
+  'version and retired-ID conflicts must fail closed without clearing local pending work');
+assert.match(catalogSource, /Your local edits remain saved; reconcile before retrying/,
+  'version conflicts must explicitly preserve local edits for later reconciliation');
 assert.match(catalogSource, /\.\.\.p/);
 assert.match(catalogSource, /headers:\s*\{\s*'Content-Type':\s*'application\/json',\s*\.\.\.tenantAuthHeaders\(\)\s*\}/);
 assert.match(ordersSource, /body:\s*JSON\.stringify\(\{\s*orders:\s*queued\s*\}\)/);
@@ -693,19 +710,43 @@ assert.match(productsCatalogSource, /export async function markCatalogSynced\(\)
   'catalog dirty state must remain set unless clearing the durable tenant pending marker succeeds');
 assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?pending catalog snapshot; pending sync state was retained/,
   'catalog sync must not report success when durable pending-snapshot clearance fails');
-assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?setProducts\(previousProducts\);\s*return;/,
-  'background refresh must restore prior products when the pending snapshot cannot be durably cleared');
+assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?throw new Error\('Could not clear the pending catalog snapshot; pending sync state was retained\.'\);/,
+  'a failed pending-marker clearance must remain a failed sync and preserve the durable pending state');
 
-assert.match(catalogSource, /if \(isCatalogDirty\(\)\) return;/,
-  'background catalog pull must not replace locally dirty catalog state');
-assert.match(catalogSource, /if \(Array\.isArray\(data\.products\)\) \{[\s\S]*?setProducts\(sanitizeRemoteProducts\(data\.products\)\)/,
+assert.match(catalogSource, /isCatalogDirty[\s\S]*?openCatalogReconciliationForTenant\(config\.chatId\)/,
+  'startup must reopen a persisted Catalog conflict session instead of silently leaving dirty state unresolved');
+assert.match(catalogSource, /if \(Array\.isArray\(data\.products\)\) \{[\s\S]*?const remoteProducts = sanitizeRemoteProducts\(data\.products\);[\s\S]*?setProducts\(remoteProducts\)/,
   'remote catalog pull must apply an empty canonical catalog instead of retaining stale local products');
-assert.match(catalogSource, /const previousProducts = products;[\s\S]*?const remoteProducts = sanitizeRemoteProducts\(data\.products\);[\s\S]*?setProducts\(remoteProducts\);[\s\S]*?const saved = await saveJSONAsync\(STORAGE_KEYS\.products, remoteProducts\);[\s\S]*?if \(!saved\) \{[\s\S]*?setProducts\(previousProducts\);\s*return;[\s\S]*?\}[\s\S]*?if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?setProducts\(previousProducts\);\s*return;/,
-  'background catalog pull must durably persist the canonical response and clear its pending marker before replacing prior in-memory products');
-assert.match(catalogSource, /setProducts\(data\.products \? sanitizeRemoteProducts\(data\.products\) : products\);\s*const saved = await saveJSONAsync\(STORAGE_KEYS\.products, products\);\s*if \(!saved\) throw new Error\([\s\S]*?\);\s*if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?throw new Error\([\s\S]*?pending catalog snapshot; pending sync state was retained[\s\S]*?\}/,
-  'successful catalog sync must durably persist the server-confirmed catalog and clear the pending marker before reporting completion');
-assert.match(catalogSource, /if \(!saved\) \{\s*throw new Error\('Could not persist the refreshed catalog locally; pending sync state was retained\.'\);\s*\}\s*if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?pending sync state was retained/,
-  'stock-conflict refresh must not clear the pending marker if refreshed data or marker clearance cannot be persisted');
+assert.match(catalogSource, /const previousProducts = products;[\s\S]*?const remoteProducts = sanitizeRemoteProducts\(data\.products\);[\s\S]*?setProducts\(remoteProducts\);[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, remoteProducts\)/,
+  'background catalog pull must apply and durably persist the canonical remote snapshot');
+assert.match(catalogSource, /persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)[\s\S]*?persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)[\s\S]*?setCatalogVersion\(data\.catalogVersion\)[\s\S]*?markCatalogSynced\(\)/,
+  'background catalog pull must persist the tenant version and accepted base before clearing its pending marker');
+assert.match(productsCatalogSource, /value === null \|\| \(Number\.isInteger\(value\) && value >= 0\)/,
+  'tenant Catalog version storage must support clearing an absent prior version during rollback');
+assert.match(catalogSource, /async function restoreCatalogAcceptanceState\(tenantId, previousProducts, previousVersion, previousBase\)[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, previousProducts\)[\s\S]*?persistCatalogVersionForTenant\(tenantId, previousVersion\)[\s\S]*?restoreCatalogBaseSnapshotForTenant\(tenantId, previousBase\)[\s\S]*?setCatalogVersion\(previousVersion\)/,
+  'rollback must restore durable products, tenant version and accepted base together');
+assert.match(catalogSource, /const previousBase = await loadCatalogBaseSnapshotForTenant\(config\.chatId\);[\s\S]*?if \(!await persistCatalogVersionForTenant\(config\.chatId, data\.catalogVersion\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'background version persistence failure must restore the complete prior accepted state');
+assert.match(catalogSource, /if \(!await persistAcceptedCatalogBase\(config\.chatId, remoteProducts, data\.catalogVersion\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'background accepted-base persistence failure must restore the complete prior accepted state');
+assert.match(catalogSource, /if \(!await markCatalogSynced\(\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'failed background pending-marker clearance must restore products, version and base while retaining pending work');
+assert.match(catalogSource, /if \(!await saveJSONAsync\(STORAGE_KEYS\.products, products\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'failed server-confirmed snapshot persistence must restore the prior durable acceptance state');
+assert.match(catalogSource, /if \(!\(await markCatalogSynced\(\)\)\) \{[\s\S]*?restoreCatalogAcceptanceState\(config\.chatId, previousProducts, previousVersion, previousBase\)/,
+  'failed successful-sync marker clearance must restore the prior durable acceptance state');
+assert.match(catalogSource, /if \(res\.status === 409 && conflictCode === 'CATALOG_STOCK_CONFLICT'\) \{[\s\S]*?Your local edits remain saved; reconcile before retrying/,
+  'stock conflicts must preserve the complete local pending snapshot instead of overwriting unrelated offline edits');
+
+const reconciliationUiSource = await readFile(new URL('../app/src/products/catalog-reconciliation-ui.js', import.meta.url), 'utf8');
+assert.match(reconciliationUiSource, /const previousProducts = structuredClone\(products\);[\s\S]*?const previousVersion = getCatalogVersion\(\);/,
+  'Catalog resolution must snapshot the previous local products and version before applying choices');
+assert.match(reconciliationUiSource, /persistCatalogVersionForTenant\(tenantId, activeSession\.remoteVersion\)/,
+  'resolved Catalog must durably adopt the server version before remaining pending for sync');
+assert.match(reconciliationUiSource, /if \(!await markCatalogDirty\(\)\) \{[\s\S]*?setProducts\(previousProducts\);[\s\S]*?saveJSONAsync\(STORAGE_KEYS\.products, previousProducts\)/,
+  'failed pending-journal persistence must roll back the resolved Catalog instead of leaving divergent local state');
+assert.match(reconciliationUiSource, /if \(!await clearCatalogConflictSessionForTenant\(tenantId\)\) \{[\s\S]*?Resolved changes are saved locally and pending sync/,
+  'a failed conflict-session cleanup must not imply that a resolved Catalog was remotely accepted');
 
 // Both the Telegram order payload and the local queued checkout derive their
 // line-item type from the local catalog. This is presentation/transport

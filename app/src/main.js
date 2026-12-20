@@ -127,7 +127,7 @@ import {
 import {
   renderCatalog, startProductEdit, cancelProductEdit, saveProductEdit,
   renderProductFormSelects, toggleNewProdTag, onNewProdCategoryChange,
-  addProduct, removeProduct, restorePendingCatalogForTenant
+  addProduct, removeProduct, restorePendingCatalogForTenant, restoreCatalogVersionForTenant
 } from './products/catalog.js';
 import {
   setCashTendered, updateCartStickyBar, scrollToOrderSummary, onCashInput,
@@ -540,6 +540,7 @@ tenantAuthPromise.then(result => ledgerHydrationPromise.then(async () => {
     // Restore tenant-owned offline state only after IndexedDB hydration and
     // before any background synchronization can consume the shared device cache.
     await restoreTenantStateForTenant(config.chatId);
+    await restoreCatalogVersionForTenant(config.chatId);
     await restorePendingCatalogForTenant(config.chatId);
     return fetchRemoteCatalogAndBranding();
   }
