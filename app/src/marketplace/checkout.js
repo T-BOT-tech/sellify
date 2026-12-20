@@ -222,7 +222,16 @@ async function postMarketplaceCheckoutIntent(intent) {
     if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
       await clearPendingMarketplaceIntent();
     }
-    throw Object.assign(new Error(`Marketplace checkout responded ${response.status}`), { status: response.status });
+    let errorBody = null;
+    try {
+      errorBody = await response.json();
+    } catch {
+      // A non-JSON error still receives the stable HTTP fallback below.
+    }
+    const message = String(errorBody?.error?.message || errorBody?.message || '').trim()
+      || `Marketplace checkout responded ${response.status}`;
+    const code = errorBody?.error?.code || errorBody?.code || null;
+    throw Object.assign(new Error(message), { status: response.status, code });
   }
   const order = await response.json();
   await clearPendingMarketplaceIntent();
@@ -393,7 +402,11 @@ async function submitMarketplaceOrderOnce() {
   } catch (error) {
     console.warn('Marketplace checkout request did not complete:', error);
     if (Number(error?.status) >= 400 && Number(error?.status) < 500 && error.status !== 408 && error.status !== 429) {
-      showToast(`Checkout was rejected (HTTP ${error.status}). Review your cart and try again.`);
+      if (error.code === 'MARKETPLACE_PRICE_CHANGED' || error.code === 'MARKETPLACE_CURRENCY_CHANGED') {
+        showToast(`${error.message} Refresh the listing and review the updated total before retrying.`);
+      } else {
+        showToast(error.message || `Checkout was rejected (HTTP ${error.status}). Review your cart and try again.`);
+      }
       return;
     }
     showToast('Checkout outcome is pending. Your order is saved and will retry safely when online.');
