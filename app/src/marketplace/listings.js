@@ -19,6 +19,7 @@ import { loadJSON, saveJSON } from '../storage/json.js';
 import { sanitizeRemoteListings } from '../sync/catalog.js';
 import { t } from '../ui/i18n.js';
 import { marketplaceCart, updateMultiCartBar } from './cart.js';
+import { formatMarketplaceCartEntryQuantity, marketplaceQuantityContract } from './quantity.js';
 
 // Phase 4: seed/fallback prices below are in integer minor units (birr
 // cents), matching the convention every product/order price in the app
@@ -127,7 +128,12 @@ export function renderMarketplace() {
 
   container.innerHTML = filtered.map(item => {
     const inCart = marketplaceCart[item.listing_id];
-    const qty = inCart ? inCart.qty : 0;
+    const qty = inCart ? formatMarketplaceCartEntryQuantity(inCart) : '0';
+    const quantityContract = inCart
+      ? marketplaceQuantityContract(inCart, { strict: true })
+      : marketplaceQuantityContract(item);
+    const unit = inCart?.unit || quantityContract.unit;
+    const step = quantityContract.inputStep;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
     const vCode = item.vendor_code || item.seller_id;
@@ -145,13 +151,27 @@ export function renderMarketplace() {
           </div>
           <div style="font-family:var(--mono); font-weight:700; font-size:15px; color:var(--teal); text-align:right;">
             ${formatMoney(item.price)} ${escapeHtml(curr)}
+            ${unit ? `<small class="market-unit-price">per ${escapeHtml(unit)}</small>` : ''}
           </div>
         </div>
-        <div style="display:flex; justify-content:flex-end; align-items:center; border-top:1px dashed var(--line); padding-top:6px;">
+        <div class="market-quantity-row">
+          <label class="market-quantity-control">
+            <span>Quantity${unit ? ` (${escapeHtml(unit)})` : ''}</span>
+            <input
+              class="market-qty-input"
+              type="number"
+              inputmode="decimal"
+              min="0"
+              max="100000"
+              step="${step}"
+              value="${escapeAttr(qty)}"
+              aria-label="Quantity${unit ? ` in ${escapeAttr(unit)}` : ''}"
+              onchange="updateMarketCartQuantity('${escapeAttr(item.listing_id)}', this.value)"
+            >
+          </label>
           <div class="stepper">
-            <button type="button" onclick="updateMarketCartQty('${item.listing_id}', -1)">−</button>
-            <span class="qty">${qty}</span>
-            <button type="button" onclick="updateMarketCartQty('${item.listing_id}', 1)">+</button>
+            <button type="button" aria-label="Decrease quantity" onclick="updateMarketCartQty('${escapeAttr(item.listing_id)}', -1)">−</button>
+            <button type="button" aria-label="Increase quantity" onclick="updateMarketCartQty('${escapeAttr(item.listing_id)}', 1)">+</button>
           </div>
         </div>
       </div>
