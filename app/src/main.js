@@ -248,7 +248,7 @@ import {
 import {
   fetchMarketplaceListings, onMarketSearchInput, clearMarketSearch, setMarketCategory, renderMarketplace
 } from './marketplace/listings.js';
-import { updateMarketCartQty, updateMultiCartBar } from './marketplace/cart.js';
+import { updateMarketCartQty, updateMarketCartQuantity, updateMultiCartBar } from './marketplace/cart.js';
 import {
   openMarketCheckoutModal, closeMarketCheckoutModal, submitMarketplaceOrder,
   retryPendingMarketplaceCheckouts
@@ -279,7 +279,7 @@ export {
   createKitchenNode, updateKitchenNode, removeKitchenNode, updateKitchenTimer, setKitchenStatus,
   optimisticMarkServed, undoMarkServed, finalizeServed, setKitchenPriority, startKitchenTimer,
   stopKitchenTimer, fetchMarketplaceListings, onMarketSearchInput, clearMarketSearch,
-  setMarketCategory, renderMarketplace, updateMarketCartQty, updateMultiCartBar,
+  setMarketCategory, renderMarketplace, updateMarketCartQty, updateMarketCartQuantity, updateMultiCartBar,
   openMarketCheckoutModal, closeMarketCheckoutModal, submitMarketplaceOrder,
   retryPendingMarketplaceCheckouts
 };
