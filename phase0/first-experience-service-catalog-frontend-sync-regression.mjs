@@ -790,4 +790,37 @@ assert.equal(runtimeOrders[0].status, 'synced');
 assert.equal(runtimeOrders[0].server_order_id, 'canonical-order-1');
 assert.equal(persistedOrders.at(-1)[0].status, 'synced');
 
+// Marketplace listing metadata must carry canonical unit/precision while the
+// client trust boundary rejects malformed or unsupported cached precision.
+const marketplaceSanitizerSource = catalogSource.match(
+  /export function sanitizeRemoteListings\\(rawList\\) \\{[\\s\\S]*?\\n\\}/,
+)?.[0];
+assert.ok(marketplaceSanitizerSource, 'Marketplace listing sanitizer must remain independently testable');
+const marketplaceSanitizerContext = {
+  uid: () => 'generated-listing-id',
+  sanitizeId: raw => String(raw).replace(/[^a-zA-Z0-9_\\-.]/g, '').slice(0, 128) || 'generated-listing-id',
+};
+vm.runInNewContext(
+  marketplaceSanitizerSource.replace(/^export /, '') + '\\nglobalThis.__sanitizeRemoteListings = sanitizeRemoteListings;',
+  marketplaceSanitizerContext,
+);
+const sanitizedMarketplaceListings = marketplaceSanitizerContext.__sanitizeRemoteListings([
+  { listing_id: 'seller_kg', unit: ' kg ', quantity_precision: 3, price: 1000 },
+  { listing_id: 'seller_each', unit: '', quantity_precision: 0, price: 250 },
+  { listing_id: 'seller_bad_precision', unit: 'litre', quantity_precision: 7, price: 300 },
+  { listing_id: 'seller_missing_unit', quantity_precision: 2, price: 400 },
+  { listing_id: 'seller_legacy_precision', unit: 'm', quantityPrecision: '2', price: 500 },
+]);
+assert.equal(sanitizedMarketplaceListings[0].unit, 'kg');
+assert.equal(sanitizedMarketplaceListings[0].quantity_precision, 3);
+assert.equal(sanitizedMarketplaceListings[1].quantity_precision, 0);
+assert.equal(sanitizedMarketplaceListings[2].quantity_precision, 0,
+  'precision above the supported range must fail closed to whole units');
+assert.equal(sanitizedMarketplaceListings[3].quantity_precision, 0,
+  'fractional precision without a canonical unit must fail closed');
+assert.equal(sanitizedMarketplaceListings[4].quantity_precision, 2,
+  'older camelCase cache metadata remains readable');
+assert.match(tenantStoreSource, /unit: typeof product\\.unit === 'string'[\\s\\S]*?quantity_precision: Number\\.isInteger\\(product\\.quantity_precision\\)/,
+  'Marketplace discovery must project canonical unit and precision from the seller catalog');
+
 console.log('PASS: frontend sync contracts and actual queued-order response-loss recovery');
