@@ -332,7 +332,7 @@ try {
     { id: 'parcel-request-http', name: 'Request Parcel Delivery', price: 10000, currency: 'ETB', item_type: 'service',
       service_profile: 'P2P_DELIVERY', delivery_model: 'request', marketplace_listed: true },
     // Seed stock explicitly below so the catalog's legacy opening-balance migration cannot double-count it.
-    { id: 'soap-http', name: 'Soap', price: 5000, currency: 'ETB', stock: null, item_type: 'product', marketplace_listed: true },
+    { id: 'soap-http', name: 'Soap', price: 5000, currency: 'ETB', stock: null, unit: 'kg', quantity_precision: 3, item_type: 'product', marketplace_listed: true },
   ];
 
   const writeResponse = await fetch(baseUrl + '/catalog/' + encodeURIComponent(tenant.chatId), {
@@ -2610,6 +2610,126 @@ try {
     assert.equal(serviceReservation.n, 0, 'service line must not create a physical reservation');
   } finally {
     mixedVerificationDb.close();
+  }
+
+  // Fractional product checkout must carry exact scaled units through the
+  // immutable seller-order snapshot, physical movement, reservation and
+  // cancellation. The client cart is still gated separately.
+  const fractionalMarketplaceRequest = {
+    buyer_id: 'fractional-marketplace-buyer-http',
+    customer_name: 'Fractional Marketplace Buyer',
+    items: [{ seller_id: tenant.chatId, item_id: 'soap-http', qty: '0.500' }],
+  };
+  const fractionalMarketplaceHeaders = {
+    'Content-Type': 'application/json',
+    'Idempotency-Key': 'fractional-marketplace-checkout-http-1',
+  };
+  const fractionalCommittedResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: fractionalMarketplaceHeaders,
+    body: JSON.stringify(fractionalMarketplaceRequest),
+  });
+  assert.equal(fractionalCommittedResponse.status, 200, 'fractional Marketplace checkout should commit');
+  const fractionalCommittedBody = await fractionalCommittedResponse.json();
+  const fractionalOrder = (await store.getOrders(tenant.chatId)).find(order =>
+    order.marketplace_order_id === fractionalCommittedBody.marketplace_order_id);
+  assert.ok(fractionalOrder, 'fractional checkout should create the canonical seller order');
+  assert.equal(fractionalOrder.items[0].qty, 0.5);
+  assert.equal(fractionalOrder.items[0].quantity_units, 500);
+  assert.equal(fractionalOrder.items[0].quantity_precision, 3);
+  assert.equal(fractionalOrder.items[0].unit, 'kg');
+  assert.equal(fractionalOrder.items[0].total, 2500, 'fractional line money must use exact minor-unit rounding');
+
+  const fractionalDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const reservation = fractionalDb.prepare(
+      'SELECT quantity, quantity_units, quantity_precision, unit, status FROM marketplace_inventory_reservations WHERE seller_order_id = ? AND product_id = ?'
+    ).get(fractionalOrder.id, 'soap-http');
+    assert.ok(reservation, 'fractional physical product must create a reservation');
+    assert.equal(Number(reservation.quantity), 0.5);
+    assert.equal(reservation.quantity_units, 500);
+    assert.equal(reservation.quantity_precision, 3);
+    assert.equal(reservation.unit, 'kg');
+    assert.equal(reservation.status, 'consumed');
+    const saleMovement = fractionalDb.prepare(
+      "SELECT quantity, metadata_json FROM inventory_movements WHERE reference_type = 'marketplace_order' AND reference_id = ? AND movement_type = 'SALE'"
+    ).get(fractionalCommittedBody.marketplace_order_id);
+    assert.equal(Number(saleMovement.quantity), -0.5);
+    const saleMetadata = JSON.parse(saleMovement.metadata_json || '{}');
+    assert.equal(saleMetadata.quantity_units, 500);
+    assert.equal(saleMetadata.quantity_precision, 3);
+    assert.equal(saleMetadata.unit, 'kg');
+    const balance = fractionalDb.prepare(
+      'SELECT COALESCE(SUM(quantity), 0) AS quantity FROM inventory_movements WHERE organization_id = ? AND location_id = ? AND product_id = ?'
+    ).get(String(session.organizationId), String(defaultLocationId), 'soap-http');
+    assert.equal(Number(balance.quantity), 5.5, 'fractional checkout must deduct exactly 0.5 kg from 6 kg');
+  } finally {
+    fractionalDb.close();
+  }
+
+  // Simulate the seller changing Catalog metadata after the accepted order.
+  // An exact retry must replay the original result before consulting mutable
+  // Catalog metadata; cancellation must still use the accepted reservation.
+  const metadataDriftDb = new DatabaseSync(dbPath);
+  try {
+    const row = metadataDriftDb.prepare(
+      'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
+    ).get(String(tenant.chatId), 'soap-http');
+    const product = JSON.parse(row.product_json);
+    product.unit = 'each';
+    product.quantity_precision = 0;
+    metadataDriftDb.prepare(
+      'UPDATE catalog_products SET product_json = ? WHERE chat_id = ? AND product_id = ?'
+    ).run(JSON.stringify(product), String(tenant.chatId), 'soap-http');
+  } finally {
+    metadataDriftDb.close();
+  }
+  const fractionalReplayResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: fractionalMarketplaceHeaders,
+    body: JSON.stringify(fractionalMarketplaceRequest),
+  });
+  assert.equal(fractionalReplayResponse.status, 200,
+    'fractional idempotency replay must not be blocked by later Catalog unit/precision changes');
+  assert.equal((await fractionalReplayResponse.json()).marketplace_order_id, fractionalCommittedBody.marketplace_order_id);
+
+  await store.updateMarketplaceOrderStatus(tenant.chatId, fractionalOrder.id, 'cancelled');
+  const fractionalCancellationDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const reservation = fractionalCancellationDb.prepare(
+      'SELECT quantity_units, quantity_precision, unit, status FROM marketplace_inventory_reservations WHERE seller_order_id = ? AND product_id = ?'
+    ).get(fractionalOrder.id, 'soap-http');
+    assert.equal(reservation.status, 'released');
+    assert.equal(reservation.quantity_units, 500);
+    assert.equal(reservation.quantity_precision, 3);
+    assert.equal(reservation.unit, 'kg');
+    const returnMovement = fractionalCancellationDb.prepare(
+      "SELECT quantity, metadata_json FROM inventory_movements WHERE event_id = ?"
+    ).get(`marketplace-cancel:${fractionalCommittedBody.marketplace_order_id}:${tenant.chatId}:soap-http`);
+    assert.equal(Number(returnMovement.quantity), 0.5, 'cancellation must restore the exact accepted quantity');
+    const returnMetadata = JSON.parse(returnMovement.metadata_json || '{}');
+    assert.equal(returnMetadata.quantity_units, 500);
+    assert.equal(returnMetadata.quantity_precision, 3);
+    assert.equal(returnMetadata.unit, 'kg');
+    const balance = fractionalCancellationDb.prepare(
+      'SELECT COALESCE(SUM(quantity), 0) AS quantity FROM inventory_movements WHERE organization_id = ? AND location_id = ? AND product_id = ?'
+    ).get(String(session.organizationId), String(defaultLocationId), 'soap-http');
+    assert.equal(Number(balance.quantity), 6, 'cancellation must restore stock exactly once');
+    assert.equal(fractionalCancellationDb.prepare(
+      "SELECT COUNT(*) AS n FROM inventory_movements WHERE event_id = ?"
+    ).get(`marketplace-cancel:${fractionalCommittedBody.marketplace_order_id}:${tenant.chatId}:soap-http`).n, 1);
+  } finally {
+    fractionalCancellationDb.close();
+  }
+  await store.updateMarketplaceOrderStatus(tenant.chatId, fractionalOrder.id, 'cancelled');
+  const replayCancellationDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const balance = replayCancellationDb.prepare(
+      'SELECT COALESCE(SUM(quantity), 0) AS quantity FROM inventory_movements WHERE organization_id = ? AND location_id = ? AND product_id = ?'
+    ).get(String(session.organizationId), String(defaultLocationId), 'soap-http');
+    assert.equal(Number(balance.quantity), 6, 'repeated cancellation must not restore fractional stock twice');
+  } finally {
+    replayCancellationDb.close();
   }
 
   const order = {
