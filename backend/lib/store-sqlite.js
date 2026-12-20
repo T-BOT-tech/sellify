@@ -15271,10 +15271,11 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
         // never had a physical deduction, so they must not create a return
         // movement (which the canonical inventory authority correctly rejects).
         const currentProduct = productFromRow(productRow);
-        if (currentProduct.item_type === 'service') continue;
-        const currentPrecision = Number.isInteger(currentProduct.quantity_precision)
-          && currentProduct.quantity_precision >= 0 && currentProduct.quantity_precision <= 6
-          ? currentProduct.quantity_precision : quantityPrecision;
+        if (String(currentProduct.item_type ?? currentProduct.type ?? '').trim().toLowerCase() === 'service') continue;
+        const currentPrecisionValue = Number(currentProduct.quantity_precision ?? currentProduct.quantityPrecision ?? quantityPrecision);
+        const currentPrecision = Number.isInteger(currentPrecisionValue)
+          && currentPrecisionValue >= 0 && currentPrecisionValue <= 6
+          ? currentPrecisionValue : quantityPrecision;
         const stockPrecision = Math.max(quantityPrecision, currentPrecision);
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
         const defaultLocation = tenant?.organization_id
