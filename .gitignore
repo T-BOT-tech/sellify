@@ -54,3 +54,7 @@ phase0/RELEASE-MANIFEST.sha256
 
 # Perplexity audit generated evidence
 docs/perplexity-audit/generated/
+
+# Gemini CLI local settings and GitHub App credentials
+.gemini/
+gha-creds-*.json
