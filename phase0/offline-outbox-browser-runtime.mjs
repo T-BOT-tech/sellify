@@ -28,7 +28,7 @@ const server = http.createServer(async (req, res) => {
       'lib/security-context.js',
       'lib/tenant-isolation.js',
     ]);
-    const sharedModules = new Set(['vertical-pack-manifests.js', 'money.js']);
+    const sharedModules = new Set(['vertical-pack-manifests.js', 'money.js', 'quantity.js']);
     let filePath;
     if (pathname.startsWith('/app/src/')) {
       filePath = path.resolve(root, `.${pathname}`);
