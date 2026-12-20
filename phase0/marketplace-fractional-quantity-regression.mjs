@@ -57,7 +57,12 @@ assert.match(storeSource, /restoredUnits > BigInt\(Number\.MAX_SAFE_INTEGER\)/,
   'cancellation must reject unsafe restoration instead of clamping the stock projection');
 
 assert.match(storeSource, /items: requestIntentItems/);
-assert.match(storeSource, /Hash the buyer's normalized decimal intent before reading mutable Catalog/);
+assert.match(storeSource, /MARKETPLACE_PRICE_CHANGED/);
+assert.match(storeSource, /MARKETPLACE_CURRENCY_CHANGED/);
+assert.match(storeSource, /MARKETPLACE_LINE_EXPECTATION_CONFLICT/);
+assert.match(storeSource, /expected_price_minor/);
+assert.match(storeSource, /expected_currency/);
+assert.match(storeSource, /Hash the buyer's normalized decimal intent and optional displayed-price/);
 assert.match(storeSource, /if \(idempotencyKey\) \{/,
   'idempotency replay must be checked before Catalog quantity resolution');
 assert.match(storeSource, /quantity_units,\s*quantity_precision,\s*unit,\s*status/);
