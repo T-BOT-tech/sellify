@@ -35,6 +35,7 @@ assert.throws(() => normalizeMarketplaceQuantity('0.0001', kg), /precision/);
 assert.throws(() => normalizeMarketplaceQuantity('0', kg), /greater than zero/);
 assert.throws(() => normalizeMarketplaceQuantity('-1', kg), /positive decimal/);
 assert.throws(() => normalizeMarketplaceQuantity('1.2', product('', 2)), /unit and precision/);
+assert.throws(() => normalizeMarketplaceQuantity('0.5', product(123, 2)), /unit and precision/);
 assert.throws(() => normalizeMarketplaceQuantity('100001', product('each', 0)), /risk limit/);
 assert.throws(() => aggregateMarketplaceQuantityUnits(Number.MAX_SAFE_INTEGER, 1, 0), /risk limit/);
 assert.throws(() => marketplaceStockQuantityUnits(0.0001, 3), /precision/);
@@ -45,6 +46,8 @@ assert.match(storeSource, /normalizeMarketplaceQuantity/);
 assert.match(storeSource, /quantity_units:\s*quantityLine\.quantity_units/);
 assert.match(storeSource, /quantity_precision:\s*quantityLine\.quantity_precision/);
 assert.match(storeSource, /marketplaceStockQuantityUnits/);
+assert.match(storeSource, /const quantityUnit = typeof value\.unit === 'string'/,
+  'Catalog normalization must reject non-string quantity units');
 assert.match(storeSource, /CATALOG_QUANTITY_CONTRACT_LOCKED/);
 assert.match(storeSource, /GROUP BY location_id/,
   'Catalog quantity contract lock must assess each location independently');
