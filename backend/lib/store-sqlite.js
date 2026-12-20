@@ -14634,6 +14634,10 @@ export async function searchMarketplaceListings() {
       title: product.name,
       price: row.price_minor,
       currency: normaliseCurrency(row.currency || parseJSON(row.branding_json, {})?.currency, 'ETB'),
+      // Marketplace discovery exposes canonical catalog quantity metadata.
+      // It is presentation metadata only; checkout must re-resolve it server-side.
+      unit: typeof product.unit === 'string' && product.unit.trim() ? product.unit.trim() : null,
+      quantity_precision: Number.isInteger(product.quantity_precision) ? product.quantity_precision : 0,
       category: product.category || 'General',
       seller_name: row.seller_name || 'Community Stall',
       vendor_code: row.vendor_code || defaultVendorCode(row.chat_id),
