@@ -117,6 +117,12 @@ assert.match(checkoutSource, /contract\.precision > 0 \|\| Boolean\(contract\.un
   'even whole-number quantities with a physical unit must use the canonical API');
 assert.match(checkoutSource, /writePendingMarketplaceIntent\(intent\)/,
   'fractional API checkout must retain the existing durable idempotent intent queue');
+assert.match(checkoutSource, /errorBody\?\.error\?\.message/,
+  'API price/currency precondition errors must preserve their actionable server message');
+assert.match(checkoutSource, /MARKETPLACE_PRICE_CHANGED/);
+assert.match(checkoutSource, /MARKETPLACE_CURRENCY_CHANGED/);
+assert.match(checkoutSource, /Refresh the listing and review the updated total/,
+  'stale commercial snapshots must prompt buyer review rather than silent repricing');
 assert.match(checkoutSource, /String\(item\.qty\) === formatMarketplaceCartEntryQuantity\(entry\)/,
   'pending checkout recovery must compare exact canonical quantity text');
 assert.doesNotMatch(checkoutSource, /item\.qty\s*\*\s*item\.price|e\.qty\s*\*\s*e\.listing\.price/,
