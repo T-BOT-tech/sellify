@@ -1747,6 +1747,10 @@
     min-width: 34px;
     min-height: 36px;
   }
+  .market-quantity-row .stepper.single-unit button {
+    min-width: 54px;
+    padding-inline: 8px;
+  }
   @media (max-width: 360px) {
     .market-quantity-row { gap: 6px; }
     .market-quantity-control, .market-qty-input { width: 96px; min-width: 96px; }
