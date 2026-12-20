@@ -2672,7 +2672,21 @@ try {
     fractionalDb.close();
   }
 
-  // Simulate the seller changing Catalog metadata after the accepted order.
+  // Catalog quantity semantics are part of the accepted commercial and
+  // inventory identity. Once history exists, the seller cannot silently change
+  // kg/precision into each/whole units through the normal Catalog write path.
+  const currentCatalog = await store.getCatalog(tenant.chatId);
+  const changedQuantityCatalog = currentCatalog.products.map(product => product.id === 'soap-http'
+    ? { ...product, unit: 'each', quantity_precision: 0 }
+    : product);
+  await assert.rejects(
+    () => store.saveCatalog(tenant.chatId, changedQuantityCatalog),
+    error => error?.code === 'CATALOG_QUANTITY_CONTRACT_LOCKED',
+    'Catalog unit/precision changes must be blocked after inventory/order history',
+  );
+  assert.equal((await store.getCatalog(tenant.chatId)).products.find(product => product.id === 'soap-http').unit, 'kg');
+
+  // Simulate a legacy/manual metadata drift outside the Catalog write boundary.
   // An exact retry must replay the original result before consulting mutable
   // Catalog metadata; cancellation must still use the accepted reservation.
   const metadataDriftDb = new DatabaseSync(dbPath);
