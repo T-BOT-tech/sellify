@@ -20,6 +20,13 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { createOfferingStore } from './offerings-store.js';
 import { parseQuantityUnits, formatQuantityUnits, quantityUnitsToNumber, multiplyMinorByQuantityUnits } from './quantity.js';
+import {
+  normalizeMarketplaceQuantity,
+  aggregateMarketplaceQuantityUnits,
+  marketplaceStockQuantityUnits,
+  marketplaceQuantityNumber,
+  marketplaceQuantityLineTotal,
+} from './marketplace-quantity.js';
 import { evaluatePrice } from './pricing-evaluator.js';
 import { normalizeWorkingHours, normalizeAvailabilityExceptions, isIanaTimeZone } from './service-availability-contract.js';
 import { assessServiceResourceDeclaredWindow } from '../../app/src/verticals/services/service-window-assessment-contract.js';
@@ -4156,6 +4163,23 @@ if (!applied.includes(39)) {
 
 
 
+  // Migration 97: preserve exact scaled quantity snapshots for Marketplace
+  // reservations. Historical rows stay NULL; no prior unit/precision is guessed.
+  if (!applied.includes(97)) {
+    const reservationColumns = new Set(
+      db.prepare('PRAGMA table_info(marketplace_inventory_reservations)').all().map(column => column.name)
+    );
+    if (!reservationColumns.has('quantity_units')) {
+      db.exec('ALTER TABLE marketplace_inventory_reservations ADD COLUMN quantity_units INTEGER');
+    }
+    if (!reservationColumns.has('quantity_precision')) {
+      db.exec('ALTER TABLE marketplace_inventory_reservations ADD COLUMN quantity_precision INTEGER');
+    }
+    if (!reservationColumns.has('unit')) {
+      db.exec('ALTER TABLE marketplace_inventory_reservations ADD COLUMN unit TEXT');
+    }
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(97, nowIso());
+  }
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -14657,24 +14681,41 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
   for (const raw of items) {
     const sellerId = raw && raw.seller_id;
     const itemId = raw && raw.item_id;
-    const qty = Number(raw && raw.qty);
-    if (!sellerId || !itemId || !Number.isSafeInteger(qty) || qty <= 0) {
-      throw Object.assign(new Error('Invalid line item — each item needs seller_id, item_id, and a positive whole-number qty; fractional quantities are not supported'), {
-        statusCode: 400, code: 'MARKETPLACE_QUANTITY_INVALID',
+    if (!sellerId || !itemId) {
+      throw Object.assign(new Error('Invalid line item — each item needs seller_id and item_id'), {
+        statusCode: 400, code: 'MARKETPLACE_LINE_ITEM_INVALID',
       });
-    }
-    const wholeQty = qty;
-    if (wholeQty > 100000) {
-      throw Object.assign(new Error('Line item quantity exceeds marketplace risk limit'), { statusCode: 409, code: 'MARKETPLACE_RISK_LIMIT' });
     }
     const sellerKey = String(sellerId);
     const itemKey = String(itemId);
+    const catalogRow = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?')
+      .get(sellerKey, itemKey);
+    if (!catalogRow) {
+      throw Object.assign(new Error(`Item no longer listed: ${itemKey}`), { statusCode: 409, code: 'MARKETPLACE_ITEM_UNAVAILABLE' });
+    }
+    const product = productFromRow(catalogRow);
+    const quantity = normalizeMarketplaceQuantity(raw.qty, product);
     if (!bySeller.has(sellerKey)) bySeller.set(sellerKey, new Map());
     const sellerLines = bySeller.get(sellerKey);
-    sellerLines.set(itemKey, (sellerLines.get(itemKey) || 0) + wholeQty);
+    const previous = sellerLines.get(itemKey);
+    if (previous && (previous.quantity_precision !== quantity.quantity_precision || previous.unit !== quantity.unit)) {
+      throw Object.assign(new Error('Seller catalog quantity contract changed while normalizing checkout'), {
+        statusCode: 409, code: 'MARKETPLACE_QUANTITY_CONTRACT_CHANGED',
+      });
+    }
+    const quantityUnits = previous
+      ? aggregateMarketplaceQuantityUnits(previous.quantity_units, quantity.quantity_units, quantity.quantity_precision)
+      : quantity.quantity_units;
+    sellerLines.set(itemKey, {
+      ...quantity,
+      quantity_units: quantityUnits,
+      qty: marketplaceQuantityNumber(quantityUnits, quantity.quantity_precision),
+    });
   }
   for (const [sellerId, sellerLines] of bySeller) {
-    for (const [itemId, qty] of sellerLines) normalizedItems.push({ seller_id: sellerId, item_id: itemId, qty });
+    for (const [itemId, quantity] of sellerLines) {
+      normalizedItems.push({ seller_id: sellerId, item_id: itemId, ...quantity });
+    }
   }
   normalizedItems.sort((a, b) => `${a.seller_id}:${a.item_id}`.localeCompare(`${b.seller_id}:${b.item_id}`));
 
@@ -14801,10 +14842,19 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
       const sellerCurrency = normaliseCurrency(tenant.branding_json ? parseJSON(tenant.branding_json, {})?.currency : null, 'ETB');
 
       let serviceDeliveryRequest = null;
-      for (const [itemId, qty] of sellerLines) {
+      for (const [itemId, quantityLine] of sellerLines) {
+        const qty = quantityLine.qty;
         const row = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(sellerId, itemId);
         if (!row) throw Object.assign(new Error(`Item no longer listed: ${itemId}`), { statusCode: 409 });
         const product = productFromRow(row);
+        const currentQuantity = normalizeMarketplaceQuantity(quantityLine.qty, product);
+        if (currentQuantity.quantity_units !== quantityLine.quantity_units
+          || currentQuantity.quantity_precision !== quantityLine.quantity_precision
+          || currentQuantity.unit !== quantityLine.unit) {
+          throw Object.assign(new Error('Seller catalog quantity contract changed during checkout'), {
+            statusCode: 409, code: 'MARKETPLACE_QUANTITY_CONTRACT_CHANGED',
+          });
+        }
         if (!product.marketplace_listed) {
           throw Object.assign(new Error(`Item no longer listed: ${itemId}`), { statusCode: 409 });
         }
@@ -14855,12 +14905,14 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
             FROM inventory_movements
             WHERE organization_id = ? AND location_id = ? AND product_id = ?
           `).get(String(sellerOrg), String(defaultLocation.id), String(itemId))?.quantity || 0);
-          if (canonicalBalance < qty) {
-            throw Object.assign(new Error(`Not enough stock for "${product.name}" (${canonicalBalance} left)`), { statusCode: 409 });
+          const availableUnits = marketplaceStockQuantityUnits(canonicalBalance, quantityLine.quantity_precision);
+          if (availableUnits < quantityLine.quantity_units) {
+            throw Object.assign(new Error(`Not enough stock for "${product.name}" (${canonicalBalance} ${quantityLine.unit || 'units'} left)`), { statusCode: 409, code: 'MARKETPLACE_STOCK_INSUFFICIENT' });
           }
 
-          // inventory_movements is the physical stock authority. catalog_products.stock
-          // is retained only as a compatibility projection for older clients.
+          // inventory_movements remains the physical stock authority. The
+          // accepted quantity snapshot is scaled integer units; the ledger
+          // receives a numeric projection at the catalog's declared precision.
           const movementEventId = `marketplace-sale:${marketplaceOrderId}:${sellerId}:${itemId}`;
           appendInventoryMovementInTransaction(sellerId, String(tenant.organization_id), {
             productId: itemId,
@@ -14880,10 +14932,33 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
         }
 
         const price = row.price_minor;
-        const lineTotal = price * qty;
+        const lineTotal = marketplaceQuantityLineTotal(price, quantityLine.quantity_units, quantityLine.quantity_precision);
+        if (!Number.isSafeInteger(subtotal + lineTotal)) {
+          throw Object.assign(new Error('Marketplace seller subtotal exceeds supported money precision'), {
+            statusCode: 409, code: 'MARKETPLACE_TOTAL_OVERFLOW',
+          });
+        }
         subtotal += lineTotal;
-        totalsByCurrency.set(sellerCurrency, (totalsByCurrency.get(sellerCurrency) || 0) + lineTotal);
-        sellerItems.push({ item_id: product.id, item_type: product.item_type === 'service' ? 'service' : 'product', name: product.name, price, qty, total: lineTotal, currency: sellerCurrency, category: product.category });
+        const currencyTotal = (totalsByCurrency.get(sellerCurrency) || 0) + lineTotal;
+        if (!Number.isSafeInteger(currencyTotal)) {
+          throw Object.assign(new Error('Marketplace currency total exceeds supported money precision'), {
+            statusCode: 409, code: 'MARKETPLACE_TOTAL_OVERFLOW',
+          });
+        }
+        totalsByCurrency.set(sellerCurrency, currencyTotal);
+        sellerItems.push({
+          item_id: product.id,
+          item_type: product.item_type === 'service' ? 'service' : 'product',
+          name: product.name,
+          price,
+          qty,
+          quantity_units: quantityLine.quantity_units,
+          quantity_precision: quantityLine.quantity_precision,
+          unit: quantityLine.unit,
+          total: lineTotal,
+          currency: sellerCurrency,
+          category: product.category,
+        });
       }
 
       const orderId = `MPO_${marketplaceOrderId}_${sellerId}`;
@@ -14951,11 +15026,13 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
         if (item.item_type === 'service') continue;
         db.prepare(`
           INSERT INTO marketplace_inventory_reservations
-            (id, marketplace_order_id, seller_order_id, seller_id, product_id, quantity, status, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'consumed', ?, ?)
+            (id, marketplace_order_id, seller_order_id, seller_id, product_id, quantity,
+             quantity_units, quantity_precision, unit, status, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'consumed', ?, ?)
         `).run(
           crypto.randomUUID(), marketplaceOrderId, sellerOrderCanonicalId, sellerId,
-          String(item.item_id), Math.floor(Number(item.qty)), nowIso(), nowIso()
+          String(item.item_id), Number(item.qty), Number(item.quantity_units),
+          Number(item.quantity_precision), item.unit || null, nowIso(), nowIso()
         );
       }
 
@@ -15077,8 +15154,34 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
     if (target === 'cancelled') {
       for (const item of Array.isArray(order.items) ? order.items : []) {
         const itemId = String(item?.item_id || '').trim();
-        const qty = Math.floor(Number(item?.qty));
-        if (!itemId || !Number.isFinite(qty) || qty <= 0) continue;
+        if (!itemId) continue;
+        const reservation = canonicalSeller
+          ? db.prepare('SELECT * FROM marketplace_inventory_reservations WHERE seller_order_id = ? AND product_id = ?')
+            .get(canonicalSeller.id, itemId)
+          : null;
+        if (reservation && reservation.status !== 'consumed') continue;
+        const reservationUnits = reservation?.quantity_units;
+        const itemUnits = item?.quantity_units;
+        let quantityUnits = reservationUnits != null && Number.isSafeInteger(Number(reservationUnits))
+          ? Number(reservationUnits)
+          : (itemUnits != null && Number.isSafeInteger(Number(itemUnits)) ? Number(itemUnits) : null);
+        const reservationPrecision = reservation?.quantity_precision;
+        const itemPrecision = item?.quantity_precision;
+        const quantityPrecision = reservationPrecision != null && Number.isInteger(Number(reservationPrecision))
+          ? Number(reservationPrecision)
+          : (itemPrecision != null && Number.isInteger(Number(itemPrecision)) ? Number(itemPrecision) : 0);
+        const quantityUnit = reservation?.unit ?? item?.unit ?? null;
+        let qty;
+        if (quantityUnits !== null) {
+          qty = marketplaceQuantityNumber(quantityUnits, quantityPrecision);
+        } else {
+          // Pre-migration orders have whole-number qty snapshots only.
+          const legacyQty = Number(item?.qty);
+          if (!Number.isSafeInteger(legacyQty) || legacyQty <= 0) continue;
+          quantityUnits = legacyQty;
+          qty = legacyQty;
+        }
+        if (!Number.isFinite(qty) || qty <= 0) continue;
         const productRow = db.prepare('SELECT * FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(key, itemId);
         if (!productRow) continue;
         // Marketplace cancellation restores physical stock only. Services
@@ -15107,7 +15210,14 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
           eventId: movementEventId,
           occurredAt: nowIso(),
           reason: 'Marketplace cancellation stock release',
-          metadata: { marketplaceOrderId: order.marketplace_order_id, sellerId: key, quantity: qty },
+          metadata: {
+            marketplaceOrderId: order.marketplace_order_id,
+            sellerId: key,
+            quantity: qty,
+            quantity_units: quantityUnits,
+            quantity_precision: quantityPrecision,
+            unit: quantityUnit,
+          },
         }, null);
         const product = productFromRow(productRow);
         product.stock = restoredStock;
