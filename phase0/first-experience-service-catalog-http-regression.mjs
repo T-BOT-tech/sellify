@@ -2641,10 +2641,15 @@ try {
   assert.equal(fractionalOrder.items[0].total, 2500, 'fractional line money must use exact minor-unit rounding');
 
   const fractionalDb = new DatabaseSync(dbPath, { readOnly: true });
+  let fractionalCanonicalSellerId;
   try {
+    fractionalCanonicalSellerId = fractionalDb.prepare(
+      'SELECT id FROM marketplace_seller_orders WHERE seller_order_id = ?'
+    ).get(fractionalOrder.id)?.id;
+    assert.ok(fractionalCanonicalSellerId, 'fractional checkout must create the canonical seller-order record');
     const reservation = fractionalDb.prepare(
       'SELECT quantity, quantity_units, quantity_precision, unit, status FROM marketplace_inventory_reservations WHERE seller_order_id = ? AND product_id = ?'
-    ).get(fractionalOrder.id, 'soap-http');
+    ).get(fractionalCanonicalSellerId, 'soap-http');
     assert.ok(reservation, 'fractional physical product must create a reservation');
     assert.equal(Number(reservation.quantity), 0.5);
     assert.equal(reservation.quantity_units, 500);
@@ -2698,7 +2703,7 @@ try {
   try {
     const reservation = fractionalCancellationDb.prepare(
       'SELECT quantity_units, quantity_precision, unit, status FROM marketplace_inventory_reservations WHERE seller_order_id = ? AND product_id = ?'
-    ).get(fractionalOrder.id, 'soap-http');
+    ).get(fractionalCanonicalSellerId, 'soap-http');
     assert.equal(reservation.status, 'released');
     assert.equal(reservation.quantity_units, 500);
     assert.equal(reservation.quantity_precision, 3);
