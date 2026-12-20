@@ -2665,6 +2665,30 @@ try {
   assert.equal(conflictingDuplicatePriceResponse.status, 409);
   assert.equal((await conflictingDuplicatePriceResponse.json()).error?.code, 'MARKETPLACE_LINE_EXPECTATION_CONFLICT');
 
+  const invalidExpectedPriceResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-invalid-price-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-invalid-price-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, price: true })),
+    }),
+  });
+  assert.equal(invalidExpectedPriceResponse.status, 400);
+  assert.equal((await invalidExpectedPriceResponse.json()).error?.code, 'MARKETPLACE_PRICE_EXPECTATION_INVALID');
+
+  const invalidExpectedCurrencyResponse = await fetch(checkoutUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'fractional-marketplace-invalid-currency-http-1' },
+    body: JSON.stringify({
+      ...fractionalMarketplaceRequest,
+      buyer_id: 'fractional-invalid-currency-buyer-http',
+      items: fractionalMarketplaceRequest.items.map(item => ({ ...item, currency: '123' })),
+    }),
+  });
+  assert.equal(invalidExpectedCurrencyResponse.status, 400);
+  assert.equal((await invalidExpectedCurrencyResponse.json()).error?.code, 'MARKETPLACE_CURRENCY_EXPECTATION_INVALID');
+
   const staleCheckoutDb = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const balance = staleCheckoutDb.prepare(
@@ -2675,6 +2699,8 @@ try {
       'fractional-stale-price-buyer-http',
       'fractional-stale-currency-buyer-http',
       'fractional-conflicting-price-buyer-http',
+      'fractional-invalid-price-buyer-http',
+      'fractional-invalid-currency-buyer-http',
     ]) {
       assert.equal(staleCheckoutDb.prepare(
         'SELECT COUNT(*) AS n FROM marketplace_orders WHERE buyer_identity = ?'
