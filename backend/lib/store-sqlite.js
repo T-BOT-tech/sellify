@@ -14962,7 +14962,7 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
 
       const sellerItems = [];
       let subtotal = 0;
-      const sellerCurrency = normaliseCurrency(tenant.branding_json ? parseJSON(tenant.branding_json, {})?.currency : null, 'ETB');
+      const sellerCurrency = tenantCurrency(sellerId);
 
       let serviceDeliveryRequest = null;
       for (const [itemId, quantityLine] of sellerLines) {
