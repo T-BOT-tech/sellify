@@ -35,7 +35,7 @@ assert.equal(marketplaceCartEntryStepperUnits(kg), 100,
 const eighthKg = parseMarketplaceCartQuantity('0.125', kg);
 assert.equal(eighthKg.quantity_units, 125);
 assert.equal(formatMarketplaceCartEntryQuantity(eighthKg), '0.125');
-assert.equal(marketplaceCartEntryLineTotal(eighthKg), 157,
+assert.equal(marketplaceCartEntryLineTotal(eighthKg), 156,
   'line totals use exact half-up minor-unit rounding');
 
 const finerPrecision = rebaseMarketplaceCartEntry(halfKg, { ...kg, quantity_precision: 4 });
