@@ -7,6 +7,7 @@ on:
       - "backend/lib/marketplace-quantity.js"
       - "backend/lib/store-sqlite.js"
       - "phase0/marketplace-fractional-quantity-regression.mjs"
+      - "phase0/first-experience-service-catalog-http-regression.mjs"
       - ".github/workflows/marketplace-fractional-quantity.yml"
   push:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - "backend/lib/marketplace-quantity.js"
       - "backend/lib/store-sqlite.js"
       - "phase0/marketplace-fractional-quantity-regression.mjs"
+      - "phase0/first-experience-service-catalog-http-regression.mjs"
       - ".github/workflows/marketplace-fractional-quantity.yml"
 
 jobs:
