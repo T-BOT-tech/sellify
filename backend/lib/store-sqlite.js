@@ -15303,12 +15303,13 @@ export async function updateMarketplaceOrderStatus(chatId, localId, nextStatus) 
         `).get(String(tenant.organization_id), String(defaultLocation.id), String(itemId))?.quantity || 0);
         const currentBalanceUnits = marketplaceStockQuantityUnits(canonicalBalance, stockPrecision);
         const returnedUnits = marketplaceStockQuantityUnits(qty, stockPrecision);
-        const maximumStockUnits = 1000000000n * (10n ** BigInt(stockPrecision));
         const restoredUnits = BigInt(currentBalanceUnits) + BigInt(returnedUnits);
-        const restoredStock = marketplaceQuantityNumber(
-          Number(restoredUnits > maximumStockUnits ? maximumStockUnits : restoredUnits),
-          stockPrecision,
-        );
+        if (restoredUnits > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw Object.assign(new Error('Restored Marketplace inventory exceeds supported exact quantity precision'), {
+            statusCode: 409, code: 'MARKETPLACE_INVENTORY_QUANTITY_INVALID',
+          });
+        }
+        const restoredStock = marketplaceQuantityNumber(Number(restoredUnits), stockPrecision);
         const movementEventId = `marketplace-cancel:${order.marketplace_order_id}:${key}:${itemId}`;
         appendInventoryMovementInTransaction(key, String(tenant.organization_id), {
           productId: itemId,
