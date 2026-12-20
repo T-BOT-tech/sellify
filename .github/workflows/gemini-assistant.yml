@@ -105,7 +105,7 @@ jobs:
             }
 
             const body = response.length > 60000
-              ? response.slice(0, 59000) + '\\n\\n[Response truncated to fit GitHub comment limits.]'
+              ? response.slice(0, 59000) + '\n\n[Response truncated to fit GitHub comment limits.]'
               : response;
 
             await github.rest.issues.createComment({
