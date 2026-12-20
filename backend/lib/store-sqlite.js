@@ -14989,9 +14989,10 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
             throw Object.assign(new Error(`Not enough stock for "${product.name}" (${canonicalBalance} ${quantityLine.unit || 'units'} left)`), { statusCode: 409, code: 'MARKETPLACE_STOCK_INSUFFICIENT' });
           }
 
-          // inventory_movements remains the physical stock authority. The
-          // accepted quantity snapshot is scaled integer units; the ledger
-          // receives a numeric projection at the catalog's declared precision.
+          // inventory_movements is the physical stock authority; catalog_products.stock
+          // is only a compatibility projection. The accepted quantity snapshot
+          // is scaled integer units; the ledger receives the declared-precision
+          // numeric projection through the canonical movement authority.
           const movementEventId = `marketplace-sale:${marketplaceOrderId}:${sellerId}:${itemId}`;
           appendInventoryMovementInTransaction(sellerId, String(tenant.organization_id), {
             productId: itemId,
