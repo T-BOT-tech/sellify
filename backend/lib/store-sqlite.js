@@ -176,10 +176,12 @@ function normaliseProduct(product) {
   if (Array.isArray(value.tags)) value.tags = value.tags.filter(v => typeof v === 'string').slice(0, 50).map(v => v.slice(0, 80));
   if (Array.isArray(value.modifiers)) value.modifiers = value.modifiers.filter(v => typeof v === 'string').slice(0, 50).map(v => v.slice(0, 120));
   if (typeof value.category === 'string') value.category = value.category.trim().slice(0, 100);
-  if (typeof value.unit === 'string') value.unit = value.unit.trim().slice(0, 40);
+  const quantityUnit = typeof value.unit === 'string' ? value.unit.trim().slice(0, 40) : '';
+  if (quantityUnit) value.unit = quantityUnit;
+  else delete value.unit;
   const quantityPrecision = Number(value.quantity_precision ?? value.quantityPrecision ?? 0);
   value.quantity_precision = Number.isInteger(quantityPrecision) && quantityPrecision >= 0 && quantityPrecision <= 6
-    && (quantityPrecision === 0 || Boolean(value.unit)) ? quantityPrecision : 0;
+    && (quantityPrecision === 0 || Boolean(quantityUnit)) ? quantityPrecision : 0;
   delete value.quantityPrecision;
   if (typeof value.marketplace_listed !== 'boolean') value.marketplace_listed = Boolean(value.marketplace_listed);
   return value;
