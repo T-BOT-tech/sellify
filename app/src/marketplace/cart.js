@@ -23,8 +23,10 @@ import {
   marketplaceQuantityContract,
 } from './quantity.js';
 
-export let marketplaceCart = {}; // { listing_id: { listing, qty, quantity_units, quantity_precision, unit } }
-export function setMarketplaceCart(next) { marketplaceCart = next; }
+export let marketplaceCart = Object.create(null); // { listing_id: { listing, qty, quantity_units, quantity_precision, unit } }
+export function setMarketplaceCart(next) {
+  marketplaceCart = Object.assign(Object.create(null), next && typeof next === 'object' ? next : {});
+}
 
 export function updateMarketCartQty(listingId, delta) {
   const listing = marketplaceListings.find(l => l.listing_id === listingId);
