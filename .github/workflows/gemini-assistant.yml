@@ -75,7 +75,9 @@ jobs:
             Answer the maintainer's request in a concise but useful GitHub comment.
             For implementation requests, inspect the relevant code and tests, then post a
             concrete implementation plan, exact likely files, test strategy, risks, and
-            constraints. End by asking the maintainer to reply:
+            constraints. Start the plan comment with the exact heading:
+            ## AI Assistant: Plan of Action
+            End by asking the maintainer to reply:
             @gemini-cli /execute <URL of this plan comment>
             Do not claim code has been changed or tests have run.
             Request:
