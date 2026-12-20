@@ -9381,6 +9381,27 @@ export async function saveCatalog(chatId, incomingProducts) {
       const previousPayload = parseJSON(row.product_json, {});
       const previousType = String(previousPayload.item_type ?? previousPayload.type ?? '').trim().toLowerCase() === 'service' ? 'service' : 'product';
       const nextType = product.item_type === 'service' ? 'service' : 'product';
+      const previousUnit = typeof previousPayload.unit === 'string' ? previousPayload.unit.trim().slice(0, 40) : '';
+      const previousPrecision = Number(previousPayload.quantity_precision ?? previousPayload.quantityPrecision ?? 0);
+      const quantityContractChanged = previousUnit !== (product.unit || '')
+        || previousPrecision !== product.quantity_precision;
+      if (quantityContractChanged) {
+        const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
+        const hasInventoryHistory = tenant?.organization_id && db.prepare(
+          'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? LIMIT 1'
+        ).get(String(tenant.organization_id), String(product.id));
+        const hasOrderHistory = db.prepare('SELECT order_json FROM orders WHERE chat_id = ?').all(key).some(orderRow => {
+          const order = parseJSON(orderRow.order_json, {});
+          return (Array.isArray(order.items) ? order.items : []).some(item =>
+            String(item?.item_id ?? item?.product_id ?? item?.productId ?? item?.id ?? '') === String(product.id)
+          );
+        });
+        if (hasInventoryHistory || hasOrderHistory) {
+          throw Object.assign(new Error('Catalog quantity unit and precision cannot change after order or physical inventory history exists'), {
+            statusCode: 409, code: 'CATALOG_QUANTITY_CONTRACT_LOCKED',
+          });
+        }
+      }
       if (previousType !== nextType) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
         const hasInventoryHistory = tenant?.organization_id && db.prepare(
