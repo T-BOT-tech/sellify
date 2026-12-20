@@ -9392,12 +9392,19 @@ export async function saveCatalog(chatId, incomingProducts) {
         || product.quantity_precision < previousPrecision;
       if (quantityContractWouldReinterpretInventory) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
-        const balance = tenant?.organization_id ? db.prepare(`
-          SELECT COALESCE(SUM(quantity), 0) AS quantity
-          FROM inventory_movements
-          WHERE organization_id = ? AND product_id = ?
-        `).get(String(tenant.organization_id), String(product.id)) : null;
-        const hasOnHandInventory = Math.abs(Math.round(Number(balance?.quantity || 0) * 1000000)) > 0;
+        // Inventory is location-scoped. Do not let offsetting balances at
+        // separate locations hide stock whose unit contract would be reinterpreted.
+        const hasOnHandInventory = tenant?.organization_id ? Boolean(db.prepare(`
+          SELECT 1
+          FROM (
+            SELECT location_id, SUM(quantity) AS balance
+            FROM inventory_movements
+            WHERE organization_id = ? AND product_id = ?
+            GROUP BY location_id
+          )
+          WHERE ABS(ROUND(balance * 1000000)) > 0
+          LIMIT 1
+        `).get(String(tenant.organization_id), String(product.id))) : false;
         const hasCancelableMarketplaceReservation = db.prepare(`
           SELECT 1
           FROM marketplace_inventory_reservations r
