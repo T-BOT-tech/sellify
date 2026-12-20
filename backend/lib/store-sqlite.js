@@ -14761,7 +14761,10 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
     const sellerKey = String(sellerId);
     const itemKey = String(itemId);
     const intentQuantity = normalizeMarketplaceQuantity(raw.qty, { unit: 'intent', quantity_precision: 6 });
-    const expectedPriceMinor = raw.price === undefined || raw.price === null ? null : Number(raw.price);
+    const hasExpectedPrice = raw.price !== undefined && raw.price !== null;
+    const expectedPriceMinor = !hasExpectedPrice ? null
+      : (typeof raw.price === 'number' ? raw.price
+        : (typeof raw.price === 'string' && /^\d+$/.test(raw.price.trim()) ? Number(raw.price.trim()) : NaN));
     if (expectedPriceMinor !== null && (!Number.isSafeInteger(expectedPriceMinor) || expectedPriceMinor < 0)) {
       throw Object.assign(new Error('Expected Marketplace price must be a non-negative integer in minor units'), {
         statusCode: 400, code: 'MARKETPLACE_PRICE_EXPECTATION_INVALID',
