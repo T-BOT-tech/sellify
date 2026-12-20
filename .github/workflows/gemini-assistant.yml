@@ -29,13 +29,13 @@ jobs:
       - name: Run read-only Gemini assistant
         uses: google-github-actions/run-gemini-cli@v0
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
-          gemini_api_key: \${{ secrets.GEMINI_API_KEY }}
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           workflow_name: sellify-gemini-chat
-          github_issue_number: \${{ github.event.issue.number }}
-          github_pr_number: \${{ github.event.issue.pull_request && github.event.issue.number || '' }}
+          github_issue_number: ${{ github.event.issue.number }}
+          github_pr_number: ${{ github.event.issue.pull_request && github.event.issue.number || '' }}
           settings: |
             {
               "model": { "maxSessionTurns": 20 },
@@ -59,7 +59,7 @@ jobs:
                     "search_code"
                   ],
                   "env": {
-                    "GITHUB_PERSONAL_ACCESS_TOKEN": "\${GITHUB_TOKEN}"
+                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
                   }
                 }
               },
@@ -79,7 +79,7 @@ jobs:
             Do not claim code has been changed or tests have run.
             Request:
             --- BEGIN UNTRUSTED COMMENT ---
-            \${{ github.event.comment.body }}
+            ${{ github.event.comment.body }}
             --- END UNTRUSTED COMMENT ---
           upload_artifacts: false
 
@@ -104,13 +104,13 @@ jobs:
       - name: Run approved-plan executor
         uses: google-github-actions/run-gemini-cli@v0
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
-          gemini_api_key: \${{ secrets.GEMINI_API_KEY }}
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           workflow_name: sellify-gemini-execute
-          github_issue_number: \${{ github.event.issue.number }}
-          github_pr_number: \${{ github.event.issue.pull_request && github.event.issue.number || '' }}
+          github_issue_number: ${{ github.event.issue.number }}
+          github_pr_number: ${{ github.event.issue.pull_request && github.event.issue.number || '' }}
           settings: |
             {
               "model": { "maxSessionTurns": 30 },
@@ -137,7 +137,7 @@ jobs:
                     "search_code"
                   ],
                   "env": {
-                    "GITHUB_PERSONAL_ACCESS_TOKEN": "\${GITHUB_TOKEN}"
+                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
                   }
                 }
               },
@@ -167,6 +167,6 @@ jobs:
             tests passed. The PR's normal GitHub Actions checks must validate the changes.
             Request:
             --- BEGIN UNTRUSTED EXECUTION COMMENT ---
-            \${{ github.event.comment.body }}
+            ${{ github.event.comment.body }}
             --- END UNTRUSTED EXECUTION COMMENT ---
           upload_artifacts: false
