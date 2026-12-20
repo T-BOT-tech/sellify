@@ -23,7 +23,7 @@ import {
   marketplaceQuantityContract,
 } from './quantity.js';
 
-export let marketplaceCart = {}; // { listing_id: { listing, qty } }
+export let marketplaceCart = {}; // { listing_id: { listing, qty, quantity_units, quantity_precision, unit } }
 export function setMarketplaceCart(next) { marketplaceCart = next; }
 
 export function updateMarketCartQty(listingId, delta) {
@@ -103,7 +103,7 @@ export function updateMultiCartBar() {
   const summary = calculateMarketplaceCartSummary(entries);
   bar.style.display = 'flex';
   document.getElementById('multiCartSummary').innerText =
-    `${summary.itemCount} product${summary.itemCount === 1 ? '' : 's'} in cart`;
+    `${summary.itemCount} item${summary.itemCount === 1 ? '' : 's'} in cart`;
   document.getElementById('multiCartStalls').innerText =
     `Across ${summary.stallCount} vendor stall${summary.stallCount === 1 ? '' : 's'}`;
   document.getElementById('multiCartTotal').innerText = summary.totalsByCurrency
