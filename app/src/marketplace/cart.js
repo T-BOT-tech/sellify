@@ -13,6 +13,14 @@
 import { marketplaceListings, renderMarketplace } from './listings.js';
 import { formatMoney } from '../utils/money.js';
 import { calculateMarketplaceCartSummary } from './cart-totals.js';
+import { showToast } from '../ui/toast.js';
+import {
+  createMarketplaceCartEntry,
+  parseMarketplaceCartQuantity,
+  marketplaceCartEntryQuantityUnits,
+  marketplaceCartEntryStepperUnits,
+  rebaseMarketplaceCartEntry,
+} from './quantity.js';
 
 export let marketplaceCart = {}; // { listing_id: { listing, qty } }
 export function setMarketplaceCart(next) { marketplaceCart = next; }
@@ -20,18 +28,54 @@ export function setMarketplaceCart(next) { marketplaceCart = next; }
 export function updateMarketCartQty(listingId, delta) {
   const listing = marketplaceListings.find(l => l.listing_id === listingId);
   if (!listing) return;
+  const change = Number(delta);
+  if (!Number.isSafeInteger(change) || change === 0) return;
 
-  if (!marketplaceCart[listingId]) {
-    if (delta > 0) {
-      marketplaceCart[listingId] = { listing, qty: delta };
-    }
-  } else {
-    marketplaceCart[listingId].qty += delta;
-    if (marketplaceCart[listingId].qty <= 0) {
-      delete marketplaceCart[listingId];
+  let currentUnits = 0;
+  const existing = marketplaceCart[listingId];
+  if (existing) {
+    try {
+      const rebased = rebaseMarketplaceCartEntry(existing, listing);
+      currentUnits = marketplaceCartEntryQuantityUnits(rebased);
+    } catch (error) {
+      showToast(error?.message || 'This listing quantity changed. Remove it and add it again.');
+      return;
     }
   }
 
+  const stepUnits = marketplaceCartEntryStepperUnits(listing);
+  const nextUnits = currentUnits + change * stepUnits;
+  if (!Number.isSafeInteger(nextUnits)) {
+    showToast('Marketplace quantity exceeds the supported range.');
+    return;
+  }
+  if (nextUnits <= 0) {
+    delete marketplaceCart[listingId];
+  } else {
+    try {
+      marketplaceCart[listingId] = createMarketplaceCartEntry(listing, nextUnits);
+    } catch (error) {
+      showToast(error?.message || 'Enter a valid Marketplace quantity.');
+      return;
+    }
+  }
+  renderMarketplace();
+}
+
+export function updateMarketCartQuantity(listingId, rawQuantity) {
+  const listing = marketplaceListings.find(l => l.listing_id === listingId);
+  if (!listing) return;
+  const raw = String(rawQuantity ?? '').trim();
+  if (!raw || Number(raw) === 0) {
+    delete marketplaceCart[listingId];
+    renderMarketplace();
+    return;
+  }
+  try {
+    marketplaceCart[listingId] = parseMarketplaceCartQuantity(raw, listing);
+  } catch (error) {
+    showToast(error?.message || 'Enter a valid quantity for this listing.');
+  }
   renderMarketplace();
 }
 
@@ -48,7 +92,7 @@ export function updateMultiCartBar() {
   const summary = calculateMarketplaceCartSummary(entries);
   bar.style.display = 'flex';
   document.getElementById('multiCartSummary').innerText =
-    `${summary.totalQuantity} item${summary.totalQuantity === 1 ? '' : 's'} in cart`;
+    `${summary.itemCount} product${summary.itemCount === 1 ? '' : 's'} in cart`;
   document.getElementById('multiCartStalls').innerText =
     `Across ${summary.stallCount} vendor stall${summary.stallCount === 1 ? '' : 's'}`;
   document.getElementById('multiCartTotal').innerText = summary.totalsByCurrency
