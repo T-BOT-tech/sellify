@@ -14771,7 +14771,7 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
       });
     }
     const expectedCurrency = raw.currency === undefined || raw.currency === null
-      ? null : String(raw.currency).trim().toUpperCase();
+      ? null : (typeof raw.currency === 'string' ? raw.currency.trim().toUpperCase() : '');
     if (expectedCurrency !== null && !/^[A-Z]{3}$/.test(expectedCurrency)) {
       throw Object.assign(new Error('Expected Marketplace currency must be a three-letter currency code'), {
         statusCode: 400, code: 'MARKETPLACE_CURRENCY_EXPECTATION_INVALID',
