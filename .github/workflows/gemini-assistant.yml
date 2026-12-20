@@ -159,7 +159,7 @@ jobs:
             const response = (process.env.GEMINI_RESPONSE || '').trim();
             const error = (process.env.GEMINI_ERROR || '').trim();
             const preflightFailure = (process.env.PREFLIGHT_FAILURE || '').trim();
-            const workspacePreflight = response.match(/^GEMINI_WORKSPACE_PREFLIGHT:\\s*(PASS|FAIL)\\s*$/m);
+            const workspacePreflight = response.match(/^GEMINI_WORKSPACE_PREFLIGHT:\s*(PASS|FAIL)\s*$/m);
 
             if (!response || !workspacePreflight || workspacePreflight[1] !== 'PASS') {
               const lower = error.toLowerCase();
@@ -186,7 +186,7 @@ jobs:
               return;
             }
 
-            const publishableResponse = response.replace(/^GEMINI_WORKSPACE_PREFLIGHT:\\s*PASS\\s*$/m, '').trim();
+            const publishableResponse = response.replace(/^GEMINI_WORKSPACE_PREFLIGHT:\s*PASS\s*$/m, '').trim();
             const body = publishableResponse.length > 60000
               ? publishableResponse.slice(0, 59000) + '\n\n[Response truncated to fit GitHub comment limits.]'
               : publishableResponse;
