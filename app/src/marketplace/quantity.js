@@ -29,6 +29,9 @@ export function createMarketplaceCartEntry(listing, quantityUnits) {
   if (!Number.isSafeInteger(quantityUnits) || quantityUnits <= 0) {
     throw new TypeError('Marketplace cart quantity must be a positive safe integer in scaled units');
   }
+  if (quantityUnits > 100000 * contract.scale) {
+    throw new RangeError('Marketplace quantity exceeds the supported 100,000-unit limit');
+  }
   return {
     listing,
     quantity_units: quantityUnits,
