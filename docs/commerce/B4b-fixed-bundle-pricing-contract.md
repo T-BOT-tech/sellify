@@ -1,9 +1,9 @@
 # B4b — Versioned fixed-bundle pricing for Offerings
 
-Status: implementation branch based on PR #371; not merged or deployed  
-Branch: `feat/offering-fixed-bundle-pricing-20261216`  
-Dependency: PR #371 (`1692197871ef24b9fce5075cfd9a207c5fa17cc9`)  
-Migration: 93 (after PR #371 migration 92)
+Status: integrated on `main`; current-main regression coverage verified; deployment/production operation not certified  
+Integrated implementation: PR #370 lineage  
+Migration: 93 (included-component policy migration 92 precedes it; accepted Quote conversion is migration 94)  
+Verification baseline: `7570ffb4ae15617702ecc8d46ddec513a620c9ec` (main snapshot audited 2026-12-21)
 
 ## Business outcome
 
@@ -58,7 +58,7 @@ This intentionally does not invent a proportional allocation across component li
 - Offering-specific customer/contract pricing and discounts require a separately specified rule and precedence in the existing Pricing authority.
 - Taxes, fees, negotiated overrides, fixed-price schedules by option/quantity, and component-level allocation are not introduced here.
 - Quote acceptance and Purchase Order creation do not reserve inventory, book services, allocate resources, capture payment, or initiate fulfillment.
-- The seller-side accepted-Quote-to-Order bridge (PR #366) must also copy the Offering-level price snapshot before that bridge is merged; a total-only copy is not sufficient line-level provenance.
+- The seller-side accepted-Quote-to-Order bridge is integrated in migration 94 and preserves the Offering-level price snapshot in the canonical seller Order; a total-only copy is not sufficient line-level provenance.
 
 ## Validation
 
@@ -73,4 +73,4 @@ The dedicated regression covers:
 - Draft revision inheritance.
 - Invalid price precision, missing INCLUDED component, and selectable INCLUDED quantity rejection.
 
-Full Sellify CI and all existing pricing/security regressions remain required on the final branch head before this PR is considered ready.
+Current-main evidence: the baseline workflow includes both fixed-bundle and included-component pricing regressions, and both passed in the verified mainline run. Deployment, provider operation, and production certification remain separate acceptance gates.
