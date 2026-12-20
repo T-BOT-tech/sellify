@@ -36,6 +36,18 @@ export function updateMarketCartQty(listingId, delta) {
 
   let currentUnits = 0;
   const existing = marketplaceCart[listingId];
+  const currentContract = marketplaceQuantityContract(listing);
+  if (existing && currentContract.singleUnitOnly && change < 0) {
+    // Delivery services are a one-line selection; remove the selection as a
+    // whole, including when an older cart snapshot had an invalid quantity.
+    delete marketplaceCart[listingId];
+    renderMarketplace();
+    return;
+  }
+  if (existing && currentContract.singleUnitOnly && change > 0) {
+    showToast('This delivery service can only be added once.');
+    return;
+  }
   if (existing) {
     try {
       const rebased = rebaseMarketplaceCartEntry(existing, listing);
