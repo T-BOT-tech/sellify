@@ -30,10 +30,16 @@ const fractionalSummary = calculateMarketplaceCartSummary([
     listing: { price: 1000, currency: 'ETB', unit: 'kg', quantity_precision: 3, seller_id: 'seller-et' },
     qty: 0.125, quantity_units: 125, quantity_precision: 3, unit: 'kg',
   },
+  {
+    listing: { price: 3000, currency: 'KES', unit: 'kg', quantity_precision: 3, seller_id: 'seller-ke' },
+    qty: 0.25, quantity_units: 250, quantity_precision: 3, unit: 'kg',
+  },
 ]);
-assert.equal(fractionalSummary.itemCount, 2);
-assert.deepEqual(fractionalSummary.totalsByCurrency, [['ETB', 625]],
-  'fractional line totals use exact scaled quantity math and integer minor-unit rounding');
+assert.equal(fractionalSummary.itemCount, 3);
+assert.deepEqual(fractionalSummary.totalsByCurrency, [
+  ['ETB', 625],
+  ['KES', 750],
+], 'fractional line totals remain exact and unlike currencies stay separate');
 assert.throws(
   () => calculateMarketplaceCartSummary([{ qty: 1, listing: { price: 1.25, currency: 'ETB' } }]),
   /integer in minor units/,
