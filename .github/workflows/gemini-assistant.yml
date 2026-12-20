@@ -27,6 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Preflight Gemini API key and model without generation
+        id: preflight
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: gemini-3.5-flash-lite
@@ -34,18 +35,22 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${GEMINI_API_KEY:-}" ]]; then
+            echo "failure=Gemini API preflight failed: GEMINI_API_KEY is not configured." >> "$GITHUB_OUTPUT"
             echo "::error::GEMINI_API_KEY is not configured."
             exit 1
           fi
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
-          status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+          if ! status="$(curl --silent --show-error --max-time 20 --output "$response_file" --write-out '%{http_code}' \
             --request POST \
             "https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:countTokens" \
             --header "x-goog-api-key: ${GEMINI_API_KEY}" \
             --header 'Content-Type: application/json' \
-            --data '{"contents":[{"parts":[{"text":"Sellify Gemini API preflight"}]}]}')"
+            --data '{"contents":[{"parts":[{"text":"Sellify Gemini API preflight"}]}]}')"; then
+            status="000"
+          fi
           if [[ "$status" != "200" ]] || ! jq -e '.totalTokens > 0' "$response_file" >/dev/null; then
+            echo "failure=Gemini API preflight failed (HTTP ${status}); generation was not attempted." >> "$GITHUB_OUTPUT"
             echo "::error::Gemini countTokens preflight failed (HTTP ${status}). Generation was not attempted."
             exit 1
           fi
@@ -118,20 +123,22 @@ jobs:
         env:
           GEMINI_RESPONSE: ${{ steps.gemini.outputs.summary }}
           GEMINI_ERROR: ${{ steps.gemini.outputs.error }}
+          PREFLIGHT_FAILURE: ${{ steps.preflight.outputs.failure }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         with:
           script: |
             const response = (process.env.GEMINI_RESPONSE || '').trim();
             const error = (process.env.GEMINI_ERROR || '').trim();
+            const preflightFailure = (process.env.PREFLIGHT_FAILURE || '').trim();
 
             if (!response) {
               const lower = error.toLowerCase();
-              let reason = 'Gemini CLI returned no response. Check the failed Gemini step logs.';
-              if (lower.includes('429') || lower.includes('quota') || lower.includes('resource_exhausted')) {
+              let reason = preflightFailure || 'Gemini CLI returned no response. Check the failed Gemini step logs.';
+              if (!preflightFailure && (lower.includes('429') || lower.includes('quota') || lower.includes('resource_exhausted'))) {
                 reason = 'Gemini API quota/rate limit was reached. No model response was generated; check the selected model quota in Google AI Studio.';
-              } else if (lower.includes('503') || lower.includes('unavailable')) {
+              } else if (!preflightFailure && (lower.includes('503') || lower.includes('unavailable'))) {
                 reason = 'Gemini API was temporarily unavailable. No model response was generated.';
-              } else if (lower.includes('401') || lower.includes('403') || lower.includes('api key') || lower.includes('permission')) {
+              } else if (!preflightFailure && (lower.includes('401') || lower.includes('403') || lower.includes('api key') || lower.includes('permission'))) {
                 reason = 'Gemini API authentication or permission failed. Verify the configured key and project access without exposing the key.';
               }
               await github.rest.issues.createComment({
@@ -233,6 +240,7 @@ jobs:
             core.notice(`Verified plan comment #${planComment.id}; execution is explicitly approved by ${process.env.APPROVING_ACTOR}.`);
 
       - name: Preflight Gemini API key and model without generation
+        id: preflight
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: gemini-3.5-flash-lite
@@ -240,18 +248,22 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${GEMINI_API_KEY:-}" ]]; then
+            echo "failure=Gemini API preflight failed: GEMINI_API_KEY is not configured." >> "$GITHUB_OUTPUT"
             echo "::error::GEMINI_API_KEY is not configured."
             exit 1
           fi
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
-          status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+          if ! status="$(curl --silent --show-error --max-time 20 --output "$response_file" --write-out '%{http_code}' \
             --request POST \
             "https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:countTokens" \
             --header "x-goog-api-key: ${GEMINI_API_KEY}" \
             --header 'Content-Type: application/json' \
-            --data '{"contents":[{"parts":[{"text":"Sellify Gemini execution preflight"}]}]}')"
+            --data '{"contents":[{"parts":[{"text":"Sellify Gemini execution preflight"}]}]}')"; then
+            status="000"
+          fi
           if [[ "$status" != "200" ]] || ! jq -e '.totalTokens > 0' "$response_file" >/dev/null; then
+            echo "failure=Gemini API preflight failed (HTTP ${status}); generation was not attempted." >> "$GITHUB_OUTPUT"
             echo "::error::Gemini countTokens preflight failed (HTTP ${status}). Execution was not attempted."
             exit 1
           fi
