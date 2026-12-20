@@ -8,7 +8,7 @@ const summary = calculateMarketplaceCartSummary([
   { qty: 1, listing: { price: 700, seller_id: 'seller-et-2', seller_name: 'Other Ethiopia Seller' } },
 ]);
 
-assert.equal(summary.totalQuantity, 7);
+assert.equal(summary.itemCount, 4);
 assert.equal(summary.stallCount, 3);
 assert.deepEqual(summary.totalsByCurrency, [
   ['ETB', 4700],
@@ -17,15 +17,23 @@ assert.deepEqual(summary.totalsByCurrency, [
 
 assert.deepEqual(
   calculateMarketplaceCartSummary([]),
-  { totalQuantity: 0, stallCount: 0, totalsByCurrency: [] },
+  { itemCount: 0, stallCount: 0, totalsByCurrency: [] },
   'empty carts have no totals',
 );
 
-assert.throws(
-  () => calculateMarketplaceCartSummary([{ qty: 0.5, listing: { price: 100, currency: 'ETB' } }]),
-  /safe integer until fractional checkout/,
-  'fractional cart quantities remain disabled until the full stock/order contract is ready',
-);
+const fractionalSummary = calculateMarketplaceCartSummary([
+  {
+    listing: { price: 1000, currency: 'ETB', unit: 'kg', quantity_precision: 3, seller_id: 'seller-et' },
+    qty: 0.5, quantity_units: 500, quantity_precision: 3, unit: 'kg',
+  },
+  {
+    listing: { price: 1000, currency: 'ETB', unit: 'kg', quantity_precision: 3, seller_id: 'seller-et' },
+    qty: 0.125, quantity_units: 125, quantity_precision: 3, unit: 'kg',
+  },
+]);
+assert.equal(fractionalSummary.itemCount, 2);
+assert.deepEqual(fractionalSummary.totalsByCurrency, [['ETB', 625]],
+  'fractional line totals use exact scaled quantity math and integer minor-unit rounding');
 assert.throws(
   () => calculateMarketplaceCartSummary([{ qty: 1, listing: { price: 1.25, currency: 'ETB' } }]),
   /integer in minor units/,
