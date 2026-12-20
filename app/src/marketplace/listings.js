@@ -155,7 +155,6 @@ export function renderMarketplace() {
     const unitChanged = Boolean(inCart) && (inCart.unit ?? null) !== (quantityContract.unit ?? null);
     const precisionChanged = Boolean(inCart)
       && Number(inCart.quantity_precision ?? 0) !== quantityContract.precision;
-    const quantityContractChanged = unitChanged || precisionChanged;
     const step = quantityContract.inputStep;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
