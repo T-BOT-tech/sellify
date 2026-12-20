@@ -151,6 +151,8 @@ jobs:
         run: npm run phase11.3:b2b-test
       - name: Offering fixed-bundle pricing regression
         run: npm run test:offering-fixed-bundle-pricing
+      - name: Offering included-component pricing regression
+        run: npm run test:offering-included-component-pricing
       - name: B2B purchase order creation and approval regression
         run: npm run phase11.3:po-test
       - name: B4 accepted Quote to seller Commerce Order conversion regression
