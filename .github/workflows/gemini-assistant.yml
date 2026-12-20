@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Run read-only Gemini assistant
-        uses: google-github-actions/run-gemini-cli@v0
+        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_CLI_TRUST_WORKSPACE: "true"
@@ -163,7 +163,7 @@ jobs:
             core.notice(`Verified plan comment #${planComment.id}; execution is explicitly approved by ${process.env.APPROVING_ACTOR}.`);
 
       - name: Run approved-plan executor
-        uses: google-github-actions/run-gemini-cli@v0
+        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_CLI_TRUST_WORKSPACE: "true"
