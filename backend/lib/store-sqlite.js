@@ -9385,8 +9385,8 @@ export async function saveCatalog(chatId, incomingProducts) {
       const previousPrecision = Number(previousPayload.quantity_precision ?? previousPayload.quantityPrecision ?? 0);
       // A precision increase is backward-compatible: prior quantities
       // remain exactly representable at the finer scale. Unit changes and
-      // precision reductions would reinterpret physical stock, so they are
-      // locked after a non-zero inventory movement exists.
+      // precision reductions would reinterpret on-hand stock, so they are
+      // locked while the canonical inventory balance is non-zero.
       const quantityContractWouldReinterpretInventory = previousUnit !== (product.unit || '')
         || !Number.isInteger(previousPrecision)
         || product.quantity_precision < previousPrecision;
