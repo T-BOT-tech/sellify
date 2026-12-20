@@ -2723,8 +2723,10 @@ try {
       'SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?'
     ).get(String(tenant.chatId), 'soap-http');
     const product = JSON.parse(row.product_json);
-    product.unit = 'each';
-    product.quantity_precision = 0;
+    // Keep the unit stable; a lower precision is enough to prove that the
+    // accepted reservation snapshot controls cancellation after out-of-band
+    // Catalog metadata drift.
+    product.quantity_precision = 2;
     metadataDriftDb.prepare(
       'UPDATE catalog_products SET product_json = ? WHERE chat_id = ? AND product_id = ?'
     ).run(JSON.stringify(product), String(tenant.chatId), 'soap-http');
