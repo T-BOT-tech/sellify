@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   parseMarketplaceCartQuantity,
   formatMarketplaceCartEntryQuantity,
@@ -75,5 +76,25 @@ assert.throws(() => parseMarketplaceCartQuantity('0.5', { ...kg, unit: '', quant
 assert.throws(() => parseMarketplaceCartQuantity('100000.001', kg),
   /100,000-unit limit/,
   'the client must not create a cart quantity the server will reject for the per-line ceiling');
+
+const [checkoutSource, listingsSource, windowBridgeSource] = await Promise.all([
+  readFile(new URL('../app/src/marketplace/checkout.js', import.meta.url), 'utf8'),
+  readFile(new URL('../app/src/marketplace/listings.js', import.meta.url), 'utf8'),
+  readFile(new URL('../app/src/window-bridge.js', import.meta.url), 'utf8'),
+]);
+assert.match(checkoutSource, /qty: formatMarketplaceCartEntryQuantity\(entry\)/,
+  'checkout must persist canonical decimal text rather than floating-point quantity values');
+assert.match(checkoutSource, /!hasFractionalQuantities/,
+  'fractional carts must bypass the legacy whole-number Telegram handoff');
+assert.match(checkoutSource, /writePendingMarketplaceIntent\(intent\)/,
+  'fractional API checkout must retain the existing durable idempotent intent queue');
+assert.match(checkoutSource, /String\(item\.qty\) === formatMarketplaceCartEntryQuantity\(entry\)/,
+  'pending checkout recovery must compare exact canonical quantity text');
+assert.doesNotMatch(checkoutSource, /item\.qty\s*\*\s*item\.price|e\.qty\s*\*\s*e\.listing\.price/,
+  'Marketplace checkout must not calculate money with floating-point quantity multiplication');
+assert.match(listingsSource, /type="number"[\s\S]*?step="\$\{step\}"[\s\S]*?updateMarketCartQuantity\(this\.dataset\.listingId, this\.value\)/,
+  'listing cards must expose unit-aware decimal quantity input');
+assert.match(windowBridgeSource, /updateMarketCartQuantity/,
+  'the decimal input handler must be exposed to the PWA inline event bridge');
 
 console.log('Marketplace fractional cart UI regression: PASS');
