@@ -45,6 +45,8 @@ export function createMarketplaceCartEntry(listing, quantityUnits) {
     quantity_units: quantityUnits,
     quantity_precision: contract.precision,
     unit: contract.unit,
+    item_type: String(listing?.item_type ?? listing?.itemType ?? listing?.type ?? 'product').trim().toLowerCase(),
+    service_profile: listing?.service_profile ?? listing?.serviceProfile ?? null,
     qty: quantityUnitsToNumber(quantityUnits, contract.precision),
   };
 }
@@ -61,9 +63,9 @@ export function marketplaceCartEntryContract(entry) {
   return marketplaceQuantityContract({
     unit: entry?.unit ?? entry?.listing?.unit,
     quantity_precision: entry?.quantity_precision ?? entry?.listing?.quantity_precision,
-    item_type: entry?.listing?.item_type,
-    service_profile: entry?.listing?.service_profile,
-    serviceProfile: entry?.listing?.serviceProfile,
+    item_type: entry?.item_type ?? entry?.listing?.item_type,
+    service_profile: entry?.service_profile ?? entry?.listing?.service_profile,
+    serviceProfile: entry?.service_profile ?? entry?.listing?.serviceProfile,
   }, { strict: true });
 }
 
