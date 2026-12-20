@@ -126,8 +126,9 @@ jobs:
             If any required workspace read/list operation fails, do not produce a plan; begin your
             response with GEMINI_WORKSPACE_PREFLIGHT: FAIL and explain the failed operation.
             If all required operations succeed, begin your response with GEMINI_WORKSPACE_PREFLIGHT: PASS
-            and include a short "Workspace evidence" section naming the files/directories actually
-            inspected and one concrete observation grounded in them. Never claim to have inspected
+            and include a section with the exact heading "### Workspace evidence", naming the
+            files/directories actually inspected and one concrete observation grounded in them.
+            Never claim to have inspected
             a path you did not successfully read. No write, edit, replace, or shell tools are allowed.
             Do not call get_me or request actor identity; the GitHub event already supplies the target
             issue/PR context. You cannot edit files, create branches, create commits, open PRs, merge,
@@ -160,11 +161,14 @@ jobs:
             const error = (process.env.GEMINI_ERROR || '').trim();
             const preflightFailure = (process.env.PREFLIGHT_FAILURE || '').trim();
             const workspacePreflight = response.match(/^GEMINI_WORKSPACE_PREFLIGHT:\s*(PASS|FAIL)\s*$/m);
+            const hasWorkspaceEvidence = /^### Workspace evidence\s*$/m.test(response);
 
-            if (!response || !workspacePreflight || workspacePreflight[1] !== 'PASS') {
+            if (!response || !workspacePreflight || workspacePreflight[1] !== 'PASS' || !hasWorkspaceEvidence) {
               const lower = error.toLowerCase();
               let reason = preflightFailure || 'Gemini CLI returned no response. Check the failed Gemini step logs.';
-              if (response && !workspacePreflight) {
+              if (response && workspacePreflight && workspacePreflight[1] === 'PASS' && !hasWorkspaceEvidence) {
+                reason = 'Gemini CLI omitted the required workspace evidence section; no plan was published.';
+              } else if (response && !workspacePreflight) {
                 reason = 'Gemini CLI did not provide the required workspace-read preflight confirmation; no plan was published.';
               } else if (workspacePreflight && workspacePreflight[1] === 'FAIL') {
                 reason = 'Gemini CLI could not complete the required read-only workspace inspection; no plan was published.';
