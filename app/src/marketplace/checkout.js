@@ -252,6 +252,13 @@ export async function retryPendingMarketplaceCheckouts() {
     return order;
   } catch (error) {
     console.warn('Marketplace checkout recovery deferred:', error);
+    if (Number(error?.status) >= 400 && Number(error?.status) < 500 && error.status !== 408 && error.status !== 429) {
+      if (error.code === 'MARKETPLACE_PRICE_CHANGED' || error.code === 'MARKETPLACE_CURRENCY_CHANGED') {
+        showToast(`${error.message} Refresh the listing and review the updated total before retrying.`);
+      } else {
+        showToast(error.message || `Saved checkout was rejected (HTTP ${error.status}). Review the cart before retrying.`);
+      }
+    }
     return null;
   }
 }
