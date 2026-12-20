@@ -27,3 +27,4 @@ jobs:
       - run: node --check backend/lib/marketplace-quantity.js
       - run: node --check backend/lib/store-sqlite.js
       - run: node phase0/marketplace-fractional-quantity-regression.mjs
+      - run: node phase0/first-experience-service-catalog-http-regression.mjs
