@@ -45,6 +45,8 @@ assert.match(storeSource, /normalizeMarketplaceQuantity/);
 assert.match(storeSource, /quantity_units:\s*quantityLine\.quantity_units/);
 assert.match(storeSource, /quantity_precision:\s*quantityLine\.quantity_precision/);
 assert.match(storeSource, /marketplaceStockQuantityUnits/);
+assert.match(storeSource, /items: normalizedItems\.map\(\(\{ seller_id, item_id, qty \}\)/,
+  'idempotency must not depend on mutable unit/precision metadata');
 assert.match(storeSource, /quantity_units,\s*quantity_precision,\s*unit,\s*status/);
 assert.match(storeSource, /applied\.includes\(97\)/);
 assert.doesNotMatch(storeSource, /Math\.floor\(Number\(item\?\.qty\)\)/);
