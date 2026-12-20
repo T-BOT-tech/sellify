@@ -820,7 +820,7 @@ assert.equal(sanitizedMarketplaceListings[3].quantity_precision, 0,
   'fractional precision without a canonical unit must fail closed');
 assert.equal(sanitizedMarketplaceListings[4].quantity_precision, 2,
   'older camelCase cache metadata remains readable');
-assert.match(tenantStoreSource, /unit: typeof product\.unit === 'string'[\\s\\S]*?quantity_precision: Number\\.isInteger\\(product\.quantity_precision\\)/,
+assert.match(tenantStoreSource, /unit: typeof product\.unit === 'string'[\s\S]*?quantity_precision: Number\.isInteger\(product\.quantity_precision\)/,
   'Marketplace discovery must project canonical unit and precision from the seller catalog');
 
 console.log('PASS: frontend sync contracts and actual queued-order response-loss recovery');
