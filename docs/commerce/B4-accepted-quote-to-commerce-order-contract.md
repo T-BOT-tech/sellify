@@ -65,7 +65,7 @@ Create a seller-side canonical Commerce Order from an already accepted B2B Quote
 
 ## Implementation notes
 
-- Migration 92 adds `b2b_quote_order_conversions`, enforcing one conversion per organization/Quote and one use per organization/idempotency key.
+- Migration 94 adds `b2b_quote_order_conversions`, enforcing one conversion per organization/Quote and one use per organization/idempotency key.
 - `createOrderFromAcceptedQuote` uses `BEGIN IMMEDIATE`, copies Quote line snapshots into the seller Order projection, creates the canonical UNPAID payment shell, records conversion lineage, and writes the conversion audit event in the same transaction. It uses a collision-resistant local Order key and verifies the inserted canonical Order row before creating dependent records; this guards against the shared legacy `INSERT OR IGNORE` helper silently skipping an Order.
 - The authenticated endpoint is `POST /tenants/:chatId/b2b/quotes/:quoteId/convert`; the idempotency key is accepted through the `Idempotency-Key` header.
 - The Quotes workspace exposes conversion only for ACCEPTED Quotes and collects an operator-recorded customer acceptance reference. The reference is not independently verified by this feature. Client-side pricing snapshot/cache correctness is handled separately in PR #368; it is not part of this conversion transaction.
