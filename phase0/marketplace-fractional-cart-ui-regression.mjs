@@ -86,6 +86,12 @@ assert.throws(() => parseMarketplaceCartQuantity('0.5', delivery),
 assert.throws(() => parseMarketplaceCartQuantity('2', delivery),
   /quantity must be exactly one/,
   'delivery services must not allow multiple units');
+const formerProduct = parseMarketplaceCartQuantity('2', {
+  ...delivery, item_type: 'product', service_profile: null,
+});
+assert.throws(() => rebaseMarketplaceCartEntry(formerProduct, delivery),
+  /quantity must be exactly one/,
+  'a listing changed to delivery must not retain a multi-unit stale cart');
 
 for (const invalid of ['0', '-1', '1.2345', '1e-2', 'NaN']) {
   assert.throws(() => parseMarketplaceCartQuantity(invalid, kg),
@@ -97,10 +103,11 @@ assert.throws(() => parseMarketplaceCartQuantity('100000.001', kg),
   /100,000-unit limit/,
   'the client must not create a cart quantity the server will reject for the per-line ceiling');
 
-const [checkoutSource, listingsSource, windowBridgeSource] = await Promise.all([
+const [checkoutSource, listingsSource, windowBridgeSource, cartSource] = await Promise.all([
   readFile(new URL('../app/src/marketplace/checkout.js', import.meta.url), 'utf8'),
   readFile(new URL('../app/src/marketplace/listings.js', import.meta.url), 'utf8'),
   readFile(new URL('../app/src/window-bridge.js', import.meta.url), 'utf8'),
+  readFile(new URL('../app/src/marketplace/cart.js', import.meta.url), 'utf8'),
 ]);
 assert.match(checkoutSource, /qty: formatMarketplaceCartEntryQuantity\(entry\)/,
   'checkout must persist canonical decimal text rather than floating-point quantity values');
@@ -124,6 +131,10 @@ assert.match(listingsSource, /const precisionChanged = Boolean\(inCart\)/,
   'precision drift must be visible before checkout');
 assert.match(listingsSource, /quantityContract\.singleUnitOnly/,
   'B2C/P2P delivery services must render a fixed one-unit buyer selection');
+assert.match(listingsSource, /deliveryRuleChanged/,
+  'delivery rule changes must be visible before checkout');
+assert.match(cartSource, /existing && currentContract\.singleUnitOnly && change < 0/,
+  'a stale multi-unit cart must remain removable if a listing becomes single-unit delivery');
 assert.match(windowBridgeSource, /updateMarketCartQuantity/,
   'the decimal input handler must be exposed to the PWA inline event bridge');
 
