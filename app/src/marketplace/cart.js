@@ -20,6 +20,7 @@ import {
   marketplaceCartEntryQuantityUnits,
   marketplaceCartEntryStepperUnits,
   rebaseMarketplaceCartEntry,
+  marketplaceQuantityContract,
 } from './quantity.js';
 
 export let marketplaceCart = {}; // { listing_id: { listing, qty } }
@@ -73,10 +74,10 @@ export function updateMarketCartQuantity(listingId, rawQuantity) {
   }
   const existing = marketplaceCart[listingId];
   if (existing) {
-    try {
-      rebaseMarketplaceCartEntry(existing, listing);
-    } catch (error) {
-      showToast(error?.message || 'This listing quantity changed. Remove it and add it again.');
+    const previousUnit = existing.unit ?? existing.listing?.unit ?? null;
+    const currentUnit = marketplaceQuantityContract(listing).unit;
+    if (previousUnit !== currentUnit) {
+      showToast('This listing quantity unit changed. Remove it and add it again.');
       renderMarketplace();
       return;
     }
