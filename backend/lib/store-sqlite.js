@@ -9387,21 +9387,15 @@ export async function saveCatalog(chatId, incomingProducts) {
       // remain exactly representable at the finer scale. Unit changes and
       // precision reductions would reinterpret historical quantities, so they
       // are locked once commercial or inventory history exists.
-      const quantityContractWouldReinterpretHistory = previousUnit !== (product.unit || '')
+      const quantityContractWouldReinterpretInventory = previousUnit !== (product.unit || '')
         || product.quantity_precision < previousPrecision;
-      if (quantityContractWouldReinterpretHistory) {
+      if (quantityContractWouldReinterpretInventory) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
         const hasInventoryHistory = tenant?.organization_id && db.prepare(
           'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? LIMIT 1'
         ).get(String(tenant.organization_id), String(product.id));
-        const hasOrderHistory = db.prepare('SELECT order_json FROM orders WHERE chat_id = ?').all(key).some(orderRow => {
-          const order = parseJSON(orderRow.order_json, {});
-          return (Array.isArray(order.items) ? order.items : []).some(item =>
-            String(item?.item_id ?? item?.product_id ?? item?.productId ?? item?.id ?? '') === String(product.id)
-          );
-        });
-        if (hasInventoryHistory || hasOrderHistory) {
-          throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease after order or physical inventory history exists'), {
+        if (hasInventoryHistory) {
+          throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease after physical inventory history exists'), {
             statusCode: 409, code: 'CATALOG_QUANTITY_CONTRACT_LOCKED',
           });
         }
