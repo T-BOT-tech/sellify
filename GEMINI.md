@@ -22,12 +22,12 @@ Preserve the full commerce lifecycle and its boundaries:
 - Accepted commercial snapshots are immutable.
 - Offline queueing is not server acceptance. Unknown outcomes remain unknown until reconciled.
 - Backend authorization is authoritative. Do not create competing identity, membership, financial or inventory authorities.
-- Preserve exact GAP-1.25 fallback behavior: \`TX-${payment.id}\`.
+- Preserve exact GAP-1.25 fallback behavior: `TX-${payment.id}`.
 - Preserve tenant isolation, idempotency, append-only evidence, auditability, financial invariants and rollback safety.
 - Do not weaken tests, remove assertions, or rewrite unrelated subsystems to make a task pass.
 
 ## Repository context
-- The repository is an offline-first PWA in \`app/\` with a Node.js backend in \`backend/\`.
+- The repository is an offline-first PWA in `app/` with a Node.js backend in `backend/`.
 - Backend persistence uses SQLite; backend package declares Node.js >=24.
 - Root CI uses Node.js 24 and includes extensive domain regression and browser checks.
 - Inspect the current implementation and tests before proposing or changing behavior. Do not assume that a feature is absent based only on a shallow search.
@@ -42,8 +42,8 @@ The following work is explicitly parked and must remain untouched unless the rep
 These holds do not prohibit unrelated new branches and PRs. Never merge any PR unless the owner explicitly authorizes that specific merge.
 
 ## Operational and security constraints
-- Work only in a fresh, task-specific branch created from \`main\`.
-- Never push changes to \`main\`, rewrite history, force-push, or alter existing PR branches.
+- Work only in a fresh, task-specific branch created from `main`.
+- Never push changes to `main`, rewrite history, force-push, or alter existing PR branches.
 - Never merge PRs or deploy production.
 - Never use production credentials, trigger live financial operations, or change provider/account settings.
 - Do not modify GitHub secrets, environments, branch protections, or repository permissions.
@@ -53,11 +53,11 @@ These holds do not prohibit unrelated new branches and PRs. Never merge any PR u
 - If scope, authority, data lineage, migration safety, or expected behavior is ambiguous, stop and ask for clarification.
 
 ## Required workflow
-1. Inspect the current \`main\` baseline and relevant open PRs/issues before planning.
+1. Inspect the current `main` baseline and relevant open PRs/issues before planning.
 2. Identify the owning domain and existing canonical authority.
 3. Plan the smallest safe vertical slice without reducing the broader Commerce OS vision.
 4. State exact files, invariants, migration implications, tests and rollback strategy.
-5. For execution, use only the exact human-approved plan. Create a fresh branch and open a new PR targeting \`main\`.
+5. For execution, use only the exact human-approved plan. Create a fresh branch and open a new PR targeting `main`.
 6. Never claim tests passed unless a current GitHub Actions run proves it. Distinguish code review, static inspection and executed tests.
 7. Report changed files, commits, PR URL, CI state, known gaps and follow-up work.
 
