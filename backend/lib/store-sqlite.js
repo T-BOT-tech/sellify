@@ -9393,7 +9393,7 @@ export async function saveCatalog(chatId, incomingProducts) {
       if (quantityContractWouldReinterpretInventory) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
         const hasInventoryHistory = tenant?.organization_id && db.prepare(
-          'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? LIMIT 1'
+          'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? AND quantity != 0 LIMIT 1'
         ).get(String(tenant.organization_id), String(product.id));
         if (hasInventoryHistory) {
           throw Object.assign(new Error('Catalog quantity unit cannot change and precision cannot decrease after physical inventory history exists'), {
@@ -9404,7 +9404,7 @@ export async function saveCatalog(chatId, incomingProducts) {
       if (previousType !== nextType) {
         const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(key);
         const hasInventoryHistory = tenant?.organization_id && db.prepare(
-          'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? LIMIT 1'
+          'SELECT 1 FROM inventory_movements WHERE organization_id = ? AND product_id = ? AND quantity != 0 LIMIT 1'
         ).get(String(tenant.organization_id), String(product.id));
         const hasOrderHistory = db.prepare('SELECT order_json FROM orders WHERE chat_id = ?').all(key).some(orderRow => {
           const order = parseJSON(orderRow.order_json, {});
