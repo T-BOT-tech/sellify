@@ -156,6 +156,7 @@ export function renderMarketplace() {
     const precisionChanged = Boolean(inCart)
       && Number(inCart.quantity_precision ?? 0) !== quantityContract.precision;
     const step = quantityContract.inputStep;
+    const displayedQty = quantityContract.singleUnitOnly ? '1' : qty;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
     const vCode = item.vendor_code || item.seller_id;
@@ -186,15 +187,16 @@ export function renderMarketplace() {
               min="0"
               max="100000"
               step="${step}"
-              value="${escapeAttr(qty)}"
+              value="${escapeAttr(displayedQty)}"
+              ${quantityContract.singleUnitOnly ? 'disabled' : ''}
               aria-label="Quantity${cartUnit ? ` in ${escapeAttr(cartUnit)}` : ''}"
               data-listing-id="${escapeAttr(item.listing_id)}"
               onchange="updateMarketCartQuantity(this.dataset.listingId, this.value)"
             >
           </label>
           <div class="stepper">
-            <button type="button" aria-label="Decrease quantity" data-listing-id="${escapeAttr(item.listing_id)}" onclick="updateMarketCartQty(this.dataset.listingId, -1)">−</button>
-            <button type="button" aria-label="Increase quantity" data-listing-id="${escapeAttr(item.listing_id)}" onclick="updateMarketCartQty(this.dataset.listingId, 1)">+</button>
+            <button type="button" aria-label="Decrease quantity" data-listing-id="${escapeAttr(item.listing_id)}" ${quantityContract.singleUnitOnly && !inCart ? 'disabled' : ''} onclick="updateMarketCartQty(this.dataset.listingId, -1)">−</button>
+            <button type="button" aria-label="${quantityContract.singleUnitOnly ? (inCart ? 'Already added' : 'Add one delivery service') : 'Increase quantity'}" data-listing-id="${escapeAttr(item.listing_id)}" ${quantityContract.singleUnitOnly && inCart ? 'disabled' : ''} onclick="updateMarketCartQty(this.dataset.listingId, 1)">${quantityContract.singleUnitOnly ? (inCart ? 'Added' : 'Add') : '+'}</button>
           </div>
         </div>
         ${unitChanged
