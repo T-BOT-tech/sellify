@@ -72,5 +72,8 @@ for (const invalid of ['0', '-1', '1.2345', '1e-2', 'NaN']) {
 }
 assert.throws(() => parseMarketplaceCartQuantity('0.5', { ...kg, unit: '', quantity_precision: 3 }),
   /positive decimal|precision/i);
+assert.throws(() => parseMarketplaceCartQuantity('100000.001', kg),
+  /100,000-unit limit/,
+  'the client must not create a cart quantity the server will reject for the per-line ceiling');
 
 console.log('Marketplace fractional cart UI regression: PASS');
