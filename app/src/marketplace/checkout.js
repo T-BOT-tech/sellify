@@ -32,6 +32,20 @@ import { getActivePlatform } from '../platform/index.js';
 // nothing imports main.js back except window-bridge.js.
 import { switchTab } from '../ui/tabs.js';
 import { showToast } from '../ui/toast.js';
+import {
+  formatMarketplaceCartEntryQuantity,
+  marketplaceCartEntryContract,
+  marketplaceCartEntryIsFractional,
+  marketplaceCartEntryLineTotal,
+  rebaseMarketplaceCartEntry,
+} from './quantity.js';
+
+function resolveCurrentMarketplaceCartEntries(entries) {
+  return entries.map(entry => {
+    const listing = marketplaceListings.find(item => item.listing_id === entry.listing.listing_id) || entry.listing;
+    return { entry: rebaseMarketplaceCartEntry(entry, listing), listing };
+  });
+}
 
 export function openMarketCheckoutModal() {
   const entries = Object.values(marketplaceCart);
@@ -41,10 +55,14 @@ export function openMarketCheckoutModal() {
   const totalDisplay = document.getElementById('marketModalTotal');
   const custInput = document.getElementById('marketCustName');
   const parcelFields = document.getElementById('marketServiceDeliveryFields');
-  const needsParcelDetails = entries.some(entry => {
-    const listing = marketplaceListings.find(item => item.listing_id === entry.listing.listing_id) || entry.listing;
-    return isParcelDeliveryListing(listing);
-  });
+  let checkoutEntries;
+  try {
+    checkoutEntries = resolveCurrentMarketplaceCartEntries(entries);
+  } catch (error) {
+    showToast(error?.message || 'A listing quantity changed. Review the cart before checkout.');
+    return;
+  }
+  const needsParcelDetails = checkoutEntries.some(({ listing }) => isParcelDeliveryListing(listing));
   if (parcelFields) parcelFields.style.display = needsParcelDetails ? 'block' : 'none';
   for (const fieldId of ['marketServicePickup', 'marketServiceDestination']) {
     const field = document.getElementById(fieldId);
@@ -61,20 +79,32 @@ export function openMarketCheckoutModal() {
   const grouped = {};
   const totalsByCurrency = new Map();
 
-  entries.forEach(e => {
-    const sId = e.listing.seller_id;
-    const sName = e.listing.seller_name || 'Store';
-    const vCode = e.listing.vendor_code || sId;
-    const currency = String(e.listing.currency || 'ETB').trim().toUpperCase();
+  checkoutEntries.forEach(({ entry, listing }) => {
+    const sId = listing.seller_id;
+    const sName = listing.seller_name || 'Store';
+    const vCode = listing.vendor_code || sId;
+    const currency = String(listing.currency || 'ETB').trim().toUpperCase();
     const groupKey = `${sId}:${currency}`;
 
     if (!grouped[groupKey]) {
       grouped[groupKey] = { seller_name: sName, vendor_code: vCode, currency, items: [], sub_total: 0 };
     }
-    const itemTotal = e.qty * e.listing.price;
-    grouped[groupKey].items.push({ name: e.listing.title, qty: e.qty, price: e.listing.price, total: itemTotal });
-    grouped[groupKey].sub_total += itemTotal;
-    totalsByCurrency.set(currency, (totalsByCurrency.get(currency) || 0) + itemTotal);
+    const itemTotal = marketplaceCartEntryLineTotal(entry);
+    const groupTotal = grouped[groupKey].sub_total + itemTotal;
+    const currencyTotal = (totalsByCurrency.get(currency) || 0) + itemTotal;
+    if (!Number.isSafeInteger(groupTotal) || !Number.isSafeInteger(currencyTotal)) {
+      showToast('Marketplace checkout total exceeds supported money precision.');
+      return;
+    }
+    const contract = marketplaceCartEntryContract(entry);
+    grouped[groupKey].items.push({
+      name: listing.title,
+      qty: formatMarketplaceCartEntryQuantity(entry),
+      unit: contract.unit,
+      total: itemTotal,
+    });
+    grouped[groupKey].sub_total = groupTotal;
+    totalsByCurrency.set(currency, currencyTotal);
   });
 
   if (container) {
@@ -86,7 +116,7 @@ export function openMarketCheckoutModal() {
         </div>
         ${g.items.map(it => `
           <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
-            <span>${it.qty}× ${escapeHtml(it.name)}</span>
+            <span>${it.qty}${it.unit ? ` ${escapeHtml(it.unit)}` : ''} × ${escapeHtml(it.name)}</span>
             <span style="font-family:var(--mono);">${formatMoney(it.total, g.currency)} ${escapeHtml(g.currency)}</span>
           </div>
         `).join('')}
@@ -172,7 +202,7 @@ function cartMatchesIntent(intent) {
   const requested = new Map(intent.request.items.map(item => [String(item.listing_id), item]));
   return entries.every(entry => {
     const item = requested.get(String(entry.listing.listing_id));
-    return item && Number(item.qty) === Number(entry.qty);
+    return item && String(item.qty) === formatMarketplaceCartEntryQuantity(entry);
   });
 }
 
@@ -230,24 +260,29 @@ async function submitMarketplaceOrderOnce() {
 
   const custName = (document.getElementById('marketCustName').value || '').trim() || 'Telegram Buyer';
   const custPhone = (document.getElementById('marketCustPhone').value || '').trim();
-  const items = entries.map(e => {
-    const listing = marketplaceListings.find(l => l.listing_id === e.listing.listing_id) || e.listing;
-    return {
-      listing_id: listing.listing_id,
-      seller_id: listing.seller_id,
-      item_id: listing.item_id,
-      vendor_code: listing.vendor_code,
-      name: listing.title,
-      price: listing.price,
-      currency: String(listing.currency || 'ETB').trim().toUpperCase(),
-      qty: e.qty,
-      category: listing.category,
-      // Transport metadata only; backend catalog is authoritative.
-      item_type: listing.item_type === 'service' ? 'service' : 'product',
-    };
-  });
-  const parcelListing = entries
-    .map(entry => marketplaceListings.find(item => item.listing_id === entry.listing.listing_id) || entry.listing)
+  let checkoutEntries;
+  try {
+    checkoutEntries = resolveCurrentMarketplaceCartEntries(entries);
+  } catch (error) {
+    showToast(error?.message || 'A listing quantity changed. Review the cart before checkout.');
+    return;
+  }
+  const items = checkoutEntries.map(({ entry, listing }) => ({
+    listing_id: listing.listing_id,
+    seller_id: listing.seller_id,
+    item_id: listing.item_id,
+    vendor_code: listing.vendor_code,
+    name: listing.title,
+    price: listing.price,
+    currency: String(listing.currency || 'ETB').trim().toUpperCase(),
+    // Send canonical decimal text. The server resolves unit/precision from
+    // the seller catalog and does not trust buyer-supplied quantity metadata.
+    qty: formatMarketplaceCartEntryQuantity(entry),
+    category: listing.category,
+    item_type: listing.item_type === 'service' ? 'service' : 'product',
+  }));
+  const parcelListing = checkoutEntries
+    .map(({ listing }) => listing)
     .find(isParcelDeliveryListing);
   let serviceDelivery = null;
   if (parcelListing) {
@@ -270,12 +305,18 @@ async function submitMarketplaceOrderOnce() {
     ? String(buyerProfile.id)
     : (currentStaff ? String(currentStaff.id) : 'web_user');
   const totalsByCurrency = {};
-  for (const item of items) {
-    const currency = String(item.currency || 'ETB').trim().toUpperCase();
-    totalsByCurrency[currency] = (totalsByCurrency[currency] || 0) + (item.qty * item.price);
+  for (const { entry, listing } of checkoutEntries) {
+    const currency = String(listing.currency || 'ETB').trim().toUpperCase();
+    const nextTotal = (totalsByCurrency[currency] || 0) + marketplaceCartEntryLineTotal(entry);
+    if (!Number.isSafeInteger(nextTotal)) {
+      showToast('Marketplace checkout total exceeds supported money precision.');
+      return;
+    }
+    totalsByCurrency[currency] = nextTotal;
   }
   const currencyCodes = Object.keys(totalsByCurrency).sort();
   const isSingleCurrency = currencyCodes.length === 1;
+  const hasFractionalQuantities = checkoutEntries.some(({ entry }) => marketplaceCartEntryIsFractional(entry));
   const request = {
     buyer_id: buyerIdentity,
     buyer_identity: buyerIdentity,
@@ -286,9 +327,9 @@ async function submitMarketplaceOrderOnce() {
   };
   const intent = { idempotencyKey: 'marketplace-' + uid(), request, createdAt: Date.now() };
 
-  // The legacy Telegram bot handoff has one scalar total. Keep that channel
-  // path for single-currency carts; mixed-currency carts use the canonical API
-  // so no cross-currency sum is fabricated or sent to the bot as one amount.
+  // The legacy Telegram bot handoff has a whole-number quantity contract.
+  // Fractional and mixed-currency carts use the canonical API, which enforces
+  // exact quantity snapshots and preserves separate currency totals.
   const twaPayload = {
     type: 'marketplace',
     is_marketplace: true,
@@ -303,9 +344,9 @@ async function submitMarketplaceOrderOnce() {
       currency_mode: 'MULTI',
       totals_by_currency: totalsByCurrency,
     }),
-    items,
+    items: items.map(item => ({ ...item, qty: Number(item.qty) })),
   };
-  if (platform.id === 'telegram' && platform.isActive() && isSingleCurrency) {
+  if (platform.id === 'telegram' && platform.isActive() && isSingleCurrency && !hasFractionalQuantities) {
     // Persist a separate handoff record before transport. Do not reuse the API
     // retry queue: an unacknowledged Telegram handoff must not be POSTed again
     // automatically, because the bot may already have received it.
