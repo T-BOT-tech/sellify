@@ -46,6 +46,13 @@ assert.match(storeSource, /quantity_units:\s*quantityLine\.quantity_units/);
 assert.match(storeSource, /quantity_precision:\s*quantityLine\.quantity_precision/);
 assert.match(storeSource, /marketplaceStockQuantityUnits/);
 assert.match(storeSource, /CATALOG_QUANTITY_CONTRACT_LOCKED/);
+assert.match(storeSource, /GROUP BY location_id/,
+  'Catalog quantity contract lock must assess each location independently');
+assert.match(storeSource, /ABS\(ROUND\(balance \* 1000000\)\) > 0/,
+  'offsetting inventory balances across locations must not hide on-hand stock');
+assert.match(storeSource, /restoredUnits > BigInt\(Number\.MAX_SAFE_INTEGER\)/,
+  'cancellation must reject unsafe restoration instead of clamping the stock projection');
+
 assert.match(storeSource, /items: requestIntentItems/);
 assert.match(storeSource, /Hash the buyer's normalized decimal intent before reading mutable Catalog/);
 assert.match(storeSource, /if \(idempotencyKey\) \{/,
