@@ -1,0 +1,29 @@
+name: Marketplace Fractional Quantity Contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/lib/marketplace-quantity.js"
+      - "backend/lib/store-sqlite.js"
+      - "phase0/marketplace-fractional-quantity-regression.mjs"
+      - ".github/workflows/marketplace-fractional-quantity.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/lib/marketplace-quantity.js"
+      - "backend/lib/store-sqlite.js"
+      - "phase0/marketplace-fractional-quantity-regression.mjs"
+      - ".github/workflows/marketplace-fractional-quantity.yml"
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node --check backend/lib/marketplace-quantity.js
+      - run: node --check backend/lib/store-sqlite.js
+      - run: node phase0/marketplace-fractional-quantity-regression.mjs
