@@ -98,8 +98,10 @@ assert.match(listingsSource, /type="number"[\s\S]*?step="\$\{step\}"[\s\S]*?upda
   'listing cards must expose unit-aware decimal quantity input');
 assert.match(listingsSource, /rebaseMarketplaceCartEntry\(entry, currentListing\)/,
   'listing refresh must update compatible cart price snapshots without changing quantity semantics');
-assert.match(listingsSource, /quantityContractChanged/,
-  'unit or precision drift must be visible before checkout');
+assert.match(listingsSource, /const unitChanged = Boolean\(inCart\)/,
+  'unit drift must be visible before checkout');
+assert.match(listingsSource, /const precisionChanged = Boolean\(inCart\)/,
+  'precision drift must be visible before checkout');
 assert.match(windowBridgeSource, /updateMarketCartQuantity/,
   'the decimal input handler must be exposed to the PWA inline event bridge');
 
