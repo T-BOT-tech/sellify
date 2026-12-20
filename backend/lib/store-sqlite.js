@@ -14784,7 +14784,9 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
     buyerIdentity,
     customerName: String(customer_name || '').trim(),
     customerPhone: String(customer_phone || '').trim(),
-    items: normalizedItems,
+    // Keep the idempotency identity independent of mutable catalog metadata.
+    // For whole-number legacy requests this preserves the original hash shape.
+    items: normalizedItems.map(({ seller_id, item_id, qty }) => ({ seller_id, item_id, qty })),
     serviceDelivery: normalizedServiceDelivery,
   })).digest('hex');
 
@@ -14924,7 +14926,14 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
             eventId: movementEventId,
             occurredAt: nowIso(),
             reason: 'Marketplace checkout',
-            metadata: { marketplaceOrderId, sellerId, quantity: qty },
+            metadata: {
+              marketplaceOrderId,
+              sellerId,
+              quantity: qty,
+              quantity_units: quantityLine.quantity_units,
+              quantity_precision: quantityLine.quantity_precision,
+              unit: quantityLine.unit,
+            },
           }, null);
           product.stock = canonicalBalance - qty;
           product.stock_revision = (Number.isInteger(row.stock_revision) ? row.stock_revision : 0) + 1;
