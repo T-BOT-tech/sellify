@@ -19,7 +19,11 @@ import { loadJSON, saveJSON } from '../storage/json.js';
 import { sanitizeRemoteListings } from '../sync/catalog.js';
 import { t } from '../ui/i18n.js';
 import { marketplaceCart, updateMultiCartBar } from './cart.js';
-import { formatMarketplaceCartEntryQuantity, marketplaceQuantityContract } from './quantity.js';
+import {
+  formatMarketplaceCartEntryQuantity,
+  marketplaceQuantityContract,
+  rebaseMarketplaceCartEntry,
+} from './quantity.js';
 
 // Phase 4: seed/fallback prices below are in integer minor units (birr
 // cents), matching the convention every product/order price in the app
@@ -46,6 +50,23 @@ export async function fetchMarketplaceListings() {
       const data = await res.json();
       if (data.results && data.results.length) {
         setMarketplaceListings(sanitizeRemoteListings(data.results));
+        // Refresh price and metadata snapshots when the listing contract remains
+        // compatible. Never silently reinterpret a cart quantity after a unit
+        // or precision change; keep the old snapshot visible with a warning.
+        for (const [listingId, entry] of Object.entries(marketplaceCart)) {
+          const currentListing = marketplaceListings.find(item => item.listing_id === listingId);
+          if (!currentListing) continue;
+          try {
+            marketplaceCart[listingId] = rebaseMarketplaceCartEntry(entry, currentListing);
+          } catch (error) {
+            const previousUnit = entry.unit ?? entry.listing?.unit ?? null;
+            const currentUnit = typeof currentListing.unit === 'string' && currentListing.unit.trim()
+              ? currentListing.unit.trim().slice(0, 40) : null;
+            if (previousUnit === currentUnit) {
+              marketplaceCart[listingId] = { ...entry, listing: currentListing };
+            }
+          }
+        }
         saveJSON('ledger_marketplace_listings', marketplaceListings);
         renderMarketplace();
       }
@@ -131,7 +152,10 @@ export function renderMarketplace() {
     const qty = inCart ? formatMarketplaceCartEntryQuantity(inCart) : '0';
     const quantityContract = marketplaceQuantityContract(item);
     const cartUnit = inCart ? inCart.unit : quantityContract.unit;
-    const unitChanged = Boolean(inCart) && (inCart.unit ?? null) !== (quantityContract.unit ?? null);
+    const quantityContractChanged = Boolean(inCart) && (
+      (inCart.unit ?? null) !== (quantityContract.unit ?? null)
+      || Number(inCart.quantity_precision ?? 0) !== quantityContract.precision
+    );
     const step = quantityContract.inputStep;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
@@ -174,7 +198,7 @@ export function renderMarketplace() {
             <button type="button" aria-label="Increase quantity" data-listing-id="${escapeAttr(item.listing_id)}" onclick="updateMarketCartQty(this.dataset.listingId, 1)">+</button>
           </div>
         </div>
-        ${unitChanged ? '<small class="market-quantity-warning">This listing unit changed. Set quantity to 0, then add it again.</small>' : ''}
+        ${quantityContractChanged ? '<small class="market-quantity-warning">Listing quantity rules changed. Update the quantity or set it to 0 and add it again.</small>' : ''}
       </div>
     `;
   }).join('');
