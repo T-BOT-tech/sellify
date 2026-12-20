@@ -7,7 +7,6 @@ on:
       - "backend/lib/marketplace-quantity.js"
       - "backend/lib/store-sqlite.js"
       - "phase0/marketplace-fractional-quantity-regression.mjs"
-      - "phase0/gap-2-production-readiness-regression.mjs"
       - ".github/workflows/marketplace-fractional-quantity.yml"
   push:
     branches: [main]
@@ -25,7 +24,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: sha256sum phase0/gap-2-production-readiness-regression.mjs
       - run: node --check backend/lib/marketplace-quantity.js
       - run: node --check backend/lib/store-sqlite.js
       - run: node phase0/marketplace-fractional-quantity-regression.mjs
