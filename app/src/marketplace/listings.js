@@ -152,10 +152,10 @@ export function renderMarketplace() {
     const qty = inCart ? formatMarketplaceCartEntryQuantity(inCart) : '0';
     const quantityContract = marketplaceQuantityContract(item);
     const cartUnit = inCart ? inCart.unit : quantityContract.unit;
-    const quantityContractChanged = Boolean(inCart) && (
-      (inCart.unit ?? null) !== (quantityContract.unit ?? null)
-      || Number(inCart.quantity_precision ?? 0) !== quantityContract.precision
-    );
+    const unitChanged = Boolean(inCart) && (inCart.unit ?? null) !== (quantityContract.unit ?? null);
+    const precisionChanged = Boolean(inCart)
+      && Number(inCart.quantity_precision ?? 0) !== quantityContract.precision;
+    const quantityContractChanged = unitChanged || precisionChanged;
     const step = quantityContract.inputStep;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
@@ -198,7 +198,9 @@ export function renderMarketplace() {
             <button type="button" aria-label="Increase quantity" data-listing-id="${escapeAttr(item.listing_id)}" onclick="updateMarketCartQty(this.dataset.listingId, 1)">+</button>
           </div>
         </div>
-        ${quantityContractChanged ? '<small class="market-quantity-warning">Listing quantity rules changed. Update the quantity or set it to 0 and add it again.</small>' : ''}
+        ${unitChanged
+          ? '<small class="market-quantity-warning">Listing unit changed. Set quantity to 0, then add it again.</small>'
+          : (precisionChanged ? '<small class="market-quantity-warning">Quantity precision changed. Adjust the quantity to the new step or remove and re-add it.</small>' : '')}
       </div>
     `;
   }).join('');
