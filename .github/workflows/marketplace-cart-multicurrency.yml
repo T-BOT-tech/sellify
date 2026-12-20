@@ -17,6 +17,7 @@ on:
       - "phase0/marketplace-cart-multicurrency-regression.mjs"
       - "phase0/marketplace-fractional-cart-ui-regression.mjs"
       - "phase0/shared-quantity-contract-regression.mjs"
+      - "phase0/first-experience-service-catalog-frontend-sync-regression.mjs"
       - ".github/workflows/marketplace-cart-multicurrency.yml"
 
 permissions:
@@ -52,3 +53,5 @@ jobs:
         run: node phase0/marketplace-cart-multicurrency-regression.mjs
       - name: Verify Marketplace fractional cart UI contract
         run: node phase0/marketplace-fractional-cart-ui-regression.mjs
+      - name: Verify service catalog and Marketplace checkout compatibility
+        run: node phase0/first-experience-service-catalog-frontend-sync-regression.mjs
