@@ -102,6 +102,64 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Verify the exact approved plan comment
+        uses: actions/github-script@v7
+        env:
+          REQUEST_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          TRIGGER_CREATED_AT: ${{ github.event.comment.created_at }}
+          APPROVING_ACTOR: ${{ github.actor }}
+        with:
+          script: |
+            const fs = require('fs');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issueNumber = Number(process.env.ISSUE_NUMBER);
+            const request = process.env.REQUEST_BODY || '';
+            const match = request.match(/@gemini-cli\\s+\\/execute\\s+(https:\\/\\/github\\.com\\/[^#\\s]+#issuecomment-(\\d+))/i);
+
+            if (!match) {
+              core.setFailed('Provide the exact URL of the assistant plan comment after /execute.');
+              return;
+            }
+
+            const planCommentId = Number(match[2]);
+            const response = await github.rest.issues.getComment({
+              owner,
+              repo,
+              comment_id: planCommentId
+            });
+            const planComment = response.data;
+            const expectedIssueUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}`;
+
+            if (planComment.user?.login !== 'github-actions[bot]') {
+              core.setFailed('The referenced plan was not posted by github-actions[bot].');
+              return;
+            }
+            if (planComment.issue_url !== expectedIssueUrl) {
+              core.setFailed('The referenced plan belongs to a different issue or pull request.');
+              return;
+            }
+            if (Date.parse(planComment.created_at) >= Date.parse(process.env.TRIGGER_CREATED_AT)) {
+              core.setFailed('The referenced plan must predate this execution approval.');
+              return;
+            }
+            if (!/(AI Assistant: Plan of Action|Implementation Plan|Proposed Plan)/i.test(planComment.body || '')) {
+              core.setFailed('The referenced comment does not contain a recognized implementation plan.');
+              return;
+            }
+
+            fs.mkdirSync('.gemini', { recursive: true });
+            fs.writeFileSync('.gemini/approved_plan.json', JSON.stringify({
+              verified: true,
+              plan: planComment.body,
+              comment_url: planComment.html_url,
+              comment_id: planComment.id,
+              issue_number: issueNumber,
+              approved_by: process.env.APPROVING_ACTOR
+            }, null, 2));
+            core.notice(`Verified plan comment #${planComment.id}; execution is explicitly approved by ${process.env.APPROVING_ACTOR}.`);
+
       - name: Run approved-plan executor
         uses: google-github-actions/run-gemini-cli@v0
         env:
