@@ -204,8 +204,16 @@ function cartMatchesIntent(intent) {
   if (entries.length !== intent.request.items.length) return false;
   const requested = new Map(intent.request.items.map(item => [String(item.listing_id), item]));
   return entries.every(entry => {
-    const item = requested.get(String(entry.listing.listing_id));
-    return item && String(item.qty) === formatMarketplaceCartEntryQuantity(entry);
+    const listing = entry.listing;
+    const item = requested.get(String(listing.listing_id));
+    const currentCurrency = String(listing.currency || 'ETB').trim().toUpperCase();
+    const requestedCurrency = String(item?.currency || 'ETB').trim().toUpperCase();
+    return Boolean(item)
+      && String(item.qty) === formatMarketplaceCartEntryQuantity(entry)
+      && String(item.seller_id || '') === String(listing.seller_id || '')
+      && String(item.item_id || '') === String(listing.item_id || '')
+      && Number(item.price) === Number(listing.price)
+      && requestedCurrency === currentCurrency;
   });
 }
 
