@@ -19,6 +19,11 @@ import { loadJSON, saveJSON } from '../storage/json.js';
 import { sanitizeRemoteListings } from '../sync/catalog.js';
 import { t } from '../ui/i18n.js';
 import { marketplaceCart, updateMultiCartBar } from './cart.js';
+import {
+  formatMarketplaceCartEntryQuantity,
+  marketplaceQuantityContract,
+  rebaseMarketplaceCartEntry,
+} from './quantity.js';
 
 // Phase 4: seed/fallback prices below are in integer minor units (birr
 // cents), matching the convention every product/order price in the app
@@ -45,6 +50,23 @@ export async function fetchMarketplaceListings() {
       const data = await res.json();
       if (data.results && data.results.length) {
         setMarketplaceListings(sanitizeRemoteListings(data.results));
+        // Refresh price and metadata snapshots when the listing contract remains
+        // compatible. Never silently reinterpret a cart quantity after a unit
+        // or precision change; keep the old snapshot visible with a warning.
+        for (const [listingId, entry] of Object.entries(marketplaceCart)) {
+          const currentListing = marketplaceListings.find(item => item.listing_id === listingId);
+          if (!currentListing) continue;
+          try {
+            marketplaceCart[listingId] = rebaseMarketplaceCartEntry(entry, currentListing);
+          } catch (error) {
+            const previousUnit = entry.unit ?? entry.listing?.unit ?? null;
+            const currentUnit = typeof currentListing.unit === 'string' && currentListing.unit.trim()
+              ? currentListing.unit.trim().slice(0, 40) : null;
+            if (previousUnit === currentUnit) {
+              marketplaceCart[listingId] = { ...entry, listing: currentListing };
+            }
+          }
+        }
         saveJSON('ledger_marketplace_listings', marketplaceListings);
         renderMarketplace();
       }
@@ -127,7 +149,19 @@ export function renderMarketplace() {
 
   container.innerHTML = filtered.map(item => {
     const inCart = marketplaceCart[item.listing_id];
-    const qty = inCart ? inCart.qty : 0;
+    const qty = inCart ? formatMarketplaceCartEntryQuantity(inCart) : '0';
+    const quantityContract = marketplaceQuantityContract(item);
+    const cartUnit = inCart ? inCart.unit : quantityContract.unit;
+    const previousQuantityContract = inCart
+      ? marketplaceQuantityContract(inCart, { strict: true })
+      : null;
+    const unitChanged = Boolean(inCart) && (inCart.unit ?? null) !== (quantityContract.unit ?? null);
+    const precisionChanged = Boolean(inCart)
+      && Number(inCart.quantity_precision ?? 0) !== quantityContract.precision;
+    const deliveryRuleChanged = Boolean(inCart)
+      && previousQuantityContract.singleUnitOnly !== quantityContract.singleUnitOnly;
+    const step = quantityContract.inputStep;
+    const displayedQty = quantityContract.singleUnitOnly && !inCart ? '1' : qty;
     const curr = item.currency || 'ETB';
     const sName = item.seller_name || 'Community Stall';
     const vCode = item.vendor_code || item.seller_id;
@@ -144,16 +178,39 @@ export function renderMarketplace() {
             </div>
           </div>
           <div style="font-family:var(--mono); font-weight:700; font-size:15px; color:var(--teal); text-align:right;">
-            ${formatMoney(item.price)} ${escapeHtml(curr)}
+            ${formatMoney(item.price, curr)} ${escapeHtml(curr)}
+            ${quantityContract.unit ? `<small class="market-unit-price">per ${escapeHtml(quantityContract.unit)}</small>` : ''}
           </div>
         </div>
-        <div style="display:flex; justify-content:flex-end; align-items:center; border-top:1px dashed var(--line); padding-top:6px;">
-          <div class="stepper">
-            <button type="button" onclick="updateMarketCartQty('${item.listing_id}', -1)">−</button>
-            <span class="qty">${qty}</span>
-            <button type="button" onclick="updateMarketCartQty('${item.listing_id}', 1)">+</button>
+        <div class="market-quantity-row">
+          <label class="market-quantity-control">
+            <span>Quantity${cartUnit ? ` (${escapeHtml(cartUnit)})` : ''}</span>
+            <input
+              class="market-qty-input"
+              type="number"
+              inputmode="decimal"
+              min="0"
+              max="100000"
+              step="${step}"
+              value="${escapeAttr(displayedQty)}"
+              ${quantityContract.singleUnitOnly ? 'disabled' : ''}
+              aria-label="Quantity${cartUnit ? ` in ${escapeAttr(cartUnit)}` : ''}"
+              data-listing-id="${escapeAttr(item.listing_id)}"
+              onchange="updateMarketCartQuantity(this.dataset.listingId, this.value)"
+            >
+          </label>
+          <div class="stepper ${quantityContract.singleUnitOnly ? 'single-unit' : ''}">
+            <button type="button" aria-label="Decrease quantity" data-listing-id="${escapeAttr(item.listing_id)}" ${quantityContract.singleUnitOnly && !inCart ? 'disabled' : ''} onclick="updateMarketCartQty(this.dataset.listingId, -1)">−</button>
+            <button type="button" aria-label="${quantityContract.singleUnitOnly ? (inCart ? 'Already added' : 'Add one delivery service') : 'Increase quantity'}" data-listing-id="${escapeAttr(item.listing_id)}" ${quantityContract.singleUnitOnly && inCart ? 'disabled' : ''} onclick="updateMarketCartQty(this.dataset.listingId, 1)">${quantityContract.singleUnitOnly ? (inCart ? 'Added' : 'Add') : '+'}</button>
           </div>
         </div>
+        ${unitChanged
+          ? '<small class="market-quantity-warning">Listing unit changed. Set quantity to 0, then add it again.</small>'
+          : (deliveryRuleChanged && quantityContract.singleUnitOnly
+            ? '<small class="market-quantity-warning">This delivery service now requires exactly one unit. Remove it and add it again.</small>'
+            : (precisionChanged
+              ? '<small class="market-quantity-warning">Quantity precision changed. Adjust the quantity to the new step or remove and re-add it.</small>'
+              : (deliveryRuleChanged ? '<small class="market-quantity-warning">Delivery quantity rules changed. Review the cart selection.</small>' : '')))}
       </div>
     `;
   }).join('');

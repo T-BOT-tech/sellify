@@ -5,7 +5,19 @@ on:
     paths:
       - "app/src/marketplace/cart.js"
       - "app/src/marketplace/cart-totals.js"
+      - "app/src/marketplace/quantity.js"
+      - "app/src/marketplace/listings.js"
+      - "app/src/marketplace/checkout.js"
+      - "app/src/main.js"
+      - "app/src/window-bridge.js"
+      - "app/styles.css"
+      - "app/browser-backend-modules.mjs"
+      - "shared/quantity.js"
+      - "backend/lib/quantity.js"
       - "phase0/marketplace-cart-multicurrency-regression.mjs"
+      - "phase0/marketplace-fractional-cart-ui-regression.mjs"
+      - "phase0/shared-quantity-contract-regression.mjs"
+      - "phase0/first-experience-service-catalog-frontend-sync-regression.mjs"
       - ".github/workflows/marketplace-cart-multicurrency.yml"
 
 permissions:
@@ -23,9 +35,23 @@ jobs:
           node-version: 24
       - name: Install root dependencies
         run: npm install --ignore-scripts
-      - name: Syntax-check Marketplace cart modules
+      - name: Syntax-check Marketplace quantity and cart modules
         run: |
+          node --check shared/quantity.js
+          node --check backend/lib/quantity.js
+          node --check app/src/marketplace/quantity.js
           node --check app/src/marketplace/cart.js
           node --check app/src/marketplace/cart-totals.js
-      - name: Verify Marketplace cart totals preserve currency boundaries
+          node --check app/src/marketplace/listings.js
+          node --check app/src/marketplace/checkout.js
+          node --check app/src/main.js
+          node --check app/src/window-bridge.js
+          node --check app/browser-backend-modules.mjs
+      - name: Verify shared exact quantity contract
+        run: node phase0/shared-quantity-contract-regression.mjs
+      - name: Verify Marketplace cart currency and fractional quantity totals
         run: node phase0/marketplace-cart-multicurrency-regression.mjs
+      - name: Verify Marketplace fractional cart UI contract
+        run: node phase0/marketplace-fractional-cart-ui-regression.mjs
+      - name: Verify service catalog and Marketplace checkout compatibility
+        run: node phase0/first-experience-service-catalog-frontend-sync-regression.mjs

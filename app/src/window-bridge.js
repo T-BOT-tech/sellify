@@ -73,7 +73,7 @@ import {
   toggleNewProdTag, togglePaymentMethodEnabled, transferTable, txItemMarkup,
   uid, undoDeleteOrder, undoMarkServed, updateCartStickyBar,
   updateChangeDisplay, updateI18n, updateKitchenBadge, updateKitchenNode,
-  updateKitchenTimer, updateMarketCartQty, updateMultiCartBar, updateNicheFieldVisibility,
+  updateKitchenTimer, updateMarketCartQty, updateMarketCartQuantity, updateMultiCartBar, updateNicheFieldVisibility,
   updateOrderSummary, updatePaymentMethodDetails, updateStorageInfoDisplay, updateTicketNode,
   updateViewToggleButtons, verifyPinAndSwitch, viewPaymentProof, warehouseProductOptions,
   renderDeviceList, revokeDeviceInList
@@ -138,7 +138,7 @@ if (typeof window !== 'undefined') {
   toggleNewProdTag, togglePaymentMethodEnabled, transferTable, txItemMarkup,
   uid, undoDeleteOrder, undoMarkServed, updateCartStickyBar,
   updateChangeDisplay, updateI18n, updateKitchenBadge, updateKitchenNode,
-  updateKitchenTimer, updateMarketCartQty, updateMultiCartBar, updateNicheFieldVisibility,
+  updateKitchenTimer, updateMarketCartQty, updateMarketCartQuantity, updateMultiCartBar, updateNicheFieldVisibility,
   updateOrderSummary, updatePaymentMethodDetails, updateStorageInfoDisplay, updateTicketNode,
   updateViewToggleButtons, verifyPinAndSwitch, viewPaymentProof, warehouseProductOptions, selectWarehouseLocation,
   renderDeviceList, revokeDeviceInList

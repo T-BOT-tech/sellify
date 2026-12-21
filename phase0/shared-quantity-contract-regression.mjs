@@ -5,6 +5,13 @@ import {
   quantityUnitsToNumber,
   multiplyMinorByQuantityUnits,
 } from '../backend/lib/quantity.js';
+import * as sharedQuantity from '../shared/quantity.js';
+import { BROWSER_SHARED_MODULES } from '../app/browser-backend-modules.mjs';
+
+assert.ok(BROWSER_SHARED_MODULES.includes('quantity.js'),
+  'the exact quantity contract must be explicitly exposed to browser-safe modules');
+assert.equal(parseQuantityUnits, sharedQuantity.parseQuantityUnits,
+  'backend and browser must use the same canonical quantity implementation');
 
 assert.equal(parseQuantityUnits('1.25', 2), 125);
 assert.equal(parseQuantityUnits('1.000', 2), 100, 'excess trailing zeroes do not change the exact quantity');

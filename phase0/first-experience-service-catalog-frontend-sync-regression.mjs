@@ -569,7 +569,7 @@ assert.deepEqual(
   ],
   'marketplace listing sanitizer must preserve legacy service identity and canonical item_type precedence',
 );
-assert.match(marketplaceCheckoutSource, /const listing = marketplaceListings\.find\(l => l\.listing_id === e\.listing\.listing_id\) \|\| e\.listing/,
+assert.match(marketplaceCheckoutSource, /const listing = marketplaceListings\.find\(item => item\.listing_id === entry\.listing\.listing_id\) \|\| entry\.listing/,
   'checkout must resolve the current listing after a marketplace refresh instead of trusting a stale cart snapshot');
 assert.match(marketplaceCheckoutSource, /item_type:\s*listing\.item_type === 'service' \? 'service' : 'product'/,
   'marketplace checkout transport payloads must preserve canonical listing type for Telegram/local-queue paths');
@@ -583,11 +583,13 @@ assert.match(marketplaceCheckoutSource, /let marketplaceCheckoutSubmission = nul
   'concurrent submit events must share one in-flight marketplace checkout promise');
 assert.match(
   marketplaceCheckoutSource,
-  /if \(platform\.id === 'telegram' && platform\.isActive\(\) && isSingleCurrency\) \{[\s\S]*?await writePendingMarketplaceTelegramHandoff\(intent\)[\s\S]*?if \(twaResult && twaResult\.ok\) \{[\s\S]*?server confirmation is pending[\s\S]*?return;[\s\S]*?\}[\s\S]*?Telegram handoff could not be confirmed[\s\S]*?return;[\s\S]*?\}[\s\S]*?await writePendingMarketplaceIntent\(intent\)/,
+  /if \(platform\.id === 'telegram' && platform\.isActive\(\) && isSingleCurrency && !requiresCanonicalQuantityApi\) \{[\s\S]*?await writePendingMarketplaceTelegramHandoff\(intent\)[\s\S]*?if \(twaResult && twaResult\.ok\) \{[\s\S]*?server confirmation is pending[\s\S]*?return;[\s\S]*?\}[\s\S]*?Telegram handoff could not be confirmed[\s\S]*?return;[\s\S]*?\}[\s\S]*?await writePendingMarketplaceIntent\(intent\)/,
   'Telegram handoff must be durably marked unconfirmed and return before API checkout, avoiding duplicate orders'
 );
 assert.match(marketplaceCheckoutSource, /const isSingleCurrency = currencyCodes\.length === 1/,
   'only single-currency baskets may use the legacy Telegram scalar-total handoff');
+assert.match(marketplaceCheckoutSource, /contract\.precision > 0 \|\| Boolean\(contract\.unit\)/,
+  'unit-aware listings must use the canonical API because Telegram handoff has no unit/precision contract');
 assert.match(marketplaceCheckoutSource, /Checkout was rejected/,
   'definitive marketplace 4xx errors must not be reported as pending ambiguous checkouts');
 assert.match(mainSource, /window\.addEventListener\('online', \(\) => \{ retryPendingMarketplaceCheckouts\(\); \}\)/,
