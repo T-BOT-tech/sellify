@@ -63,6 +63,7 @@ supplier_network_catalog_listings.supplier_sku is a supplier-network listing fie
 
 ## 4. Protected work and migration constraints
 
+- The main branch is currently unprotected (GitHub branch metadata reports protection disabled). No branch-protection or ruleset settings were changed in this work.
 - PR #397 remains open and draft. Its head had historical green Catalog Identity Foundation and full Sellify CI runs, but it has not been merged or production-rehearsed.
 - PRs #398–#402 remain a protected stacked operational chain based on the Catalog identity work. Do not modify or rebase them casually.
 - PR #431 is merged at this main baseline. It reserves migration 97 for the Catalog identity foundation and moves Marketplace reservation quantity metadata to migration 104.
