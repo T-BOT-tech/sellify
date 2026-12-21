@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const root = mkdtempSync(path.join(tmpdir(), 'sellify-migration-97-collision-'));
 const previousDataDir = process.env.SELLIFY_DATA_DIR;
@@ -12,8 +11,7 @@ const previousDbPath = process.env.SELLIFY_DB_PATH;
 async function runScenario(name, { catalogIdentityTable }) {
   const dataDir = path.join(root, name);
   const dbPath = path.join(dataDir, 'sellify.sqlite');
-  const fs = await import('node:fs');
-  fs.mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
 
   const seed = new DatabaseSync(dbPath);
   seed.exec(`
