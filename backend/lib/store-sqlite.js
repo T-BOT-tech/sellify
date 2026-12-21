@@ -398,6 +398,18 @@ function runMigrations() {
     );
   `);
 
+  // Migration 97 is reserved for the protected Batch 2 Catalog identity
+  // foundation. Older Marketplace builds briefly used 97 for reservation
+  // quantity columns. Reclaim that legacy marker only when the Catalog
+  // identity table is absent; Marketplace's additive extension now lives in
+  // migration 104. If the identity table exists, preserve its migration 97.
+  const catalogIdentityTableExists = Boolean(db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'catalog_product_identities'"
+  ).get());
+  if (!catalogIdentityTableExists) {
+    db.prepare('DELETE FROM schema_migrations WHERE version = 97').run();
+  }
+
   const applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version);
   if (!applied.includes(1)) {
     db.exec(`
@@ -4165,9 +4177,11 @@ if (!applied.includes(39)) {
 
 
 
-  // Migration 97: preserve exact scaled quantity snapshots for Marketplace
+  // Migration 104: preserve exact scaled quantity snapshots for Marketplace
   // reservations. Historical rows stay NULL; no prior unit/precision is guessed.
-  if (!applied.includes(97)) {
+  // Migration 97 remains exclusively owned by the protected Catalog identity
+  // foundation; see the preflight marker reconciliation above.
+  if (!applied.includes(104)) {
     const reservationColumns = new Set(
       db.prepare('PRAGMA table_info(marketplace_inventory_reservations)').all().map(column => column.name)
     );
@@ -4180,7 +4194,7 @@ if (!applied.includes(39)) {
     if (!reservationColumns.has('unit')) {
       db.exec('ALTER TABLE marketplace_inventory_reservations ADD COLUMN unit TEXT');
     }
-    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(97, nowIso());
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(104, nowIso());
   }
 }
 
