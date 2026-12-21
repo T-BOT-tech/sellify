@@ -15,7 +15,7 @@ const sharedAllowlist = new Set(BROWSER_SHARED_MODULES);
 
 assert.equal(new Set(BROWSER_BACKEND_MODULES).size, BROWSER_BACKEND_MODULES.length, 'backend allowlist has no duplicates');
 assert.equal(new Set(BROWSER_SHARED_MODULES).size, BROWSER_SHARED_MODULES.length, 'shared allowlist has no duplicates');
-assert.deepEqual(BROWSER_SHARED_MODULES, ['vertical-pack-manifests.js', 'money.js', 'quantity.js'], 'only browser-required declarative shared modules are served');
+assert.deepEqual(BROWSER_SHARED_MODULES, ['vertical-pack-manifests.js', 'money.js', 'quantity.js'], 'only browser-required pure shared modules are served');
 assert.ok(!BROWSER_BACKEND_MODULES.some(file => /(?:server\.js|store-sqlite|\.db$|\.sqlite$)/i.test(file)), 'server implementation and persistent data are never allowlisted');
 
 function fileForBrowserUrl(urlPath) {
@@ -70,6 +70,10 @@ while (pending.length) {
 
 for (const file of backendRequests) {
   const source = fs.readFileSync(path.join(ROOT, 'backend', file), 'utf8');
+  assert.doesNotMatch(source, /(?:from\s*|import\s*\()\s*['"](?:node:|fs['"]|path['"]|sqlite['"]|crypto['"]|http['"])/, `${file} has no Node-only import`);
+}
+for (const file of sharedRequests) {
+  const source = fs.readFileSync(path.join(ROOT, 'shared', file), 'utf8');
   assert.doesNotMatch(source, /(?:from\s*|import\s*\()\s*['"](?:node:|fs['"]|path['"]|sqlite['"]|crypto['"]|http['"])/, `${file} has no Node-only import`);
 }
 assert.ok(backendRequests.size > 0, 'bootstrap graph exercises shared backend modules');
