@@ -7044,6 +7044,10 @@ export async function createOrderFromAcceptedQuote(chatId, quoteId, input = {}, 
       quantity_units: String(item.quantityUnits ?? item.quantity),
       unit: String(item.unitCode || ''),
       line_total_minor: Number(item.lineTotalMinor),
+      // Preserve the canonical Catalog discriminator in the common Order-line
+      // field consumed by downstream operational domains, while retaining the
+      // explicit snapshot field for commercial traceability.
+      item_type: String(item.catalogItemType || 'product'),
       catalog_item_type: String(item.catalogItemType || 'product'),
       price_treatment: String(item.priceTreatment || 'CHARGEABLE'),
       pricing_rule_id: item.pricingRuleId || null,
@@ -8797,8 +8801,13 @@ export async function createServiceBooking(chatId, serverOrderId, input = {}, ac
     }
     const order = orderFromRow(orderRow);
     const lines = Array.isArray(order?.items) ? order.items : [];
-    if (!lines.some(item => String(item.item_id ?? item.product_id ?? item.id ?? '') === serviceItemId && String(item.item_type || '').toLowerCase() === 'service')) {
-      throw Object.assign(new Error('Booking must reference a service line on this canonical order'), { statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_INVALID' });
+    if (!lines.some(item => {
+      const lineItemId = String(item.item_id ?? item.product_id ?? item.id ?? '');
+      const itemType = String(item.item_type ?? item.catalog_item_type ?? item.catalogItemType ?? '').toLowerCase();
+      const priceTreatment = String(item.price_treatment ?? item.priceTreatment ?? 'CHARGEABLE').toUpperCase();
+      return lineItemId === serviceItemId && itemType === 'service' && priceTreatment !== 'DISPLAY_ONLY';
+    })) {
+      throw Object.assign(new Error('Booking must reference an operational service line on this canonical order'), { statusCode: 409, code: 'SERVICE_BOOKING_ORDER_LINE_INVALID' });
     }
     const prior = db.prepare('SELECT * FROM service_booking_commands WHERE organization_id = ? AND command_key = ?').get(organizationId, commandKey);
     if (prior) {
