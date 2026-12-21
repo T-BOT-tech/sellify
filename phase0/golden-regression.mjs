@@ -23,6 +23,17 @@ process.env.SELLIFY_BACKUP_DIR = path.join(dataDir, 'backups');
 const results = [];
 function pass(name) { results.push(['PASS', name]); }
 async function test(name, fn) { try { await fn(); pass(name); } catch (e) { results.push(['FAIL', name, e]); throw e; } }
+function assertMigrationHistory(migrations, context) {
+  assert.ok(migrations.length > 0, `${context}: migration history is not empty`);
+  const migrationSet = new Set(migrations);
+  const reservedMigrationSlots = new Set([97, 98, 99, 100, 101, 102, 103]);
+  const missingMigrations = Array.from({ length: migrations.at(-1) }, (_, index) => index + 1)
+    .filter(version => !migrationSet.has(version));
+  assert.ok(
+    missingMigrations.every(version => reservedMigrationSlots.has(version)),
+    `${context}: migration history may skip only protected/reserved slots 97–103; missing: ${missingMigrations.join(', ')}`,
+  );
+}
 async function request(method, url, body, headers = {}) {
   const response = await fetch(`http://127.0.0.1:${port}${url}`, {
     method, headers: { ...(body === undefined ? {} : {'content-type':'application/json'}), ...headers },
@@ -194,7 +205,9 @@ try {
     let r=await request('POST','/admin/backup'); assert.equal(r.response.status,401);
     r=await request('POST','/admin/backup',undefined,{Authorization:'Bearer phase0-test-backup-token'}); assert.equal(r.response.status,201); assert.ok(r.json.file);
     const backupPath=path.join(dataDir,'backups',r.json.file); backupPathForRestore=backupPath; const info=await stat(backupPath); assert.ok(info.size>0);
-    const db=new DatabaseSync(backupPath); const migrations=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(x=>x.version); assert.ok(migrations.length > 0); assert.deepEqual(migrations,Array.from({ length: migrations.at(-1) }, (_, index) => index + 1)); const tenantCount=db.prepare('SELECT COUNT(*) AS c FROM tenants').get().c; assert.ok(tenantCount>=2); db.close();
+    const db=new DatabaseSync(backupPath); const migrations=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(x=>x.version); assert.ok(migrations.length > 0);
+    assertMigrationHistory(migrations, 'backup');
+    const tenantCount=db.prepare('SELECT COUNT(*) AS c FROM tenants').get().c; assert.ok(tenantCount>=2); db.close();
   });
   await test('backup restore opens and preserves core rows', async () => {
     assert.ok(backupPathForRestore);
@@ -205,7 +218,7 @@ try {
     await writeFile(restorePath, bytes);
     const restored = new DatabaseSync(restorePath);
     const migrations=restored.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(x=>x.version);
-    assert.ok(migrations.length > 0); assert.deepEqual(migrations,Array.from({ length: migrations.at(-1) }, (_, index) => index + 1));
+    assertMigrationHistory(migrations, 'restored/restarted database');
     assert.ok(restored.prepare('SELECT COUNT(*) AS c FROM tenants').get().c >= 2);
     assert.ok(restored.prepare('SELECT COUNT(*) AS c FROM orders').get().c >= 1);
     restored.close();
@@ -214,7 +227,7 @@ try {
   await test('migration idempotency on second process start', async () => {
     child.kill('SIGTERM'); await new Promise(resolve=>child.once('exit',resolve));
     const second=spawn(process.execPath,[path.join(backend,'server.js')],{cwd:root,env,stdio:['ignore','ignore','pipe']});
-    try { await waitForHealth(second); const db=new DatabaseSync(path.join(dataDir,'sellify.sqlite')); const migrations=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(x=>x.version); assert.ok(migrations.length > 0); assert.deepEqual(migrations,Array.from({ length: migrations.at(-1) }, (_, index) => index + 1)); db.close(); } finally { second.kill('SIGTERM'); await new Promise(resolve=>second.once('exit',resolve)); }
+    try { await waitForHealth(second); const db=new DatabaseSync(path.join(dataDir,'sellify.sqlite')); const migrations=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(x=>x.version); assertMigrationHistory(migrations, 'second process startup'); db.close(); } finally { second.kill('SIGTERM'); await new Promise(resolve=>second.once('exit',resolve)); }
   });
   console.log(`\nPhase 0 Golden Regression: ${results.filter(x=>x[0]==='PASS').length} PASS, 0 FAIL`);
   for (const [status,name] of results) console.log(`${status}  ${name}`);

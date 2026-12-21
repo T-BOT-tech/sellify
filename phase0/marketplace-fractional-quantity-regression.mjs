@@ -61,7 +61,10 @@ assert.match(storeSource, /Hash the buyer's normalized decimal intent before rea
 assert.match(storeSource, /if \(idempotencyKey\) \{/,
   'idempotency replay must be checked before Catalog quantity resolution');
 assert.match(storeSource, /quantity_units,\s*quantity_precision,\s*unit,\s*status/);
-assert.match(storeSource, /applied\.includes\(97\)/);
+assert.match(storeSource, /catalogIdentityTableExists[\s\S]*?DELETE FROM schema_migrations WHERE version = 97/,
+  'the legacy Marketplace-only migration 97 marker must be reclaimed only when the Catalog identity table is absent');
+assert.match(storeSource, /Migration 104:[\s\S]*?if \(!applied\.includes\(104\)\)[\s\S]*?marketplace_inventory_reservations/,
+  'Marketplace reservation quantity metadata must use the next unclaimed migration after the protected 97–103 sequence');
 assert.doesNotMatch(storeSource, /Math\.floor\(Number\(item\?\.qty\)\)/);
 assert.doesNotMatch(storeSource, /Math\.floor\(Number\(item\.qty\)\)/);
 
