@@ -136,6 +136,12 @@ assert.match(checkoutSource, /Saved checkout was rejected/,
   'offline pending-intent recovery must surface definitive stale-price rejection instead of silently logging it');
 assert.match(checkoutSource, /String\(item\.qty\) === formatMarketplaceCartEntryQuantity\(entry\)/,
   'pending checkout recovery must compare exact canonical quantity text');
+assert.match(checkoutSource, /String\(item\.seller_id \|\| ''\) === String\(listing\.seller_id \|\| ''\)/,
+  'pending checkout recovery must not clear a different seller cart selection');
+assert.match(checkoutSource, /Number\(item\.price\) === Number\(listing\.price\)/,
+  'pending checkout recovery must not clear a cart whose commercial price snapshot changed');
+assert.match(checkoutSource, /requestedCurrency === currentCurrency/,
+  'pending checkout recovery must not clear a cart whose currency snapshot changed');
 assert.doesNotMatch(checkoutSource, /item\.qty\s*\*\s*item\.price|e\.qty\s*\*\s*e\.listing\.price/,
   'Marketplace checkout must not calculate money with floating-point quantity multiplication');
 assert.match(listingsSource, /type="number"[\s\S]*?step="\$\{step\}"[\s\S]*?updateMarketCartQuantity\(this\.dataset\.listingId, this\.value\)/,
