@@ -337,7 +337,7 @@ async function submitMarketplaceOrderOnce() {
   const isSingleCurrency = currencyCodes.length === 1;
   const requiresCanonicalQuantityApi = checkoutEntries.some(({ entry }) => {
     const contract = marketplaceCartEntryContract(entry);
-    return contract.precision > 0 || Boolean(contract.unit);
+    return contract.precision > 0 || Boolean(contract.unit) || contract.singleUnitOnly;
   });
   const request = {
     buyer_id: buyerIdentity,
