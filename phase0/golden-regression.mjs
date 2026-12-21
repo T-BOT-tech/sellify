@@ -23,6 +23,17 @@ process.env.SELLIFY_BACKUP_DIR = path.join(dataDir, 'backups');
 const results = [];
 function pass(name) { results.push(['PASS', name]); }
 async function test(name, fn) { try { await fn(); pass(name); } catch (e) { results.push(['FAIL', name, e]); throw e; } }
+function assertMigrationHistory(migrations, context) {
+  assert.ok(migrations.length > 0, `${context}: migration history is not empty`);
+  const migrationSet = new Set(migrations);
+  const reservedMigrationSlots = new Set([97, 98, 99, 100, 101, 102, 103]);
+  const missingMigrations = Array.from({ length: migrations.at(-1) }, (_, index) => index + 1)
+    .filter(version => !migrationSet.has(version));
+  assert.ok(
+    missingMigrations.every(version => reservedMigrationSlots.has(version)),
+    `${context}: migration history may skip only protected/reserved slots 97–103; missing: ${missingMigrations.join(', ')}`,
+  );
+}
 async function request(method, url, body, headers = {}) {
   const response = await fetch(`http://127.0.0.1:${port}${url}`, {
     method, headers: { ...(body === undefined ? {} : {'content-type':'application/json'}), ...headers },
@@ -195,14 +206,7 @@ try {
     r=await request('POST','/admin/backup',undefined,{Authorization:'Bearer phase0-test-backup-token'}); assert.equal(r.response.status,201); assert.ok(r.json.file);
     const backupPath=path.join(dataDir,'backups',r.json.file); backupPathForRestore=backupPath; const info=await stat(backupPath); assert.ok(info.size>0);
     const db=new DatabaseSync(backupPath); const migrations=db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(x=>x.version); assert.ok(migrations.length > 0);
-    const migrationSet = new Set(migrations);
-    const reservedMigrationSlots = new Set([97, 98, 99, 100, 101, 102, 103]);
-    const missingMigrations = Array.from({ length: migrations.at(-1) }, (_, index) => index + 1)
-      .filter(version => !migrationSet.has(version));
-    assert.ok(
-      missingMigrations.every(version => reservedMigrationSlots.has(version)),
-      `migration history may skip only protected/reserved slots 97–103; missing: ${missingMigrations.join(', ')}`,
-    );
+    assertMigrationHistory(migrations, 'backup');
     const tenantCount=db.prepare('SELECT COUNT(*) AS c FROM tenants').get().c; assert.ok(tenantCount>=2); db.close();
   });
   await test('backup restore opens and preserves core rows', async () => {
@@ -214,7 +218,7 @@ try {
     await writeFile(restorePath, bytes);
     const restored = new DatabaseSync(restorePath);
     const migrations=restored.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(x=>x.version);
-    assert.ok(migrations.length > 0); assert.deepEqual(migrations,Array.from({ length: migrations.at(-1) }, (_, index) => index + 1));
+    assertMigrationHistory(migrations, 'restored/restarted database');
     assert.ok(restored.prepare('SELECT COUNT(*) AS c FROM tenants').get().c >= 2);
     assert.ok(restored.prepare('SELECT COUNT(*) AS c FROM orders').get().c >= 1);
     restored.close();
