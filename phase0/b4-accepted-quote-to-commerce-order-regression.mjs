@@ -272,6 +272,8 @@ try {
   assert.equal(convertedProduct.description, hybridProductSnapshot.description);
   assert.equal(convertedProduct.offering_id, hybridProductSnapshot.offeringId);
   assert.equal(convertedProduct.offering_version_id, hybridProductSnapshot.offeringVersionId);
+  assert.equal(convertedService.item_type, 'service',
+    'converted Quote service lines must expose the canonical item_type consumed by Service Booking');
   assert.equal(convertedService.catalog_item_type, 'service');
   assert.equal(convertedService.price, hybridServiceSnapshot.unitPriceMinor);
   assert.equal(convertedService.offering_component_key, hybridServiceSnapshot.offeringComponentKey);
@@ -295,6 +297,32 @@ try {
     'Quote conversion must not reserve or move Inventory');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payment_ledger_entries').get().n, hybridLedgerBefore,
     'creating an UNPAID Payment shell must not post a financial ledger entry');
+
+  // Operational handoff is explicit and separate from Quote conversion:
+  // the accepted service line can now create its own Booking, while a
+  // DISPLAY_ONLY service component cannot create an operational commitment.
+  const bookingInput = {
+    service_item_id: 'b4-installation',
+    requested_start: '2026-12-22T09:00:00.000Z',
+    requested_end: '2026-12-22T10:00:00.000Z',
+    appointment_mode: 'ON_SITE',
+    idempotencyKey: 'b4-hybrid-service-booking-0001',
+  };
+  await assert.rejects(
+    () => store.createServiceBooking(chatId, hybridConverted.order.server_order_id, {
+      ...bookingInput, service_item_id: 'b4-service-info',
+      idempotencyKey: 'b4-display-only-booking-0001',
+    }, actor),
+    error => error?.code === 'SERVICE_BOOKING_ORDER_LINE_INVALID' && error?.statusCode === 409,
+    'DISPLAY_ONLY service components must not create bookings',
+  );
+  const hybridBooking = await store.createServiceBooking(chatId, hybridConverted.order.server_order_id, bookingInput, actor);
+  assert.equal(hybridBooking.replayed, false);
+  assert.equal(hybridBooking.booking.service_item_id, 'b4-installation');
+  assert.equal(hybridBooking.booking.order_id, hybridConverted.order.server_order_id);
+  const hybridBookingReplay = await store.createServiceBooking(chatId, hybridConverted.order.server_order_id, bookingInput, actor);
+  assert.equal(hybridBookingReplay.replayed, true);
+  assert.equal(hybridBookingReplay.booking.id, hybridBooking.booking.id);
 
   // Audit failure must roll back the Order, payment shell, and conversion row.
   const rollbackQuote = await store.createQuote(chatId, {
