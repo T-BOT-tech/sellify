@@ -80,6 +80,15 @@ const oneDelivery = parseMarketplaceCartQuantity('1', delivery);
 assert.equal(formatMarketplaceCartEntryQuantity(oneDelivery), '1');
 assert.equal(marketplaceCartEntryStepperUnits(delivery), 100,
   'delivery service cart control must step by exactly one');
+const unitlessDelivery = {
+  ...delivery, unit: null, quantity_precision: 0,
+};
+assert.equal(marketplaceCartEntryStepperUnits(unitlessDelivery), 1);
+assert.match(
+  (await readFile(new URL('../app/src/marketplace/checkout.js', import.meta.url), 'utf8')),
+  /contract\.precision > 0 \|\| Boolean\(contract\.unit\) \|\| contract\.singleUnitOnly/,
+  'unitless fixed-delivery services must still use the canonical checkout API',
+);
 assert.throws(() => parseMarketplaceCartQuantity('0.5', delivery),
   /quantity must be exactly one/,
   'delivery services must not allow fractional quantity');
@@ -113,8 +122,8 @@ assert.match(checkoutSource, /qty: formatMarketplaceCartEntryQuantity\(entry\)/,
   'checkout must persist canonical decimal text rather than floating-point quantity values');
 assert.match(checkoutSource, /!requiresCanonicalQuantityApi/,
   'unit-aware and fractional carts must bypass the legacy Telegram handoff');
-assert.match(checkoutSource, /contract\.precision > 0 \|\| Boolean\(contract\.unit\)/,
-  'even whole-number quantities with a physical unit must use the canonical API');
+assert.match(checkoutSource, /contract\.precision > 0 \|\| Boolean\(contract\.unit\) \|\| contract\.singleUnitOnly/,
+  'unit-aware quantities and fixed-unit delivery services must use the canonical API');
 assert.match(checkoutSource, /writePendingMarketplaceIntent\(intent\)/,
   'fractional API checkout must retain the existing durable idempotent intent queue');
 assert.match(checkoutSource, /errorBody\?\.error\?\.message/,
