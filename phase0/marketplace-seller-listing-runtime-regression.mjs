@@ -68,12 +68,32 @@ await assert.rejects(
   error => error.code === 'MARKETPLACE_LISTING_TARGET_TYPE_MISMATCH'
 );
 
-const submitted = await submitMarketplaceListingDraft(tenant.chatId, draftResult.listing.id, { expectedVersion: 1 }, actor);
+const submitted = await submitMarketplaceListingDraft(tenant.chatId, draftResult.listing.id, {
+  expectedVersion: 1,
+  idempotencyKey: `submit-${suffix}`,
+}, actor);
 assert.equal(submitted.listing.status, 'PENDING_REVIEW');
 assert.equal(submitted.listing.version, 2);
+const submittedReplay = await submitMarketplaceListingDraft(tenant.chatId, draftResult.listing.id, {
+  expectedVersion: 1,
+  idempotencyKey: `submit-${suffix}`,
+}, actor);
+assert.equal(submittedReplay.duplicate, true);
+assert.equal(submittedReplay.listing.version, 2);
 await assert.rejects(
-  () => submitMarketplaceListingDraft(tenant.chatId, draftResult.listing.id, { expectedVersion: 1 }, actor),
+  () => submitMarketplaceListingDraft(tenant.chatId, draftResult.listing.id, {
+    expectedVersion: 1,
+    idempotencyKey: `stale-submit-${suffix}`,
+  }, actor),
   error => error.code === 'MARKETPLACE_LISTING_VERSION_CONFLICT'
+);
+await assert.rejects(
+  () => createMarketplaceListingDraft(tenant.chatId, {
+    targetType: 'CATALOG_PRODUCT',
+    targetId: productId,
+    idempotencyKey: `second-listing-${suffix}`,
+  }, actor),
+  error => error.code === 'MARKETPLACE_LISTING_ALREADY_EXISTS'
 );
 
 const visibleDrafts = await listMarketplaceListings(tenant.chatId, { status: 'PENDING_REVIEW' });
