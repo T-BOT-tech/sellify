@@ -167,6 +167,17 @@ try {
   assert.equal((await replay.json()).marketplace_order_id, checkoutBody.marketplace_order_id,
     'checkout replay must return the original order without creating a duplicate');
 
+  const crossPrincipalReplay = await fetch(baseUrl + '/api/marketplace/checkout', {
+    method: 'POST',
+    headers: {
+      ...buyerHeaders,
+      'X-Marketplace-Buyer-Session': sessionB.session.token,
+    },
+    body: JSON.stringify(checkoutPayload),
+  });
+  assert.equal(crossPrincipalReplay.status, 409,
+    'a different guest principal must not replay or take over another principal\'s idempotency key');
+
   const legacyCheckout = await fetch(baseUrl + '/api/marketplace/checkout', {
     method: 'POST',
     headers: {
