@@ -17,7 +17,7 @@ for (const id of ['marketBuyerActivity', 'marketBuyerActivityLoad', 'marketBuyer
   assert.match(marketplaceMarkup, new RegExp('id="' + id + '"'),
     'Public Marketplace buyer activity must expose ' + id);
 }
-assert.match(marketplaceMarkup, /Guest activity is tied to this browser session/,
+assert.match(marketplaceMarkup, /Guest activity is tied to this browser’s stored guest credential/,
   'Guest-only continuity limits must be explicit in the buyer experience');
 assert.match(marketplaceMarkup, /Order tracking links remain independent/,
   'Buyer activity must not imply that it replaces public tracking credentials');
