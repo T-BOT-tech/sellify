@@ -199,6 +199,16 @@ try {
   });
   assert.equal(invalidSession.status, 401, 'invalid buyer sessions must fail closed');
 
+  const expiring = await fetch(baseUrl + '/api/marketplace/buyer-session', { method: 'POST' });
+  assert.equal(expiring.status, 201);
+  const expiringBody = await expiring.json();
+  db.prepare('UPDATE marketplace_buyer_sessions SET expires_at = ? WHERE buyer_principal_id = ?')
+    .run(new Date(Date.now() - 1000).toISOString(), expiringBody.buyer.id);
+  const expiredAccess = await fetch(baseUrl + '/api/marketplace/buyer/orders', {
+    headers: { 'X-Marketplace-Buyer-Session': expiringBody.session.token },
+  });
+  assert.equal(expiredAccess.status, 401, 'expired buyer sessions must fail closed');
+
   console.log('Marketplace channel-neutral buyer principal HTTP regression: PASS');
   console.log('Guest session issuance → server-owned checkout identity → idempotent replay → buyer-scoped My Activity isolation: PASS');
 } catch (error) {
