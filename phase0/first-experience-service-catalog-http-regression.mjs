@@ -3053,7 +3053,7 @@ try {
     'cross-seller/tenant tracking access must fail closed',
   );
 
-  console.log('PASS: canonical Telegram fulfillment projection, legacy fallback, tenant/seller isolation, service catalog HTTP journey, frontend sync recovery, and idempotent order sync');
+  console.log('PASS: channel-neutral buyer activity, canonical Logistics fulfillment, legacy channel adapter fallback, tenant/seller isolation, service catalog HTTP journey, frontend sync recovery, and idempotent order sync');
 } catch (error) {
   console.error(error);
   if (childOutput) console.error('Backend output:\n' + childOutput);
