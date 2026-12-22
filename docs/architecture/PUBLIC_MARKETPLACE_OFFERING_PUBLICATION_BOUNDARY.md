@@ -1,0 +1,132 @@
+# Public Marketplace — Offering Publication Boundary
+
+**Status:** Proposed, source-backed, documentation-only assessment. No runtime behavior changed.  
+**Repository:** T-BOT-tech/sellify  
+**Baseline:** a50af24f057047a0fdc3a9e5e507fd708d39b7da  
+**Scope:** Offering Composition → Public Marketplace discovery and buyer checkout.
+
+## Decision
+
+An internally PUBLISHED Offering is not established as publicly published or purchasable. The inspected Offering lifecycle and Public Marketplace listing lifecycle are separate.
+
+The Offering store supports tenant-scoped Offering records, immutable versions, component groups, required/optional/alternative selections, fixed/selectable quantities, dependencies, price treatment, component-sum/fixed-bundle pricing, and publish/suspend/retire lifecycle. Publishing updates the Offering and current published version; it does not, in the inspected Offering route/store, create a public Marketplace listing or channel-specific publication decision.
+
+The current Marketplace buyer journey is Catalog-listing based. The listing client loads /api/marketplace/search; cart entries are keyed by listing_id; checkout groups listing entries by seller/currency and sends Catalog item/listing lines. The checkout payload does not include Offering ID, pinned version, component/group selections, or an Offering selection fingerprint.
+
+**Disposition:** KEEP Offering Composition, Catalog, Pricing, Commerce, Payment, Inventory, Booking, Fulfillment and Logistics as distinct authorities. ADAPT existing Marketplace/channel publication mechanisms if they can represent Offering targets; otherwise BUILD the smallest reusable target-reference extension. Do not interpret Offering PUBLISHED as Marketplace availability.
+
+## Evidence inspected
+
+- backend/lib/offerings-store.js: getOfferingSync(), listOfferings(), publishOffering(), changeOfferingStatus().
+- backend/server.js: handleOfferings() and tenant-authenticated Offering routes; public unauthenticated Marketplace search route.
+- app/src/marketplace/listings.js, cart.js, checkout.js: public listing discovery, listing-keyed cart and Catalog-line checkout payload.
+
+The Offering route requires a tenant session and Offering permissions. Marketplace search is a separate public read path. Offering publish validates Catalog freshness, supersedes the prior published version, publishes the draft version, updates the Offering lifecycle state and records audit lineage. The inspected Offering response has no channel publication or public buyer eligibility field.
+
+This is a bounded finding, not proof that no related channel publication capability exists elsewhere in the repository. Gate A below requires a complete cross-reference before code changes.
+
+## Authority and semantic boundaries
+
+| Concern | Authority | Rule |
+|---|---|---|
+| Product/Service identity, unit, precision | Catalog | Reference canonical component IDs; do not clone identity. |
+| Composition and immutable version | Offering Composition | Buyer selection must reference a specific published version. |
+| Channel publication/visibility | Marketplace/channel publication | Explicit seller-scoped, channel-specific publication decision. |
+| Price evaluation | Shared Pricing evaluator | Server evaluates; browser totals are previews only. |
+| Accepted seller commitment | Commerce / Orders | Preserve parent Offering and selected component lineage. |
+| Stock and movements | Core Inventory | Publication/listing does not prove stock or reserve stock. |
+| Payment evidence/lifecycle | Payment Core | Order creation is not payment success. |
+| Service execution | Service Booking / Service Operations | Service components route to service lifecycle. |
+| Delivery | Fulfillment / Logistics | Physical components route to owning operational domains. |
+
+Do not add an Offering-specific inventory, pricing, payment or fulfillment engine. Do not use a generic isMarketplaceListed flag without checking the existing channel model first.
+
+## Required publication contract
+
+The implementation design must determine whether existing Marketplace/channel publication records can represent an Offering target. If so, ADAPT them. If not, BUILD a minimal reusable target-reference extension.
+
+The publication decision needs, at minimum:
+- target type and canonical target ID (Offering);
+- seller organization/tenant scope;
+- channel identifier;
+- explicit publication state and audit actor/timestamps;
+- pinned Offering version or an explicit current-version policy;
+- idempotency and optimistic concurrency;
+- public-safe discovery projection;
+- eligibility checks for seller participation, Catalog component freshness, pricing readiness and supported operational capabilities.
+
+Offering lifecycle PUBLISHED means the definition/version is internally published. Marketplace publication means the seller explicitly makes an eligible version discoverable through a buyer channel. Neither implies real-time stock, supplier capacity, booking availability or fulfillment commitment.
+
+Suspension, withdrawal, retirement, version supersession, seller participation suspension and Catalog component changes require explicit propagation rules. Stale/ineligible Offerings must not remain silently purchasable.
+
+## Buyer selection and checkout
+
+The buyer journey must:
+1. Discover only Marketplace-published and currently eligible Offerings.
+2. Read a public-safe snapshot of the published version and seller context.
+3. Select required, optional and alternative component groups within server-defined cardinality.
+4. Select quantities within Offering constraints and Catalog-owned unit/precision.
+5. Enforce dependencies and INCLUDED / CHARGEABLE / DISPLAY_ONLY treatment.
+6. Receive server-calculated price, currency and provenance.
+7. Review seller, terms, selected components, price and operational expectations.
+8. Submit an idempotent checkout intent referencing Offering ID, immutable version and normalized selections.
+9. Revalidate publication, version, Catalog state, price and eligibility on the server.
+10. Persist immutable parent Offering and component lineage in the resulting commercial order.
+
+Do not flatten an Offering into unrelated cart lines if that loses parent identity, fixed-bundle price, included components, dependencies or seller commitment. Multi-seller grouping may remain, but seller/Offering identity and currency boundaries must remain explicit.
+
+## Operational and identity boundaries
+
+- Reuse the shared Pricing evaluator and server-owned inputs. Fixed-bundle and included-component semantics must be preserved; component-sum pricing must not double-charge included/display-only components.
+- The current basic subtotal model does not establish promotions, taxes, fees, duties, channel charges, seller subsidies or negotiated terms. Record those as pricing-policy gaps; do not invent them in this increment.
+- Do not reserve/decrement stock because an Offering was viewed or added to cart.
+- On accepted checkout, route Product components to Inventory/Fulfillment policy and Service components to Booking/Service Operations. Reservation/commitment semantics must be owned and transactional in those domains.
+- Payment Core remains the authority for financial evidence and transitions.
+- Anonymous browsing can remain public. Define whether guest checkout may create accepted commitments. A client-supplied buyer ID is not proof of identity; guest principal creation/binding and authenticated-buyer requirements must be server-controlled and explicit. This is a policy gap to resolve, not a conclusion that the current path is necessarily exploitable.
+
+## Implementation gates
+
+### Gate A — complete source verification
+- Cross-reference channel publication, Marketplace listing records, seller participation, discovery and Offering references across the repository.
+- Trace searchMarketplaceListings() and createMarketplaceOrder() through their storage implementations.
+- Inspect Order line/snapshot schemas and existing Offering-to-Order adapters.
+- Map tests and CI coverage.
+- Reuse existing capabilities before proposing new tables/endpoints.
+
+### Gate B — publication contract
+- Define target reference, channel, seller authorization, version pinning, lifecycle propagation, idempotency and public projection.
+- Test that an internally PUBLISHED but not Marketplace-published Offering is neither discoverable nor purchasable.
+- Test suspended, withdrawn, retired and stale Offering rejection.
+
+### Gate C — buyer selection and pricing
+- Add public read-only Offering discovery/detail projection.
+- Build selection UI from published version groups/components.
+- Validate selections and evaluate price server-side.
+- Test tampering, stale versions, precision, dependencies, cardinality, currency and price changes.
+
+### Gate D — canonical checkout and operations
+- Add an idempotent Offering-aware checkout command and immutable parent/component snapshot lineage.
+- Preserve multi-seller/currency boundaries.
+- Reuse Commerce, Payment Core, Inventory, Booking, Fulfillment and Logistics through bounded handoffs.
+- Test retries, conflicting idempotency reuse, rollback, concurrency and partial multi-seller failure semantics.
+
+### Gate E — pilot readiness
+- Deliver buyer configuration/review and seller publication journeys.
+- Certify mobile accessibility, ambiguous/offline network behavior, buyer identity policy and auditability.
+- Do not claim live payment-provider or operational-capacity readiness without separate evidence.
+
+## Disposition register
+
+| Area | Disposition | Reason |
+|---|---|---|
+| Offering lifecycle/version | KEEP | Existing reusable composition authority. |
+| Catalog component identity | KEEP | Canonical component authority. |
+| Marketplace listing/search/cart/checkout | ADAPT | Current path is Catalog-listing based. |
+| Channel publication for Offerings | BUILD or ADAPT | Not established by inspected Offering lifecycle. |
+| Buyer Offering selection UI | BUILD | Current cart has no component-selection contract. |
+| Offering-aware checkout | BUILD or ADAPT | Current payload has no Offering/version/selections. |
+| Pricing evaluator | KEEP | Shared evaluator already exists. |
+| Inventory/Booking/Fulfillment/Payment | KEEP / COORDINATE | Preserve domain authorities. |
+| Generic workflow engine or duplicated domain engines | REMOVE from proposal | Unnecessary and blurs authority boundaries. |
+
+**Next action:** complete Gate A source verification before runtime implementation. This assessment does not authorize exposing every internally published Offering to public buyers.
