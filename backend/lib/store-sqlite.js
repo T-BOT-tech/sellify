@@ -4196,6 +4196,39 @@ if (!applied.includes(39)) {
     }
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(104, nowIso());
   }
+
+  // Migration 105: channel-neutral guest buyer principals and sessions.
+  // These represent public Marketplace buyer continuity, not seller users,
+  // tenant memberships, or a channel-specific identity provider.
+  if (!applied.includes(105)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS marketplace_buyer_principals (
+        id TEXT PRIMARY KEY,
+        status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','RESTRICTED','SUSPENDED','CLOSED')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS marketplace_buyer_sessions (
+        id TEXT PRIMARY KEY,
+        buyer_principal_id TEXT NOT NULL REFERENCES marketplace_buyer_principals(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_buyer_sessions_principal
+        ON marketplace_buyer_sessions(buyer_principal_id, expires_at, revoked_at);
+    `);
+    const orderColumns = new Set(
+      db.prepare('PRAGMA table_info(marketplace_orders)').all().map(column => column.name)
+    );
+    if (!orderColumns.has('buyer_principal_id')) {
+      db.exec('ALTER TABLE marketplace_orders ADD COLUMN buyer_principal_id TEXT REFERENCES marketplace_buyer_principals(id) ON DELETE SET NULL');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_marketplace_orders_buyer_principal ON marketplace_orders(buyer_principal_id, created_at DESC)');
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(105, nowIso());
+  }
 }
 
 const PACK_LIFECYCLE_TRANSITIONS = Object.freeze({
@@ -14726,13 +14759,19 @@ export async function searchMarketplaceListings() {
   });
 }
 
-export async function createMarketplaceOrder({ buyer_id, buyer_identity, customer_name, customer_phone, items, service_delivery = null, idempotency_key = null }) {
+export async function createMarketplaceOrder({ buyer_id, buyer_identity, buyer_principal_id = null, customer_name, customer_phone, items, service_delivery = null, idempotency_key = null }) {
   ensureDatabase();
   if (!Array.isArray(items) || items.length === 0) {
     throw Object.assign(new Error('No items in order'), { statusCode: 400 });
   }
 
-  const buyerIdentity = String(buyer_identity || buyer_id || 'anonymous').trim().slice(0, 200) || 'anonymous';
+  const buyerPrincipalId = buyer_principal_id == null ? null : String(buyer_principal_id).trim();
+  if (buyerPrincipalId) {
+    const principal = db.prepare('SELECT status FROM marketplace_buyer_principals WHERE id = ?').get(buyerPrincipalId);
+    if (!principal || principal.status !== 'ACTIVE') throw Object.assign(new Error('Marketplace buyer principal is invalid or inactive'), { statusCode: 401, code: 'MARKETPLACE_BUYER_SESSION_INVALID' });
+  }
+  const buyerIdentity = (buyerPrincipalId ? 'marketplace_buyer:' + buyerPrincipalId : String(buyer_identity || buyer_id || 'anonymous'))
+    .trim().slice(0, 200) || 'anonymous';
   const idempotencyKey = String(idempotency_key || '').trim().slice(0, 200);
 
   let normalizedServiceDelivery = null;
@@ -14926,11 +14965,12 @@ export async function createMarketplaceOrder({ buyer_id, buyer_identity, custome
 
     db.prepare(`
       INSERT INTO marketplace_orders
-        (id, buyer_identity, customer_name, customer_phone, currency, total_minor, status, tracking_token_hash, idempotency_key, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 'ETB', 0, 'queued', ?, ?, ?, ?)
+        (id, buyer_identity, buyer_principal_id, customer_name, customer_phone, currency, total_minor, status, tracking_token_hash, idempotency_key, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'ETB', 0, 'queued', ?, ?, ?, ?)
     `).run(
       marketplaceOrderId,
       buyerIdentity,
+      buyerPrincipalId,
       String(customer_name || 'Marketplace Buyer').trim().slice(0, 200),
       String(customer_phone || '').trim().slice(0, 80),
       trackingTokenHash,
@@ -15936,6 +15976,65 @@ export async function createDatabaseBackup() {
 
 function hashToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+export async function createMarketplaceBuyerSession({ ttlMs = 90 * 24 * 60 * 60 * 1000 } = {}) {
+  ensureDatabase();
+  const buyerPrincipalId = crypto.randomUUID();
+  const sessionId = crypto.randomUUID();
+  const token = crypto.randomBytes(32).toString('base64url');
+  const createdAt = new Date();
+  const expiresAt = new Date(createdAt.getTime() + Math.max(5 * 60_000, Number(ttlMs) || 0));
+  const now = createdAt.toISOString();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare("INSERT INTO marketplace_buyer_principals (id, status, created_at, updated_at) VALUES (?, 'ACTIVE', ?, ?)")
+      .run(buyerPrincipalId, now, now);
+    db.prepare('INSERT INTO marketplace_buyer_sessions (id, buyer_principal_id, token_hash, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(sessionId, buyerPrincipalId, hashToken(token), now, expiresAt.toISOString(), now);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return { token, buyerPrincipalId, expiresAt: expiresAt.toISOString(), sessionType: 'guest' };
+}
+
+export async function authenticateMarketplaceBuyerSession(token) {
+  ensureDatabase();
+  const raw = String(token || '').trim();
+  if (!raw || raw.length > 256) return null;
+  const now = nowIso();
+  const row = db.prepare("SELECT s.id AS session_id, s.buyer_principal_id, s.expires_at, p.status AS principal_status FROM marketplace_buyer_sessions s JOIN marketplace_buyer_principals p ON p.id = s.buyer_principal_id WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?").get(hashToken(raw), now);
+  if (!row || row.principal_status !== 'ACTIVE') return null;
+  db.prepare('UPDATE marketplace_buyer_sessions SET last_seen_at = ? WHERE id = ?').run(now, row.session_id);
+  return { sessionId: row.session_id, buyerPrincipalId: row.buyer_principal_id, expiresAt: row.expires_at, sessionType: 'guest' };
+}
+
+export async function listMarketplaceBuyerOrders(buyerPrincipalId, limit = 20) {
+  ensureDatabase();
+  const principalId = String(buyerPrincipalId || '').trim();
+  if (!principalId) throw Object.assign(new Error('Marketplace buyer principal is required'), { statusCode: 400, code: 'MARKETPLACE_BUYER_REQUIRED' });
+  const principal = db.prepare('SELECT status FROM marketplace_buyer_principals WHERE id = ?').get(principalId);
+  if (!principal || principal.status !== 'ACTIVE') throw Object.assign(new Error('Marketplace buyer is unavailable'), { statusCode: 404, code: 'MARKETPLACE_BUYER_NOT_FOUND' });
+  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
+  const rows = db.prepare("SELECT mo.id AS marketplace_order_id, mo.currency, mo.total_minor, mo.total_by_currency_json, mo.status AS marketplace_status, mo.created_at, mo.updated_at, mso.seller_id, mso.seller_order_id, mso.currency AS seller_currency, mso.subtotal_minor, mso.status AS seller_status, t.seller_name FROM marketplace_orders mo JOIN marketplace_seller_orders mso ON mso.marketplace_order_id = mo.id JOIN tenants t ON t.chat_id = mso.seller_id WHERE mo.buyer_principal_id = ? ORDER BY mo.created_at DESC, mso.created_at ASC LIMIT ?").all(principalId, safeLimit * 10);
+  const grouped = new Map();
+  for (const row of rows) {
+    if (!grouped.has(row.marketplace_order_id)) grouped.set(row.marketplace_order_id, {
+      marketplace_order_id: row.marketplace_order_id, created_at: row.created_at, updated_at: row.updated_at,
+      status: row.marketplace_status, currency_mode: row.currency === 'MULTI' ? 'MULTI' : 'SINGLE',
+      total_minor: row.currency === 'MULTI' ? null : Number(row.total_minor || 0),
+      currency: row.currency === 'MULTI' ? null : row.currency,
+      totals_by_currency: parseJSON(row.total_by_currency_json, { [row.currency]: Number(row.total_minor || 0) }),
+      sellers: [],
+    });
+    grouped.get(row.marketplace_order_id).sellers.push({
+      seller_id: row.seller_id, seller_name: row.seller_name || 'Seller', seller_order_id: row.seller_order_id,
+      status: row.seller_status, subtotal_minor: Number(row.subtotal_minor || 0), currency: row.seller_currency,
+    });
+  }
+  return [...grouped.values()].slice(0, safeLimit);
 }
 
 export async function getOrCreateUserByTelegram(telegramUserId, displayName = '') {
