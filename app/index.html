@@ -475,6 +475,18 @@
       <p>Discover products across all community stalls. Add items from multiple vendors and check out with automated ticket splitting.</p>
     </div>
     <div id="marketEcosystemDiscovery"></div>
+    <section id="marketBuyerActivity" class="card" style="margin:12px 0; padding:14px; border:1px solid var(--line); border-radius:12px;">
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+        <div>
+          <strong>My Marketplace activity</strong>
+          <div class="hint">View orders placed from this browser across participating sellers.</div>
+        </div>
+        <button type="button" class="btn-secondary" id="marketBuyerActivityLoad">Load my orders</button>
+      </div>
+      <div id="marketBuyerActivityResults" aria-live="polite" style="margin-top:10px;"></div>
+      <div class="hint" style="margin-top:10px;">Guest activity is tied to this browser session. Verified account linking and cross-device recovery are separate capabilities and are not yet available here. Order tracking links remain independent.</div>
+      <button type="button" class="btn-ghost" id="marketBuyerActivityForget" style="margin-top:8px;">Revoke this browser session</button>
+    </section>
     <h3 class="market-offerings-heading">Products &amp; services to purchase</h3>
     
     <div class="search-container">
