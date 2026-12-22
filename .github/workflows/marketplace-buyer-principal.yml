@@ -65,9 +65,9 @@ jobs:
           node --check app/src/marketplace/checkout.js
           node --check app/src/ui/tabs.js
       - name: Marketplace buyer principal HTTP, idempotency and isolation regression
-        run: npm run test:marketplace-buyer-principal
+        run: node phase0/marketplace-buyer-principal-http-regression.mjs
       - name: Public Marketplace buyer activity UI contract regression
-        run: npm run test:marketplace-buyer-activity-ui
+        run: node phase0/marketplace-buyer-activity-ui-regression.mjs
       - name: First-experience service commerce HTTP and canonical Logistics regression
         run: node phase0/first-experience-service-catalog-http-regression.mjs
       - name: Marketplace migration 97 collision and schema 105 regression
