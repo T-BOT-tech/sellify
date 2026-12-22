@@ -130,3 +130,24 @@ Do not flatten an Offering into unrelated cart lines if that loses parent identi
 | Generic workflow engine or duplicated domain engines | REMOVE from proposal | Unnecessary and blurs authority boundaries. |
 
 **Next action:** complete Gate A source verification before runtime implementation. This assessment does not authorize exposing every internally published Offering to public buyers.
+
+
+## 2.4 Confirmed persistence-level Marketplace boundary
+
+A follow-up inspection of `backend/lib/store-sqlite.js` confirms the public search query:
+
+```sql
+SELECT p.*, t.seller_name, t.branding_json, t.vendor_code
+FROM catalog_products p
+JOIN tenants t ON t.chat_id = p.chat_id
+WHERE p.marketplace_listed = 1
+ORDER BY p.updated_at DESC
+```
+
+The returned listing projection is derived from Catalog Product/Service rows. It explicitly returns `is_available: null`, `availability_state: 'UNASSESSED'`, and `availability_assessed: false`. This is important: Marketplace listing visibility is not a stock or availability assertion.
+
+The Offering schema migration (Phase 22 / migration 86) defines `offerings.status` as DRAFT/PUBLISHED/SUSPENDED/RETIRED and stores current published/draft version pointers. The inspected Offering schema does not include a channel identifier or Marketplace publication state. This strengthens the conclusion that the two publication concepts are currently distinct in the inspected persistence model.
+
+The canonical storage function signature is `createMarketplaceOrder({ buyer_id, buyer_identity, customer_name, customer_phone, items, service_delivery, idempotency_key })`. Its input contract is item-line based; no Offering/version/component-selection parameter is present. The client and server signatures therefore agree on the current Catalog-line checkout boundary.
+
+This evidence is stronger than UI-only inspection, but still bounded to the inspected current-main storage schema and route. Complete repository-wide cross-reference remains a Gate A task.
