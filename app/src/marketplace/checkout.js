@@ -259,11 +259,6 @@ async function postMarketplaceCheckoutIntent(intent) {
     body: JSON.stringify(intent.request),
   });
   if (!response.ok) {
-    // A definitive client error did not create a checkout. Preserve intent on
-    // timeouts/rate limits because the outcome may still be ambiguous.
-    if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
-      await clearPendingMarketplaceIntent();
-    }
     let errorBody = null;
     try {
       errorBody = await response.json();
@@ -273,6 +268,14 @@ async function postMarketplaceCheckoutIntent(intent) {
     const message = String(errorBody?.error?.message || errorBody?.message || '').trim()
       || `Marketplace checkout responded ${response.status}`;
     const code = errorBody?.error?.code || errorBody?.code || null;
+    // Preserve unresolved intents when buyer-session continuity is invalid:
+    // the order may have committed before a response was lost or the session expired.
+    // A verified recovery path must resolve that state; clearing it could hide an order.
+    const buyerSessionRecoveryRequired = code === 'MARKETPLACE_BUYER_SESSION_INVALID';
+    if (response.status >= 400 && response.status < 500 && response.status !== 408
+      && response.status !== 429 && !buyerSessionRecoveryRequired) {
+      await clearPendingMarketplaceIntent();
+    }
     throw Object.assign(new Error(message), { status: response.status, code });
   }
   const order = await response.json();
