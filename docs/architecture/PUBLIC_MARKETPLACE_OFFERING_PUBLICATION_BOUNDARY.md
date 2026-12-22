@@ -216,3 +216,17 @@ Accordingly, the future Marketplace Listing contract must be target-polymorphic 
 These are not three separate commerce engines. They are different seller/target adapters into one Marketplace publication and discovery boundary, with shared seller governance, public projection and policy. Negotiated/RFQ offers should converge on the existing Commerce Quote/Order authorities rather than be forced into direct checkout.
 
 Do not let this Offering work package become a reason to narrow Marketplace to bundles or connected Catalog sellers. This PR addresses one high-value buyer/seller path and records the reusable listing boundary that the wider Marketplace requires.
+
+
+## 2.9 Current direct-checkout price and operational behavior to preserve/validate
+
+The current Marketplace checkout implementation performs useful server-side operational validation that an Offering-aware extension must not bypass:
+
+- For physical Product lines it reads the canonical Inventory movement balance at the seller's default location, rejects insufficient quantity, and appends a canonical `SALE` movement through `appendInventoryMovementInTransaction()` in the checkout transaction. The legacy Catalog stock value is updated as a compatibility projection.
+- Service lines do not consume physical stock.
+- The seller order snapshot records item identity/type, name, Catalog price, quantity units/precision, unit, line total, currency and category.
+- Marketplace payment allocations begin `UNPAID`; Marketplace settlement coordination begins `PENDING`. Existing Payment Core integration and regressions must remain the financial authority.
+
+A separate pricing review is required before implementing Offering checkout: current direct Marketplace checkout sets each line price from `catalog_products.price_minor` and marks the line assessment `VERIFIED` with source `MARKETPLACE_CATALOG`. This is a server-resolved Catalog base-price check, not evidence that the shared `backend/lib/pricing-evaluator.js` has a Marketplace profile or that customer/channel-specific commercial terms are evaluated in this path.
+
+For Offering checkout, do not simply trust component Catalog base prices or reuse the current Marketplace `VERIFIED` label as proof of full Offering price evaluation. Define and test the appropriate server-side Pricing context, including fixed-bundle versus component-sum pricing, included/display-only treatment, currency and provenance. Whether the existing evaluator can be safely adapted for a Marketplace profile is a source-backed design decision for the contract phase; do not create a second pricing engine.
