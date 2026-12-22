@@ -36,7 +36,7 @@ The default guest session lifetime is 90 days and can be configured with `SELLIF
 ## API
 
 - `POST /api/marketplace/buyer-session`: creates a guest principal and opaque session token when no buyer-session header is supplied. With a valid existing token, it returns the principal and expiry metadata without reissuing the secret.
-- `GET /api/marketplace/buyer/orders`: returns the authenticated guest principal's Marketplace order activity across sellers. It does not accept a buyer ID in the path or query.
+- `GET /api/marketplace/buyer/orders`: returns the authenticated guest principal's Marketplace order activity across sellers. It does not accept a buyer ID in the path or query. Its seller display projection joins canonical Organization records, not Telegram/chat tenant identifiers, and omits internal seller/channel IDs from the buyer response.
 - `POST /api/marketplace/buyer-session/revoke`: revokes the presented buyer session; subsequent use fails closed.
 - `POST /api/marketplace/checkout`: accepts `X-Marketplace-Buyer-Session`; the server resolves the principal and ignores client-provided buyer identity fields for that path.
 - CORS preflight allows the buyer-session header for separately hosted first-party clients. No cookie credentials or wildcard credential CORS are introduced.
