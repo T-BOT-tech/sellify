@@ -103,7 +103,17 @@ The event type is `inventory.movement.record`. The server validates tenant/sessi
 
 ## 6. Multi-line atomic commands
 
-The repository also has a distinct batch movement operation. It requires a command identity, an explicit location and 1–100 uniquely identified lines. Its transaction is atomic: if a line fails, prior lines and the command receipt roll back together.
+The repository also has a distinct batch movement operation at `POST /tenants/:chatId/inventory/movements/batch`. It requires:
+- `commandId` (non-empty, at most 128 characters);
+- explicit `locationId`;
+- 1–100 lines, each with a unique `lineId`, `productId`, non-zero finite `quantity`, `movementType` and optional line metadata;
+- optional shared reference, reason, occurrence time and command metadata.
+
+The backend canonicalizes line ordering and metadata, fingerprints the command, derives stable per-line movement event IDs from organization + command ID + line ID, and applies every line in one SQLite transaction. An exact duplicate returns the prior movements; reuse of a command ID for a different or incomplete command fails with `INVENTORY_COMMAND_ID_REUSED`. A failure in any line rolls back all movements in that command.
+
+**Restaurant recipe/preparation consumption is a strong candidate for this existing batch boundary** because one preparation can consume several ingredients and must not partially consume only some of them. The current Restaurant bridge preflights a local stock projection and then calls the synchronous legacy mutation one line at a time. If this journey is activated or modernized, do not replace that with sequential single-movement API calls; use the atomic batch endpoint with a stable preparation-scoped `commandId` and stable ingredient `lineId` values, after verifying the intended preparation lifecycle and recovery behavior.
+
+Agriculture harvest receipt currently represents one movement and can use the single-movement command if that journey is intended and wired. Do not infer an active UI journey from the exported bridge alone.
 
 Do not emulate an atomic multi-line business operation by issuing unrelated single-movement requests and assuming they commit together. Use the existing batch boundary where its semantics fit, or retain the owning domain's transaction boundary where a stronger business transaction already exists.
 
