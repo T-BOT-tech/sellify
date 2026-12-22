@@ -193,6 +193,8 @@ jobs:
         run: node phase0/customer-http-audit-provenance-regression.mjs
       - name: Marketplace order Payment Core bootstrap regression
         run: npm run test:marketplace-order-payment-bootstrap
+      - name: Marketplace seller participation and Listing runtime regression
+        run: npm run test:marketplace-seller-listing-runtime
       - name: First-experience service catalog frontend sync regression
         run: npm run test:service-catalog-frontend-sync
       - name: First-experience ecosystem discovery regression
