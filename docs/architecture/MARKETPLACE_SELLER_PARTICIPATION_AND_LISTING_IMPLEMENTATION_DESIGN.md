@@ -254,3 +254,56 @@ The full target scope remains fixed; implementation sequencing is a delivery mec
 4. Represent not-yet-integrated adapters honestly as pending, request-quote, or governed handoff states.
 5. Never claim a capability is complete because a screen, route, table or green CI exists in isolation.
 6. Keep R1/R2 free of AI/agent runtime dependency; intelligence-ready data and contracts may be prepared without activating an agent runtime.
+
+
+## 14. Existing capability leverage and integration opportunities
+
+A current-`main` source review identified reusable infrastructure that should materially reduce duplicate implementation while expanding the commercial opportunity:
+
+### 14.1 Discovery engine as the shared distribution layer
+
+Sellify already has the Phase 19 discovery foundation: provider registry, Marketplace/Product discovery, seller-organization discovery, Supplier Network federation, market-context normalization, deterministic matching, explainable ranking, opportunity modeling and a unified discovery API (Phases 19.2–19.12). Relevant current source includes:
+
+- `backend/lib/discovery/marketplace-product-provider.js`
+- `backend/lib/discovery/marketplace-organization-provider.js`
+- the discovery provider registry and `/api/discovery` handlers in `backend/server.js`
+
+New Listing publication should feed the existing Marketplace/Product provider through a bounded projection or provider adapter. Do not create a second search index, ranking engine, matching engine or opportunity engine. The provider must preserve Listing provenance, target type, publication version, seller identity and evidence so search results can explain why an offer matched.
+
+**Opportunity:** combine product/service discovery with seller profiles, supplier capability evidence and buyer requirement intent. When direct supply is absent, the existing opportunity/requirement-first path can route the buyer into a structured sourcing request rather than fabricate a product result.
+
+### 14.2 Reuse canonical commercial and operational authorities
+
+- **Catalog:** `catalog_products` remains Product/Service identity and canonical descriptor authority.
+- **Offering Composition:** migration 86 and `backend/lib/offerings-store.js` already provide versioned, immutable Offering composition. Listing references a published Offering version; it does not clone its component graph.
+- **Pricing:** use `backend/lib/pricing-evaluator.js` and existing price contracts. Listing display data is indicative/contextual; Quote and accepted commercial snapshots remain separately owned.
+- **Commerce:** preserve the existing Marketplace checkout and seller-specific Order path for supported Catalog Product/Service lines. Do not create a second order model.
+- **Payment and Settlement:** Payment Core remains authoritative; a Listing publication or Order creation does not imply payment completion.
+- **Inventory, Booking, Fulfillment and Logistics:** retain their existing operational ownership. Listing publication is not a stock reservation, service booking, capacity commitment or delivery promise.
+
+### 14.3 Reuse Supplier Network evidence without merging identities
+
+The existing Supplier Network capabilities—profiles, capabilities, capacity, qualification, service areas, commercial declarations and federation—can enrich discovery when visibility and freshness rules permit. They must not be repurposed as Marketplace Seller Participation identity, seller publication approval or proof of operational availability. A Supplier Network participant may also be a Marketplace seller, but that relationship must be explicit and independently governed.
+
+### 14.4 Reuse platform reliability patterns
+
+The runtime should follow existing repository patterns rather than introduce new infrastructure:
+
+- `BEGIN IMMEDIATE` transactional commands and expected-version optimistic concurrency.
+- Idempotency command records with request fingerprints and conflict detection.
+- Append-only audit events using the existing audit helper/hash-chain.
+- Existing authorization and tenant-membership boundaries, extended with narrow Marketplace permissions.
+- Existing Node 24/SQLite deployment model; no new service, queue vendor, search vendor or subscription is required for the first slice.
+- Existing Phase 0 regression harness and CI gates, extended with adversarial Listing lifecycle and discovery-projection tests.
+
+### 14.5 Commercial opportunity expansion without scope dilution
+
+The same typed Listing contract should support, in sequence:
+
+1. Connected Catalog Product/Service listings with direct checkout only where the existing canonical path supports it.
+2. Immutable Offering-version listings for bundles, packages, service combinations and configurable propositions.
+3. Governed independent external seller offers, with RFQ/handoff until a trusted Commerce integration is available.
+4. Buyer requirement-first sourcing and supplier invitation using existing demand, Procurement and discovery capabilities, while keeping Marketplace RFQ/Quote distinct from Procurement RFQ/Award/PO.
+5. Multi-channel distribution through web/PWA, POS, partner/API and future adapters; channel publication must not become a new seller or commerce authority.
+
+This is an efficiency and capability leverage strategy, not a reason to reduce the full product destination. Each integration must be demonstrated end-to-end and must preserve the domain boundaries above.
