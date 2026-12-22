@@ -167,6 +167,28 @@ try {
   assert.equal((await replay.json()).marketplace_order_id, checkoutBody.marketplace_order_id,
     'checkout replay must return the original order without creating a duplicate');
 
+  const legacyCheckout = await fetch(baseUrl + '/api/marketplace/checkout', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'buyer-principal-legacy-anonymous-' + suffix,
+    },
+    body: JSON.stringify({
+      buyer_id: 'forged-legacy-client-id',
+      buyer_identity: 'forged-legacy-client-identity',
+      customer_name: 'Legacy Compatibility Buyer',
+      items: [{ seller_id: tenant.chatId, item_id: 'buyer-principal-item', qty: 1 }],
+    }),
+  });
+  assert.equal(legacyCheckout.status, 200, 'legacy clients may temporarily use the anonymous compatibility path');
+  const legacyOrderId = (await legacyCheckout.json()).marketplace_order_id;
+  const legacyPersisted = db.prepare('SELECT buyer_identity, buyer_principal_id FROM marketplace_orders WHERE id = ?')
+    .get(legacyOrderId);
+  assert.equal(legacyPersisted.buyer_identity, 'legacy-anonymous',
+    'missing buyer sessions must not fall back to client-supplied buyer identifiers');
+  assert.equal(legacyPersisted.buyer_principal_id, null,
+    'legacy anonymous compatibility orders must not be falsely attached to a guest principal');
+
   const ownOrders = await fetch(baseUrl + '/api/marketplace/buyer/orders', {
     headers: { 'X-Marketplace-Buyer-Session': sessionA.session.token },
   });
