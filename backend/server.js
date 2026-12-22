@@ -107,6 +107,8 @@ import {
   processSyncEvent,
   pullNewOrders,
   searchMarketplaceListings,
+  getMarketplaceSellerParticipation, requestMarketplaceSellerParticipation,
+  listMarketplaceListings, createMarketplaceListingDraft, submitMarketplaceListingDraft,
   createMarketplaceOrder,
   listAuditEvents,
   createDatabaseBackup,
@@ -3014,6 +3016,55 @@ async function handleAdminBackup(req, res) {
   }, req);
 }
 
+async function handleMarketplaceListings(req, res, chatId, listingId = null, action = null) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, tenant.chatId);
+  const permission = action === 'participation'
+    ? (req.method === 'GET' ? 'marketplace:listings:view' : 'marketplace:participation:request')
+    : action === 'submit'
+      ? 'marketplace:listings:submit'
+      : (req.method === 'GET' ? 'marketplace:listings:view' : 'marketplace:listings:create');
+  await requireAuthorization(session, tenant, 'marketplace_listings', permission, {
+    deniedMessage: 'Marketplace seller participation or Listing permission required',
+  });
+
+  if (action === 'participation') {
+    if (req.method === 'GET') {
+      const participation = await getMarketplaceSellerParticipation(chatId);
+      return sendJSON(res, 200, { participation }, req);
+    }
+    if (req.method === 'POST') {
+      const result = await requestMarketplaceSellerParticipation(chatId, session);
+      return sendJSON(res, result.duplicate ? 200 : 201, result, req);
+    }
+  }
+
+  if (action === 'submit' && req.method === 'POST' && listingId) {
+    const body = await readBody(req);
+    const result = await submitMarketplaceListingDraft(chatId, listingId, body, session);
+    return sendJSON(res, 200, result, req);
+  }
+
+  if (!action) {
+    if (req.method === 'GET') {
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      const listings = await listMarketplaceListings(chatId, {
+        status: url.searchParams.get('status') || 'all',
+        limit: Number(url.searchParams.get('limit') || 100),
+      });
+      return sendJSON(res, 200, { listings }, req);
+    }
+    if (req.method === 'POST' && !listingId) {
+      const body = await readBody(req);
+      const result = await createMarketplaceListingDraft(chatId, body, session);
+      return sendJSON(res, result.duplicate ? 200 : 201, result, req);
+    }
+  }
+
+  return sendJSON(res, 405, { error: { message: 'Method not allowed', status: 405 } }, req);
+}
+
 // Phase 2 (marketplace boundary): both routes below are exactly what
 // marketplace/listings.js and marketplace/checkout.js were already
 // calling with no server-side implementation behind them — see
@@ -4100,7 +4151,12 @@ const ROUTES = [
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/procurement\/awards$/, handler: (req, res, m) => handleProcurementAwards(req, res, decodeURIComponent(m[1])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/awards$/, handler: (req, res, m) => handleProcurementAwards(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/procurement\/awards\/([^/]+)$/, handler: (req, res, m) => handleProcurementAwards(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
-  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/awards\/([^/]+)\/(confirm|cancel)$/, handler: (req, res, m) => handleProcurementAwards(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), m[3]) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/awards\/([^/]+)\/(confirm|cancel)$/, handler: (req, res, m) => handleProcurementAwards(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), m[3]  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/marketplace\/participation$/, handler: (req, res, m) => handleMarketplaceListings(req, res, decodeURIComponent(m[1]), null, 'participation') },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/marketplace\/participation$/, handler: (req, res, m) => handleMarketplaceListings(req, res, decodeURIComponent(m[1]), null, 'participation') },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/marketplace\/listings$/, handler: (req, res, m) => handleMarketplaceListings(req, res, decodeURIComponent(m[1])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/marketplace\/listings$/, handler: (req, res, m) => handleMarketplaceListings(req, res, decodeURIComponent(m[1])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/marketplace\/listings\/([^/]+)\/submit$/, handler: (req, res, m) => handleMarketplaceListings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'submit') },
+) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/procurement\/comparisons$/, handler: (req, res, m) => handleProcurementComparisons(req, res, decodeURIComponent(m[1])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/comparisons$/, handler: (req, res, m) => handleProcurementComparisons(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/procurement\/comparisons\/([^/]+)$/, handler: (req, res, m) => handleProcurementComparisons(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
