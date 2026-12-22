@@ -113,7 +113,7 @@ import {
   getOrCreateUserByTelegram, listUserMemberships, listTenantMemberships, ensureMembership, createTenantForUser,
   getTelegramStorefrontConfig, upsertTelegramStorefrontConfig, verifyTelegramStorefront,
   createSession, authenticateSessionToken, revokeSession, createAuthChallenge, consumeAuthChallenge, getAuthChallengeForTenantCreation,
-  createMarketplaceBuyerSession, authenticateMarketplaceBuyerSession, listMarketplaceBuyerOrders,
+  createMarketplaceBuyerSession, authenticateMarketplaceBuyerSession, revokeMarketplaceBuyerSession, listMarketplaceBuyerOrders,
   listOrganizationLocations, createOrganizationLocation, updateOrganizationLocation,
   listCustomers, getCustomer, upsertCustomer, updateCustomer,
   listInventoryMovements, getInventoryBalances, appendInventoryMovement, appendInventoryMovementBatch,
@@ -3143,6 +3143,13 @@ async function handleMarketplaceBuyerSession(req, res) {
   }, req);
 }
 
+async function handleMarketplaceBuyerSessionRevoke(req, res) {
+  const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
+  if (!token) throw Object.assign(new Error('Marketplace buyer session is required'), { statusCode: 400, code: 'MARKETPLACE_BUYER_SESSION_REQUIRED' });
+  const revoked = await revokeMarketplaceBuyerSession(token);
+  return sendJSON(res, 200, { ok: true, revoked }, req);
+}
+
 async function handleMarketplaceBuyerOrders(req, res) {
   const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
   const session = await authenticateMarketplaceBuyerSession(token);
@@ -4254,6 +4261,7 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/admin\/backup$/, handler: (req, res) => handleAdminBackup(req, res) },
   { method: 'GET', pattern: /^\/api\/marketplace\/search$/, handler: (req, res) => handleMarketplaceSearch(req, res) },
   { method: 'POST', pattern: /^\/api\/marketplace\/buyer-session$/, handler: (req, res) => handleMarketplaceBuyerSession(req, res) },
+  { method: 'POST', pattern: /^\/api\/marketplace\/buyer-session\/revoke$/, handler: (req, res) => handleMarketplaceBuyerSessionRevoke(req, res) },
   { method: 'GET', pattern: /^\/api\/marketplace\/buyer\/orders$/, handler: (req, res) => handleMarketplaceBuyerOrders(req, res) },
   { method: 'GET', pattern: /^\/api\/discovery\/products$/, handler: (req, res) => handleDiscoveryProducts(req, res) },
   { method: 'GET', pattern: /^\/api\/discovery\/suppliers\/([^/]+)$/, handler: (req, res, m) => handleDiscoverySuppliers(req, res, decodeURIComponent(m[1])) },
