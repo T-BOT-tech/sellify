@@ -726,6 +726,7 @@ The target architecture is coherent when:
 15. Platform abstractions and service boundaries are justified by repeated business evidence and operational needs.
 16. Future automated participants cannot bypass authorization, business authority, audit or lifecycle controls.
 17. The full product destination is preserved while delivery is sequenced through validated user outcomes.
+18. Reusability is applied across product, domain, experience, data, contracts, integrations, operations and engineering wherever it creates safe and meaningful leverage, without premature abstraction or loss of real business differences.
 
 ---
 
@@ -747,6 +748,7 @@ The target architecture is coherent when:
 | S33-12 | No AI/agent runtime is required in R1/R2. | Reaffirmed constraint |
 | S33-13 | Repository disposition remains evidence-led and uses KEEP / ADAPT / REPLACE / REMOVE / QUARANTINE / BUILD. | Governing rule |
 | S33-14 | Full destination is preserved; release horizons sequence delivery, not product scope. | Governing rule |
+| S33-15 | Reusability by Design applies across every area where safe and semantically truthful reuse creates meaningful leverage; composition/configuration precede duplication, while genuine differences and clear authority are preserved. | Governing rule |
 
 ---
 
