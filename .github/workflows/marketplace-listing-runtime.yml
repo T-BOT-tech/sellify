@@ -35,7 +35,7 @@ jobs:
           node --check backend/lib/marketplace-listings-store.js
           node --check phase0/marketplace-seller-listing-runtime-regression.mjs
       - name: Marketplace seller participation and Listing lifecycle HTTP/SQLite regression
-        run: npm run test:marketplace-seller-listings
+        run: node phase0/marketplace-seller-listing-runtime-regression.mjs
       - name: Existing Marketplace fulfillment and inventory integrity regression
         run: npm run phase11.4:marketplace-test
       - name: Existing cross-marketplace product discovery regression
