@@ -75,6 +75,18 @@ Do not narrow Sellify's intended commerce scope merely because a capability, int
 
 Likewise, do not expand architecture by reflex. More modules, services, abstractions or code are not inherently better. Simplify, consolidate or remove components when the target architecture and evidence support doing so.
 
+## Reusability by Design
+
+Reusability is a cross-cutting governing principle for every possible area where it can create meaningful leverage: product capabilities, domain models, commercial rules, experiences, journeys, workflows, data contracts, APIs, events, integrations, adapters, configurations, evidence, operational processes, documentation, tests, developer tooling and implementation assets.
+
+Reuse proven capabilities and foundations; compose them into new outcomes; configure legitimate variations; and extend through explicit contracts. Do not duplicate shared behavior without reason. Do not force genuinely different business semantics, authorities, lifecycles, legal obligations, risk or participant needs into one generic model.
+
+Before reusing or generalizing an asset, evaluate semantic fit, authority, variation, lifecycle and policy compatibility, security and isolation, quality and total economics, evolution and compatibility. A reusable asset should have an appropriate owner, contract, supported scope, versioning, documentation, quality expectations and retirement path.
+
+Avoid both unnecessary duplication and premature abstraction. Similar-looking features are not necessarily the same capability. Do not fork proven shared capabilities merely for convenience, and do not create universal frameworks before repeated usage or validated need supports them. Reuse must not blur canonical authority, weaken authorization, expose data across participants, erase provenance, couple independent experiences or reduce maintainability.
+
+**Short form:** Reuse everything that can be truthfully and safely reused; compose and configure before duplicating; generalize when evidence supports it; preserve real differences; never trade clarity, authority, security or maintainability for superficial reuse.
+
 ## Evidence and certification discipline
 
 Separate:
