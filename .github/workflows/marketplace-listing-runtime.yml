@@ -1,0 +1,44 @@
+name: Marketplace Listing Runtime
+
+on:
+  pull_request:
+    paths:
+      - "backend/server.js"
+      - "backend/lib/authorization.js"
+      - "backend/lib/store-sqlite.js"
+      - "backend/lib/marketplace-listings-store.js"
+      - "phase0/marketplace-seller-listing-runtime-regression.mjs"
+      - "package.json"
+      - ".github/workflows/marketplace-listing-runtime.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  marketplace_listing_runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm install --ignore-scripts
+      - name: Check backend syntax
+        run: |
+          node --check backend/server.js
+          node --check backend/lib/authorization.js
+          node --check backend/lib/store-sqlite.js
+          node --check backend/lib/marketplace-listings-store.js
+          node --check phase0/marketplace-seller-listing-runtime-regression.mjs
+      - name: Marketplace seller participation and Listing lifecycle HTTP/SQLite regression
+        run: npm run test:marketplace-seller-listings
+      - name: Existing Marketplace fulfillment and inventory integrity regression
+        run: npm run phase11.4:marketplace-test
+      - name: Existing cross-marketplace product discovery regression
+        run: npm run test:phase19.3
+      - name: Existing Offering fixed-bundle pricing regression
+        run: npm run test:offering-fixed-bundle-pricing
