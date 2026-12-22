@@ -2986,19 +2986,51 @@ try {
   const buyerActivity = await store.listMarketplaceBuyerOrders(buyerPrincipalId);
   assert.ok(buyerActivity.some(order => order.marketplace_order_id === requestedAssessment.marketplace_order_id),
     'buyer My Activity must include the cross-domain canonical order');
+  // Keep the established optional buyer-fulfillment adapter covered, but
+  // address the same channel-neutral principal rather than treating a Telegram
+  // user identifier as the canonical buyer identity.
   const canonicalProjectionDb = store.getDatabaseForTests();
-  const canonicalFulfillmentRows = canonicalProjectionDb.prepare(
-    'SELECT status, proof_json FROM fulfillments WHERE server_order_id = ? AND organization_id = ?'
-  ).all(String(requestOrder.server_order_id), String(session.organizationId));
+  const canonicalProjectionSellerOrder = canonicalProjectionDb.prepare(
+    'SELECT id FROM marketplace_seller_orders WHERE marketplace_order_id = ? AND seller_id = ?'
+  ).get(requestedAssessment.marketplace_order_id, String(tenant.chatId));
+  assert.ok(canonicalProjectionSellerOrder?.id,
+    'canonical tracking fixture should have a seller-order row');
+  const projectionLegacyNow = new Date().toISOString();
+  for (const suffix of ['a', 'b']) {
+    canonicalProjectionDb.prepare(
+      'INSERT INTO marketplace_fulfillments (id,seller_order_id,status,fulfillment_type,tracking_reference,created_at,updated_at) VALUES (?,?,?,?,?,?,?)'
+    ).run(
+      'stale-canonical-projection-' + suffix,
+      canonicalProjectionSellerOrder.id,
+      'out_for_delivery',
+      'delivery',
+      'STALE-CANONICAL-' + suffix,
+      projectionLegacyNow,
+      projectionLegacyNow,
+    );
+  }
+  const buyerFulfillmentExperience = await store.getTelegramBuyerFulfillmentExperience(
+    tenant.chatId,
+    'marketplace_buyer:' + buyerPrincipalId,
+    requestedAssessment.marketplace_order_id,
+  );
+  assert.ok(buyerFulfillmentExperience.fulfillments.length > 0,
+    'buyer fulfillment adapter should expose canonical Logistics fulfillment');
   const canonicalFulfillmentCount = canonicalProjectionDb.prepare(
     'SELECT COUNT(*) AS count FROM fulfillments WHERE server_order_id = ? AND organization_id = ?'
   ).get(String(requestOrder.server_order_id), String(session.organizationId)).count;
-  assert.equal(canonicalFulfillmentRows.length, canonicalFulfillmentCount);
-  const deliveredFulfillment = canonicalFulfillmentRows.find(item => String(item.status).toLowerCase() === 'delivered');
-  assert.ok(deliveredFulfillment, 'canonical Logistics must expose the delivered fulfillment');
-  const deliveredProof = JSON.parse(deliveredFulfillment.proof_json || '{}');
-  assert.equal(deliveredProof.type, 'photo');
-  assert.equal(deliveredProof.reference, 'proof://parcel-request-delivered-1');
+  assert.equal(buyerFulfillmentExperience.fulfillments.length, canonicalFulfillmentCount,
+    'canonical tracking must not multiply canonical fulfillments by joining legacy marketplace rows');
+  assert.ok(buyerFulfillmentExperience.fulfillments.some(item =>
+    item.status === 'delivered'
+      && item.proof?.type === 'photo'
+      && item.proof?.reference === 'proof://parcel-request-delivered-1'
+  ), 'buyer fulfillment adapter must project canonical delivered status and completion proof');
+  assert.equal(
+    buyerFulfillmentExperience.authority.fulfillment,
+    'canonical_logistics_with_legacy_marketplace_fallback',
+    'buyer tracking must declare canonical Logistics as the operational authority',
+  );
 
   // Legacy compatibility: when this seller order has no canonical commerce
   // fulfillment, the established marketplace fulfillment remains visible.
@@ -3047,7 +3079,7 @@ try {
   });
   await assert.rejects(
     () => store.getTelegramBuyerFulfillmentExperience(
-      otherSellerTenant.chatId, 'parcel-request-buyer-http', legacyMarketplaceOrderId,
+      otherSellerTenant.chatId, 'marketplace_buyer:' + buyerPrincipalId, requestedAssessment.marketplace_order_id,
     ),
     error => error?.code === 'ORDER_NOT_FOUND',
     'cross-seller/tenant tracking access must fail closed',
