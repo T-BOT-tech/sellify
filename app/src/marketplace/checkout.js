@@ -243,7 +243,7 @@ async function postMarketplaceCheckoutIntent(intent) {
     // Preserve unresolved intents when buyer-session continuity is invalid:
     // the order may have committed before a response was lost or the session expired.
     // A verified recovery path must resolve that state; clearing it could hide an order.
-    const buyerSessionRecoveryRequired = code === 'MARKETPLACE_BUYER_SESSION_INVALID';
+    const buyerSessionRecoveryRequired = code === 'MARKETPLACE_BUYER_SESSION_INVALID' || code === 'IDEMPOTENCY_KEY_REUSED';
     if (response.status >= 400 && response.status < 500 && response.status !== 408
       && response.status !== 429 && !buyerSessionRecoveryRequired) {
       await clearPendingMarketplaceIntent();
