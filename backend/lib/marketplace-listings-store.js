@@ -109,6 +109,9 @@ export function createMarketplaceListingStore(dependencies) {
     const actorId = actorIdFor(orgId, actor);
     const participation = db.prepare('SELECT * FROM marketplace_seller_participations WHERE organization_id = ? AND seller_chat_id = ?').get(orgId, String(chatId));
     if (!participation) fail('Seller participation must be requested before creating Listings', 409, 'MARKETPLACE_SELLER_PARTICIPATION_REQUIRED');
+    if (!['PENDING_REVIEW','APPROVED'].includes(participation.status)) {
+      fail('Seller participation is not eligible to create Listings', 409, 'MARKETPLACE_SELLER_PARTICIPATION_NOT_ELIGIBLE');
+    }
 
     const targetType = String(input.targetType ?? input.target_type ?? '').trim().toUpperCase();
     const targetId = String(input.targetId ?? input.target_id ?? '').trim();
