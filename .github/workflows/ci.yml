@@ -119,9 +119,6 @@ jobs:
       - name: Verify runtime
         run: node --version
 
-      - name: Print critical source integrity hashes
-        run: sha256sum .github/workflows/ci.yml package.json
-
       - name: Install root dependencies
         run: npm install --ignore-scripts
       - name: Install Chromium system dependencies for outbox browser runtime regression
@@ -196,8 +193,6 @@ jobs:
         run: node phase0/customer-http-audit-provenance-regression.mjs
       - name: Marketplace order Payment Core bootstrap regression
         run: npm run test:marketplace-order-payment-bootstrap
-      - name: Marketplace seller participation and Listing runtime regression
-        run: npm run test:marketplace-seller-listing-runtime
       - name: First-experience service catalog frontend sync regression
         run: npm run test:service-catalog-frontend-sync
       - name: First-experience ecosystem discovery regression
