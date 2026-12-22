@@ -201,11 +201,10 @@ try {
   assert.equal(mixedBuyerOrder.currency, null);
   assert.equal(mixedBuyerOrder.total_minor, null);
   assert.deepEqual(mixedBuyerOrder.totals_by_currency, { ETB: 2400, KES: 1500 });
-  assert.deepEqual(
-    mixedBuyerOrder.sellers.map(row => row.seller_id).sort(),
-    [seller.chatId, secondSeller.chatId].sort(),
-    'buyer activity must aggregate the canonical seller orders across the multi-seller purchase',
-  );
+  assert.equal(mixedBuyerOrder.sellers.length, 2,
+    'buyer activity must aggregate the canonical seller orders across the multi-seller purchase');
+  assert.ok(mixedBuyerOrder.sellers.every(row => row.seller_name && row.currency),
+    'buyer activity must project seller display data and currency without exposing channel-specific seller identifiers');
   const mixedReplay = await request('POST', '/api/marketplace/checkout', mixedPayload, mixedCheckoutHeaders);
   assert.equal(mixedReplay.response.status, 200);
   assert.equal(mixedReplay.json.marketplace_order_id, mixed.json.marketplace_order_id);
