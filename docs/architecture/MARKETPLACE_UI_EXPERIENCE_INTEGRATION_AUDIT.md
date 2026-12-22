@@ -72,7 +72,13 @@ The following is bounded to the inspected current-main source at the baseline ab
 
 The inspected public checkout handler authenticates a session when a bearer token is supplied. It also supports a verified Telegram buyer context. Outside those cases, it passes `body.buyer_id` and `body.customer_phone` into the buyer identity fallback used by `createMarketplaceOrder()`. The current browser checkout constructs `buyer_id` and `buyer_identity` from the platform customer profile, current staff identity, or the literal fallback `web_user`.
 
-This is a source-backed reason to define the guest and authenticated buyer-principal policy before expanding Offering-aware checkout or independent-seller transactions. It is not, by itself, a complete security finding: the effective impact depends on the downstream persistence, ownership, tracking, retrieval and authorization paths, which require a focused security review.
+The downstream storage review adds important qualifications:
+- `createMarketplaceOrder()` normalizes the supplied buyer identity and stores it as `marketplace_orders.buyer_identity`; the same value is used for the active-order rate-limit bucket. An untrusted caller-selected value can therefore affect identity grouping and rate-limit behavior.
+- Public order tracking is separately protected by a generated tracking token whose hash is stored and compared using a timing-safe comparison. The tracking route requires the token; this is a meaningful protection and should be preserved.
+- Telegram buyer order and fulfillment retrieval queries bind both the stored buyer identity and seller scope. These Telegram-specific checks do not establish an equivalent authenticated buyer-order history for ordinary web guests.
+- The current evidence therefore supports a **buyer-principal / abuse-resistance hardening requirement**, but does not establish that arbitrary buyer IDs alone grant access to another buyer's order. The tracking-token boundary must not be weakened, and downstream cross-seller access tests remain required.
+
+This is not, by itself, a complete security finding. The exact impact of caller-selected buyer identities depends on all retrieval, rate-limit, recovery and seller-visibility paths, which require focused regression and threat-model review.
 
 **Required target behavior:** the server must bind accepted commitments to a server-established principal. A client-provided buyer ID is not proof of identity. If guest checkout is supported, use a server-issued stable guest principal and explicit contact verification/recovery policy. Preserve the distinction between anonymous browsing, individual buyer, organization buyer, authorized procurement principal and API/partner principal.
 
