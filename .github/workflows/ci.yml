@@ -185,6 +185,8 @@ jobs:
         run: npm run test:service-provider-resource-scope
       - name: First merchant-to-first-checkout HTTP journey regression
         run: npm run test:first-merchant-to-first-checkout
+      - name: Marketplace channel-neutral buyer principal and activity isolation regression
+        run: npm run test:marketplace-buyer-principal
       - name: First-experience tenant isolation HTTP regression
         run: npm run test:first-experience-tenant-isolation-http
       - name: First-experience service catalog HTTP authorization regression
