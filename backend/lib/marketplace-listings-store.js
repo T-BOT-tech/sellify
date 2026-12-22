@@ -107,12 +107,6 @@ export function createMarketplaceListingStore(dependencies) {
     const db = getDb();
     const orgId = await tenantOrganizationId(chatId);
     const actorId = actorIdFor(orgId, actor);
-    const participation = db.prepare('SELECT * FROM marketplace_seller_participations WHERE organization_id = ? AND seller_chat_id = ?').get(orgId, String(chatId));
-    if (!participation) fail('Seller participation must be requested before creating Listings', 409, 'MARKETPLACE_SELLER_PARTICIPATION_REQUIRED');
-    if (!['PENDING_REVIEW','APPROVED'].includes(participation.status)) {
-      fail('Seller participation is not eligible to create Listings', 409, 'MARKETPLACE_SELLER_PARTICIPATION_NOT_ELIGIBLE');
-    }
-
     const targetType = String(input.targetType ?? input.target_type ?? '').trim().toUpperCase();
     const targetId = String(input.targetId ?? input.target_id ?? '').trim();
     const idempotencyKey = String(input.idempotencyKey ?? input.idempotency_key ?? '').trim();
@@ -120,12 +114,6 @@ export function createMarketplaceListingStore(dependencies) {
       fail('A valid Catalog Product or Service target is required', 400, 'MARKETPLACE_LISTING_TARGET_INVALID');
     }
     if (!idempotencyKey || idempotencyKey.length > 128) fail('idempotencyKey is required', 400, 'MARKETPLACE_LISTING_IDEMPOTENCY_REQUIRED');
-
-    const productRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(String(chatId), targetId);
-    if (!productRow) fail('Catalog target was not found in this seller organization', 404, 'MARKETPLACE_LISTING_TARGET_NOT_FOUND');
-    const product = parseJSON(productRow.product_json, {});
-    const itemType = String(product.item_type || product.type || 'product').trim().toLowerCase() === 'service' ? 'CATALOG_SERVICE' : 'CATALOG_PRODUCT';
-    if (itemType !== targetType) fail('Listing target type does not match the canonical Catalog item', 409, 'MARKETPLACE_LISTING_TARGET_TYPE_MISMATCH');
 
     const payloadHash = crypto.createHash('sha256').update(JSON.stringify({ targetType, targetId })).digest('hex');
     db.exec('BEGIN IMMEDIATE');
@@ -138,6 +126,17 @@ export function createMarketplaceListingStore(dependencies) {
         db.exec('COMMIT');
         return { listing: listingFromRow(existing), duplicate: true };
       }
+      const participation = db.prepare('SELECT * FROM marketplace_seller_participations WHERE organization_id = ? AND seller_chat_id = ?').get(orgId, String(chatId));
+      if (!participation) fail('Seller participation must be requested before creating Listings', 409, 'MARKETPLACE_SELLER_PARTICIPATION_REQUIRED');
+      if (!['PENDING_REVIEW','APPROVED'].includes(participation.status)) {
+        fail('Seller participation is not eligible to create Listings', 409, 'MARKETPLACE_SELLER_PARTICIPATION_NOT_ELIGIBLE');
+      }
+      const productRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(String(chatId), targetId);
+      if (!productRow) fail('Catalog target was not found in this seller organization', 404, 'MARKETPLACE_LISTING_TARGET_NOT_FOUND');
+      const product = parseJSON(productRow.product_json, {});
+      const itemType = String(product.item_type || product.type || 'product').trim().toLowerCase() === 'service' ? 'CATALOG_SERVICE' : 'CATALOG_PRODUCT';
+      if (itemType !== targetType) fail('Listing target type does not match the canonical Catalog item', 409, 'MARKETPLACE_LISTING_TARGET_TYPE_MISMATCH');
+
       const activeListing = db.prepare(`SELECT id FROM marketplace_listings
         WHERE seller_chat_id = ? AND target_type = ? AND target_id = ?
           AND status IN ('DRAFT','PENDING_REVIEW','PUBLISHED','SUSPENDED')
@@ -193,6 +192,12 @@ export function createMarketplaceListingStore(dependencies) {
       if (!row) fail('Marketplace Listing not found', 404, 'MARKETPLACE_LISTING_NOT_FOUND');
       if (Number(row.version) !== expectedVersion) fail('Marketplace Listing changed since it was loaded', 409, 'MARKETPLACE_LISTING_VERSION_CONFLICT');
       if (row.status !== 'DRAFT') fail('Only a draft Listing can be submitted for review', 409, 'MARKETPLACE_LISTING_STATE_CONFLICT');
+      const catalogRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?')
+        .get(String(chatId), String(row.target_id));
+      if (!catalogRow) fail('Catalog target no longer exists; refresh the Listing draft', 409, 'MARKETPLACE_LISTING_TARGET_STALE');
+      const catalogItem = parseJSON(catalogRow.product_json, {});
+      const currentTargetType = String(catalogItem.item_type || catalogItem.type || 'product').trim().toLowerCase() === 'service' ? 'CATALOG_SERVICE' : 'CATALOG_PRODUCT';
+      if (currentTargetType !== row.target_type) fail('Catalog target type changed; refresh the Listing draft', 409, 'MARKETPLACE_LISTING_TARGET_STALE');
       const participation = db.prepare('SELECT status FROM marketplace_seller_participations WHERE organization_id = ? AND seller_chat_id = ?')
         .get(orgId, String(chatId));
       if (!participation || !['PENDING_REVIEW','APPROVED'].includes(participation.status)) {
