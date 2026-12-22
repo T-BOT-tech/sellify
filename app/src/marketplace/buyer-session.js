@@ -1,6 +1,7 @@
 // Channel-neutral Marketplace buyer continuity for browser/PWA clients.
 // The API contract is independent of Telegram, seller sessions, and tenant membership.
 import { config } from '../state.js';
+import { STORAGE_KEYS } from '../constants.js';
 import { idbDelete, idbGet, idbSet } from '../storage/idb.js';
 
 const MARKETPLACE_BUYER_SESSION_KEY = 'sellify_marketplace_buyer_session_v1';
@@ -82,6 +83,15 @@ export async function getMarketplaceBuyerOrders(limit = 20) {
 }
 
 export async function revokeMarketplaceBuyerSession() {
+  let pendingIntent = null;
+  try { pendingIntent = await idbGet(STORAGE_KEYS.marketplaceCheckoutIntents); } catch (error) {}
+  if (!pendingIntent) {
+    try { pendingIntent = JSON.parse(localStorage.getItem(STORAGE_KEYS.marketplaceCheckoutIntents) || 'null'); }
+    catch (error) {}
+  }
+  if (pendingIntent) {
+    throw new Error('Resolve or explicitly recover the pending Marketplace checkout before revoking this browser session.');
+  }
   const token = await readStoredBuyerSessionToken();
   if (!token) return { ok: true, revoked: false };
   const response = await fetch(marketplaceApiBase() + '/api/marketplace/buyer-session/revoke', {
