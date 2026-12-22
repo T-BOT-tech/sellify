@@ -135,6 +135,11 @@ export function createMarketplaceListingStore(dependencies) {
         db.exec('COMMIT');
         return { listing: listingFromRow(existing), duplicate: true };
       }
+      const activeListing = db.prepare(`SELECT id FROM marketplace_listings
+        WHERE seller_chat_id = ? AND target_type = ? AND target_id = ?
+          AND status IN ('DRAFT','PENDING_REVIEW','PUBLISHED','SUSPENDED')
+        LIMIT 1`).get(String(chatId), targetType, targetId);
+      if (activeListing) fail('A non-retired Marketplace Listing already exists for this Catalog target', 409, 'MARKETPLACE_LISTING_ALREADY_EXISTS');
       const id = crypto.randomUUID();
       const now = nowIso();
       db.prepare(`INSERT INTO marketplace_listings
@@ -160,19 +165,44 @@ export function createMarketplaceListingStore(dependencies) {
     const orgId = await tenantOrganizationId(chatId);
     const actorId = actorIdFor(orgId, actor);
     const expectedVersion = Number(input.expectedVersion ?? input.expected_version);
+    const rawIdempotencyKey = String(input.idempotencyKey ?? input.idempotency_key ?? '').trim();
     if (!Number.isInteger(expectedVersion) || expectedVersion < 1) fail('expectedVersion is required', 400, 'MARKETPLACE_LISTING_VERSION_REQUIRED');
+    if (!rawIdempotencyKey || rawIdempotencyKey.length > 128) fail('idempotencyKey is required', 400, 'MARKETPLACE_LISTING_IDEMPOTENCY_REQUIRED');
+    const idempotencyKey = `submit:${String(listingId)}:${rawIdempotencyKey}`;
+    const payloadHash = crypto.createHash('sha256').update(JSON.stringify({
+      action: 'SUBMIT', listingId: String(listingId), expectedVersion,
+    })).digest('hex');
     db.exec('BEGIN IMMEDIATE');
     try {
+      const command = db.prepare('SELECT * FROM marketplace_listing_commands WHERE organization_id = ? AND idempotency_key = ?').get(orgId, idempotencyKey);
+      if (command) {
+        if (command.payload_hash !== payloadHash || command.listing_id !== String(listingId)) {
+          fail('Idempotency key was already used for a different Listing command', 409, 'MARKETPLACE_LISTING_IDEMPOTENCY_CONFLICT');
+        }
+        const replayed = db.prepare('SELECT * FROM marketplace_listings WHERE id = ? AND organization_id = ?').get(String(listingId), orgId);
+        if (!replayed) fail('Idempotent Listing result is unavailable', 409, 'MARKETPLACE_LISTING_IDEMPOTENCY_RESULT_MISSING');
+        db.exec('COMMIT');
+        return { listing: listingFromRow(replayed), duplicate: true };
+      }
+
       const row = db.prepare('SELECT * FROM marketplace_listings WHERE id = ? AND organization_id = ? AND seller_chat_id = ?')
         .get(String(listingId), orgId, String(chatId));
       if (!row) fail('Marketplace Listing not found', 404, 'MARKETPLACE_LISTING_NOT_FOUND');
       if (Number(row.version) !== expectedVersion) fail('Marketplace Listing changed since it was loaded', 409, 'MARKETPLACE_LISTING_VERSION_CONFLICT');
       if (row.status !== 'DRAFT') fail('Only a draft Listing can be submitted for review', 409, 'MARKETPLACE_LISTING_STATE_CONFLICT');
+      const participation = db.prepare('SELECT status FROM marketplace_seller_participations WHERE organization_id = ? AND seller_chat_id = ?')
+        .get(orgId, String(chatId));
+      if (!participation || !['PENDING_REVIEW','APPROVED'].includes(participation.status)) {
+        fail('Seller participation is not eligible to submit Listings', 409, 'MARKETPLACE_SELLER_PARTICIPATION_NOT_ELIGIBLE');
+      }
       const now = nowIso();
       db.prepare(`UPDATE marketplace_listings SET status = 'PENDING_REVIEW', version = version + 1,
         submitted_at = ?, updated_by = ?, updated_at = ?
         WHERE id = ? AND organization_id = ? AND version = ? AND status = 'DRAFT'`)
         .run(now, actorId, now, String(listingId), orgId, expectedVersion);
+      db.prepare(`INSERT INTO marketplace_listing_commands
+        (id, organization_id, idempotency_key, payload_hash, listing_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)`).run(crypto.randomUUID(), orgId, idempotencyKey, payloadHash, String(listingId), now);
       audit(String(chatId), 'marketplace.listing.submitted', 'marketplace_listing', String(listingId),
         { previousVersion: expectedVersion, version: expectedVersion + 1, status: 'PENDING_REVIEW' },
         { organizationId: orgId, actorId });
