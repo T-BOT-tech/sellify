@@ -84,6 +84,21 @@ This is not, by itself, a complete security finding. The exact impact of caller-
 
 **Disposition:** VERIFY downstream buyer ownership and tracking protections; then ADAPT the checkout identity boundary with explicit regression coverage. Do not silently treat the current browser fallback as the target identity model.
 
+### 3.3.1 Existing regression leverage and remaining web-buyer gap
+
+The repository already has useful tests that should be reused rather than duplicated:
+- `phase0/first-merchant-to-first-checkout-regression.mjs` exercises the public HTTP checkout path, idempotent replay, canonical seller order, inventory movement, Payment Allocation and pending Settlement.
+- `phase0/sc-03.5-buyer-appointment-order-regression.mjs` proves buyer mismatch and cross-seller tenant mismatch are rejected for Telegram buyer service-booking retrieval and creation.
+- `phase0/marketplace-order-payment-bootstrap-regression.mjs` covers Marketplace checkout through canonical Payment Core bootstrap and evidence/reconciliation lifecycle.
+- `phase0/tg10-telegram-security-cumulative-regression.mjs` covers Telegram storefront publication/capability and cross-tenant boundaries.
+- `phase0/phase11.4-marketplace-integrity-regression.mjs` covers idempotency, duplicate checkout, MarketplaceOrder/SellerOrder creation, tracking credentials, inventory, payment allocation, settlement and cancellation/refund invariants.
+
+The inspected tests provide useful transaction, Telegram buyer and seller-tenant isolation coverage. They do not establish a complete ordinary-web guest principal lifecycle, verified contact recovery, or web buyer order-history authorization contract. Do not assume Telegram-specific ownership checks automatically cover web guests.
+
+**Efficient validation strategy:** extend the existing first-checkout HTTP regression and Marketplace integrity regression where practical, rather than introducing a parallel test harness. Add explicit cases for (1) missing/forged client buyer IDs, (2) session-derived identity overriding client-supplied identity, (3) guest principal stability and contact verification/recovery, (4) tracking token required/invalid-token rejection, (5) cross-buyer and cross-seller retrieval isolation, (6) idempotency replay with principal binding, and (7) rate-limit behavior that cannot be reset by rotating arbitrary client buyer IDs. Preserve the existing token hash and timing-safe comparison.
+
+This is a targeted test gap, not evidence that current tracking-token authorization is bypassable.
+
 ### 3.4 Pricing and availability
 
 - Current Marketplace checkout is Catalog-line based and resolves the Catalog base price on the server. The current path is not evidence that Marketplace checkout evaluates all buyer-, seller-, channel- or Offering-specific commercial terms through a Marketplace Pricing profile.
