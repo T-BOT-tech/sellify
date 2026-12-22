@@ -1,0 +1,62 @@
+name: Marketplace Buyer Principal Regression
+
+on:
+  pull_request:
+    paths:
+      - "backend/lib/store-sqlite.js"
+      - "backend/server.js"
+      - "app/src/marketplace/buyer-session.js"
+      - "app/src/marketplace/checkout.js"
+      - "phase0/marketplace-buyer-principal-http-regression.mjs"
+      - "phase0/marketplace-migration-97-collision-regression.mjs"
+      - "phase0/marketplace-fractional-quantity-regression.mjs"
+      - "phase0/phase11.4-marketplace-integrity-regression.mjs"
+      - "phase0/gap-2-production-readiness-regression.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/marketplace-buyer-principal.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/lib/store-sqlite.js"
+      - "backend/server.js"
+      - "app/src/marketplace/buyer-session.js"
+      - "app/src/marketplace/checkout.js"
+      - "phase0/marketplace-buyer-principal-http-regression.mjs"
+      - "phase0/marketplace-migration-97-collision-regression.mjs"
+      - "phase0/marketplace-fractional-quantity-regression.mjs"
+      - "phase0/phase11.4-marketplace-integrity-regression.mjs"
+      - "phase0/gap-2-production-readiness-regression.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/marketplace-buyer-principal.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  marketplace_buyer_principal:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm install --ignore-scripts
+      - name: Check backend and shared buyer-client syntax
+        run: |
+          node --check backend/server.js
+          node --check app/src/marketplace/buyer-session.js
+      - name: Marketplace buyer principal HTTP, idempotency and isolation regression
+        run: npm run test:marketplace-buyer-principal
+      - name: Marketplace migration 97 collision and schema 105 regression
+        run: node phase0/marketplace-migration-97-collision-regression.mjs
+      - name: Marketplace fractional quantity and legacy compatibility regression
+        run: node phase0/marketplace-fractional-quantity-regression.mjs
+      - name: Marketplace order, payment, fulfillment and refund integrity regression
+        run: npm run phase11.4:marketplace-test
+      - name: Latest migration and production readiness source gate
+        run: node phase0/gap-2-production-readiness-regression.mjs
