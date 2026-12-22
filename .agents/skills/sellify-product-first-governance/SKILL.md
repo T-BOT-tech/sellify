@@ -60,6 +60,18 @@ Preserve the full intended commerce destination even when capabilities, provider
 
 Do not add architecture reflexively. Consolidate, simplify or remove when target-state reasoning supports it. Avoid both repository-first underbuilding and module-count-driven overengineering.
 
+## Reusability by design
+
+Apply reusability across every area where it can create meaningful leverage: capabilities, domain models, commercial rules, experiences, journeys, workflows, data contracts, APIs, events, integrations, adapters, configurations, evidence, operations, documentation, tests, developer tooling and implementation assets.
+
+Prefer reuse of proven foundations, composition of capabilities, configuration of legitimate variations and explicit extension contracts over unnecessary duplication. But do not force different business meanings, authorities, lifecycles, legal obligations, risk or participant needs into one generic model.
+
+Evaluate semantic fit, authority, variation, lifecycle/policy compatibility, security/isolation, total quality and economics, evolution/compatibility and fallback. Reusable assets need appropriate ownership, contracts, scope, versioning, documentation, quality expectations and retirement paths.
+
+Avoid both duplication and premature abstraction. Do not fork proven shared capabilities for convenience; do not create universal frameworks just because two features look similar. Reuse must not blur canonical authority, weaken authorization, expose data across participants, erase provenance, couple independent experiences or reduce maintainability.
+
+**Short form:** Reuse everything that can be truthfully and safely reused; compose and configure before duplicating; generalize when evidence supports it; preserve real differences; never trade clarity, authority, security or maintainability for superficial reuse.
+
 ## Evidence and certification
 
 Separate source facts, repository observations, test evidence, assumptions, inference and recommendations. Do not overclaim.
