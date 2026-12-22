@@ -1819,7 +1819,7 @@ async function handleMarketplaceSellerListings(req, res, chatId, listingId = nul
   });
 
   if (req.method === 'GET' && !listingId) {
-    const url = new URL(req.url, \`http://\${req.headers.host}\`);
+    const url = new URL(req.url, `http://${req.headers.host}`);
     if (url.pathname.endsWith('/seller-participation')) {
       const participation = await getMarketplaceSellerParticipation(chatId);
       return sendJSON(res, 200, { participation }, req);
