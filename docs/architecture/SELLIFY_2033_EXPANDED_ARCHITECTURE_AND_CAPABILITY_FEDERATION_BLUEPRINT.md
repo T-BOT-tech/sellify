@@ -88,6 +88,38 @@ The declaration may be implemented through configuration, contracts and domain r
 
 ---
 
+### 2.4 Reusability by Design — a cross-cutting governing principle
+
+**Design for reuse wherever it can create meaningful leverage across Sellify, its participants and its ecosystem.** Apply this principle to product capabilities, domain models, commercial rules, experiences, journeys, workflows, data contracts, APIs, events, integrations, adapters, configurations, evidence, operational processes, documentation, tests, developer tooling and implementation assets.
+
+Reusability is a product and architecture objective, not a requirement to make every thing generic or identical. Reuse a proven capability, contract or component when it preserves meaning, authority, security, lifecycle and quality while reducing duplicated effort or improving consistency. Compose existing capabilities to create new outcomes. Configure legitimate variation where the underlying semantics remain shared. Extend through explicit contracts where differences are real. Keep distinct models when business meaning, legal obligations, authority, lifecycle, risk or user needs genuinely differ.
+
+Apply reuse at the highest level that remains truthful and maintainable:
+- Reuse shared foundations and primitives instead of reimplementing them in each experience.
+- Reuse domain capabilities across channels and business models without duplicating canonical authority.
+- Reuse journeys, workflow patterns and interaction components while allowing context-specific experience design.
+- Reuse versioned contracts, adapters and conformance tests across external providers.
+- Reuse business templates, sector packs and configurations without hardcoding a single operating model.
+- Reuse evidence, provenance and trust mechanisms without broadening a claim beyond its scope.
+- Reuse operational patterns, observability, recovery and security controls across capabilities.
+- Reuse knowledge, documentation and implementation tooling so future teams and agents do not rediscover the same decisions.
+
+For every meaningful reuse opportunity, evaluate:
+1. **Semantic fit:** does the reused asset mean the same thing in each context?
+2. **Authority fit:** does reuse preserve the correct record owner and decision authority?
+3. **Variation:** can differences be safely expressed through configuration or composition?
+4. **Lifecycle and policy:** do states, obligations, permissions, retention and legal requirements remain compatible?
+5. **Security and isolation:** does reuse preserve tenant, organization, participant and data-sharing boundaries?
+6. **Quality and economics:** does it reduce total complexity, duplication, cost, time or operational risk?
+7. **Evolution:** can the shared asset evolve without breaking unrelated consumers?
+8. **Fallback:** if reuse is unsuitable, is a separate implementation or adapter the more honest and economical choice?
+
+Avoid both duplication and premature abstraction. Do not create a generic framework solely because two features look superficially similar. Do not fork a proven shared capability merely for convenience. Do not couple independent experiences or domains so tightly that reuse creates coordinated-release bottlenecks. Extract and generalize after repeated concrete usage demonstrates stable common semantics, unless a clearly validated shared foundation is already necessary.
+
+A reusable asset should have a clear owner, contract, supported scope, versioning and compatibility policy, quality expectations, documentation and retirement path appropriate to its risk. Reuse must never blur canonical authority, weaken authorization, expose data across participants, erase provenance or force unrelated business models into one lifecycle.
+
+**Short form:** Reuse everything that can be truthfully and safely reused; compose and configure before duplicating; generalize when evidence supports it; preserve real differences; and never trade clarity, authority, security or maintainability for superficial reuse.
+
 ## 3. The Sellify OS family: one coherent architecture, multiple responsibilities
 
 The OS concepts describe related product and architectural responsibilities. They are not automatically separate applications, codebases, databases, microservices or independent sources of truth.
