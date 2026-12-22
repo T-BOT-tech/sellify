@@ -53,7 +53,7 @@ This slice does not yet implement:
 - explicit linking of a guest principal to a signed-in person or an external identity;
 - cross-device buyer account continuity;
 - authenticated Buyer Workspace profile, saved items, messages, RFQs, proposals or dispute access;
-- buyer-facing UI for the new My Activity API;
+- full Buyer Workspace UI and the broader buyer journeys (the current My Activity panel is only an order-history slice);
 - migration/linkage of historical orders created under legacy client identities.
 
 These are not reasons to narrow the Marketplace vision. They are separate capabilities with explicit identity proof, authorization, privacy, lifecycle and recovery requirements. In particular, an expired or lost guest token does not silently recover an account from a phone number or email. The existing per-order tracking token remains the independent recovery/visibility path for historical orders.
