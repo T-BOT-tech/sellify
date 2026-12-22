@@ -43,7 +43,7 @@ The default guest session lifetime is 90 days and can be configured with `SELLIF
 
 ## Current PWA integration
 
-The reusable `app/src/marketplace/buyer-session.js` client contract stores the opaque buyer-session token in IndexedDB, with localStorage fallback, and exposes buyer activity retrieval and session revocation for future buyer-facing surfaces. The current PWA checkout client imports this shared contract and reuses the token for the exact pending checkout retry. The existing idempotency key and request payload behavior remain intact. The backend derives buyer identity from the session rather than trusting the PWA's former local `web_user` or profile-derived ID. Session issuance is covered by the backend's existing per-IP write limiter. This browser storage is a bearer credential available to same-origin JavaScript (including any successful XSS); it is not an HttpOnly cookie or hardware-backed secret store. The current client path therefore depends on the app's existing XSS defenses and should be upgraded to a first-party HttpOnly cookie where the eventual Marketplace/API origin topology supports it, while native clients should use platform secure storage. The server contract remains channel-neutral so those transports can be added without changing buyer principal or Commerce ownership.
+The reusable `app/src/marketplace/buyer-session.js` client contract stores the opaque buyer-session token in IndexedDB, with localStorage fallback, and exposes buyer activity retrieval and session revocation for future buyer-facing surfaces. The current PWA checkout client imports this shared contract and reuses the token for the exact pending checkout retry. The existing idempotency key and request payload behavior remain intact. The backend derives buyer identity from the session rather than trusting the PWA's former local `web_user` or profile-derived ID. Pending checkout intent is not cleared on an invalid/expired buyer session or an idempotency-key conflict across principals, because either can indicate an unresolved earlier commit; recovery must not silently abandon a possibly-created order. Session issuance is covered by the backend's existing per-IP write limiter. This browser storage is a bearer credential available to same-origin JavaScript (including any successful XSS); it is not an HttpOnly cookie or hardware-backed secret store. The current client path therefore depends on the app's existing XSS defenses and should be upgraded to a first-party HttpOnly cookie where the eventual Marketplace/API origin topology supports it, while native clients should use platform secure storage. The server contract remains channel-neutral so those transports can be added without changing buyer principal or Commerce ownership.
 
 ## Deliberate limitations and next gates
 
@@ -66,6 +66,7 @@ The focused HTTP regression covers:
 - a forged client buyer ID/identity does not control the persisted order principal;
 - raw session tokens are not stored;
 - same-principal checkout replay returns the original order;
+- cross-principal replay of the same idempotency key is rejected;
 - a second principal cannot retrieve the first principal's My Activity;
 - invalid and expired session tokens fail closed;
 - session revocation immediately blocks subsequent My Activity access.
