@@ -8,6 +8,7 @@ on:
       - "app/src/marketplace/buyer-session.js"
       - "app/src/marketplace/checkout.js"
       - "phase0/marketplace-buyer-principal-http-regression.mjs"
+      - "phase0/first-experience-service-catalog-http-regression.mjs"
       - "phase0/marketplace-migration-97-collision-regression.mjs"
       - "phase0/marketplace-fractional-quantity-regression.mjs"
       - "phase0/phase11.4-marketplace-integrity-regression.mjs"
@@ -52,6 +53,8 @@ jobs:
           node --check app/src/marketplace/buyer-session.js
       - name: Marketplace buyer principal HTTP, idempotency and isolation regression
         run: npm run test:marketplace-buyer-principal
+      - name: First-experience service commerce HTTP and canonical Logistics regression
+        run: node phase0/first-experience-service-catalog-http-regression.mjs
       - name: Marketplace migration 97 collision and schema 105 regression
         run: node phase0/marketplace-migration-97-collision-regression.mjs
       - name: Marketplace fractional quantity and legacy compatibility regression
