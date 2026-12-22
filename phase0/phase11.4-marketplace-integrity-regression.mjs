@@ -157,6 +157,10 @@ try {
   // Mixed-currency baskets preserve separate currency totals and seller obligations;
   // no FX rate or synthetic grand total is introduced.
   const mixedBuyer = 'phase11-4-multi-currency-buyer';
+  const guestSessionResponse = await request('POST', '/api/marketplace/buyer-session', {});
+  assert.equal(guestSessionResponse.response.status, 201);
+  const guestBuyerPrincipalId = guestSessionResponse.json.buyer.id;
+  const guestBuyerSessionToken = guestSessionResponse.json.session.token;
   const mixedPayload = {
     buyer_id: mixedBuyer,
     buyer_identity: mixedBuyer,
@@ -165,9 +169,11 @@ try {
       { seller_id: secondSeller.chatId, item_id: 'multi-currency-kes-item', qty: 3 },
     ],
   };
-  const mixed = await request('POST', '/api/marketplace/checkout', mixedPayload, {
+  const mixedCheckoutHeaders = {
     'Idempotency-Key': 'phase11-4-multi-currency-checkout',
-  });
+    'X-Marketplace-Buyer-Session': guestBuyerSessionToken,
+  };
+  const mixed = await request('POST', '/api/marketplace/checkout', mixedPayload, mixedCheckoutHeaders);
   assert.equal(mixed.response.status, 200, mixed.text);
   assert.equal(mixed.json.currency_mode, 'MULTI');
   assert.equal(mixed.json.currency, null);
@@ -188,20 +194,19 @@ try {
   assert.deepEqual(mixedAllocations.map(row => [row.currency, Number(row.amount_minor), row.status]), [
     ['ETB', 2400, 'UNPAID'], ['KES', 1500, 'UNPAID'],
   ]);
-  const buyerOrdersEtb = await store.listTelegramBuyerOrders(seller.chatId, mixedBuyer);
-  const mixedBuyerOrderEtb = buyerOrdersEtb.find(row => row.marketplace_order_id === mixedMaster.id);
-  assert.ok(mixedBuyerOrderEtb);
-  assert.equal(mixedBuyerOrderEtb.currency_mode, 'MULTI');
-  assert.equal(mixedBuyerOrderEtb.currency, null);
-  assert.equal(mixedBuyerOrderEtb.total_minor, null);
-  assert.deepEqual(mixedBuyerOrderEtb.totals_by_currency, { ETB: 2400, KES: 1500 });
-  const buyerOrdersKes = await store.listTelegramBuyerOrders(secondSeller.chatId, mixedBuyer);
-  const mixedBuyerOrderKes = buyerOrdersKes.find(row => row.marketplace_order_id === mixedMaster.id);
-  assert.ok(mixedBuyerOrderKes);
-  assert.deepEqual(mixedBuyerOrderKes.totals_by_currency, { ETB: 2400, KES: 1500 });
-  const mixedReplay = await request('POST', '/api/marketplace/checkout', mixedPayload, {
-    'Idempotency-Key': 'phase11-4-multi-currency-checkout',
-  });
+  const buyerOrders = await store.listMarketplaceBuyerOrders(guestBuyerPrincipalId);
+  const mixedBuyerOrder = buyerOrders.find(row => row.marketplace_order_id === mixedMaster.id);
+  assert.ok(mixedBuyerOrder);
+  assert.equal(mixedBuyerOrder.currency_mode, 'MULTI');
+  assert.equal(mixedBuyerOrder.currency, null);
+  assert.equal(mixedBuyerOrder.total_minor, null);
+  assert.deepEqual(mixedBuyerOrder.totals_by_currency, { ETB: 2400, KES: 1500 });
+  assert.deepEqual(
+    mixedBuyerOrder.sellers.map(row => row.seller_id).sort(),
+    [seller.chatId, secondSeller.chatId].sort(),
+    'buyer activity must aggregate the canonical seller orders across the multi-seller purchase',
+  );
+  const mixedReplay = await request('POST', '/api/marketplace/checkout', mixedPayload, mixedCheckoutHeaders);
   assert.equal(mixedReplay.response.status, 200);
   assert.equal(mixedReplay.json.marketplace_order_id, mixed.json.marketplace_order_id);
 
