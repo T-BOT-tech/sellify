@@ -228,3 +228,29 @@ Each slice is end-to-end and independently tested. No schema-only release or ine
 - Keep all work in reviewable PRs and preserve current buyer, seller order, Supplier Network, Procurement and Commerce authorities.
 - Exact-head CI and targeted runtime/browser/API regressions are required.
 - This document is a source-verified implementation contract, not a certification that any new runtime behavior exists.
+
+
+## 12. Fit within the complete Sellify product family
+
+This implementation track is a bounded foundation, not a reduction of the Sellify destination to Listings or direct checkout. The superseding Part 2 baseline defines independent product experiences over shared Commerce OS authorities:
+
+- **Public Marketplace:** discovery, broad search, seller/supplier discovery, product and service detail, direct commerce, sourcing, RFQs, negotiation, buyer relationships, trust, saved activity and buyer account/activity.
+- **Seller Center:** independent seller entry and onboarding, organization linking where applicable, verification/trust, seller home, Catalog and Offering access through canonical authorities, listing composition/publication, order operations, RFQ/proposal/negotiation management, customers/messages, reporting, staff/permissions and integration.
+- **Supplier and Partner experiences:** independent participation and task-specific journeys; supplier/procurement identities remain distinct from Marketplace seller participation.
+- **Network Operations:** participation review, verification, moderation, policy, disputes, evidence and oversight.
+- **Workspace:** remains independently useful without Marketplace participation; Marketplace participation does not force full Workspace adoption.
+- **Embedded/distributed commerce:** web/PWA, POS, partner/API and future channels call the same canonical commerce operations; Telegram is one adapter, not the architecture.
+
+Search must be broader than product search. It must distinguish products, services, sellers, supplier capabilities, offers and sourcing opportunities. Requirement-first discovery is a first-class network opportunity: a buyer can submit a structured demand when matching supply is absent, and the platform can invite eligible suppliers under explicit visibility and sourcing rules. Do not invent supply or silently convert a sourcing request into a Listing.
+
+The Listing/Seller Participation slices in this document are prerequisites and shared infrastructure for these experiences. They do not replace or close the remaining Marketplace, Buyer Workspace, sourcing, negotiation, seller relationship, supplier, partner, moderation/disputes, reporting or embedded-commerce journeys.
+
+## 13. Scope preservation and progressive delivery rule
+
+The full target scope remains fixed; implementation sequencing is a delivery mechanism, not a product-scope cut. For each capability:
+1. Preserve the complete target contract and the commercial opportunity it enables.
+2. Reuse existing canonical authorities wherever they satisfy the invariant.
+3. Deliver an end-to-end usable vertical slice rather than schema-only scaffolding.
+4. Represent not-yet-integrated adapters honestly as pending, request-quote, or governed handoff states.
+5. Never claim a capability is complete because a screen, route, table or green CI exists in isolation.
+6. Keep R1/R2 free of AI/agent runtime dependency; intelligence-ready data and contracts may be prepared without activating an agent runtime.
