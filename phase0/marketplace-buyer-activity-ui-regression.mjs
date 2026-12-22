@@ -34,7 +34,9 @@ assert.match(activity, /window\.confirm/,
   'Session revocation must require an explicit confirmation');
 assert.match(styles, /\.market-buyer-order-card/,
   'Buyer order cards must have responsive shared styling');
-assert.match(session, /STORAGE_KEYS\.marketplaceCheckoutIntents/,\n  'Session revocation must not abandon an unresolved offline checkout');\nassert.match(session, /X-Marketplace-Buyer-Session/,
+assert.match(session, /STORAGE_KEYS\.marketplaceCheckoutIntents/,
+  'Session revocation must not abandon an unresolved offline checkout');
+assert.match(session, /X-Marketplace-Buyer-Session/,
   'Buyer activity must use the channel-neutral session contract');
 
 console.log('Marketplace buyer activity UI contract regression: PASS');
