@@ -182,6 +182,18 @@ try {
   assert.equal((await otherOrders.json()).orders.length, 0,
     'another guest principal must not retrieve this buyer\'s orders');
 
+  const revoke = await fetch(baseUrl + '/api/marketplace/buyer-session/revoke', {
+    method: 'POST',
+    headers: { 'X-Marketplace-Buyer-Session': sessionA.session.token },
+  });
+  assert.equal(revoke.status, 200, 'buyer must be able to revoke their own session');
+  assert.equal((await revoke.json()).revoked, true);
+
+  const revokedOrders = await fetch(baseUrl + '/api/marketplace/buyer/orders', {
+    headers: { 'X-Marketplace-Buyer-Session': sessionA.session.token },
+  });
+  assert.equal(revokedOrders.status, 401, 'revoked buyer sessions must immediately lose My Activity access');
+
   const invalidSession = await fetch(baseUrl + '/api/marketplace/buyer/orders', {
     headers: { 'X-Marketplace-Buyer-Session': 'invalid-session-token' },
   });
