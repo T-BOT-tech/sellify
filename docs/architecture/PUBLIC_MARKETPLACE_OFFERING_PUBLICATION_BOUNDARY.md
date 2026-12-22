@@ -178,3 +178,18 @@ The current Marketplace checkout store already persists a multi-seller purchase 
 The checkout command is idempotent: it hashes normalized buyer, customer, item and service-delivery intent; an identical replay returns the stored response, while conflicting reuse rejects. The transaction writes the buyer group, seller order snapshots and related Marketplace records together.
 
 **Implication for Offering-aware checkout:** extend the existing seller order snapshot/lineage deliberately. Preserve parent Offering ID, immutable Offering version and normalized selected-component snapshot in the accepted seller order lineage. Do not build a parallel buyer-group/order persistence system or assume that simply exploding an Offering into Catalog lines preserves its commercial identity.
+
+
+## 2.7 Important correction: current Catalog publication is a legacy flag, not a standalone Marketplace Listing record
+
+The seller Catalog editor `app/src/products/catalog.js` exposes a “List on Marketplace” checkbox. It writes `marketplace_listed` as part of the Catalog product update. The Catalog persistence schema stores `catalog_products.marketplace_listed` as an integer column, and `searchMarketplaceListings()` selects directly from that Catalog table.
+
+This is an implemented seller-controlled publication switch for connected Catalog items, but it is not evidence of a separate Marketplace-owned Listing entity with its own lifecycle, moderation, channel eligibility, seller participation, offer terms or independent seller mapping.
+
+This creates a deliberate distinction between:
+- **Current behavior:** a connected seller's Catalog row is included in public Marketplace discovery when its `marketplace_listed` flag is true.
+- **Target architecture:** a Marketplace Listing is a Marketplace-owned publication/presentation record referencing a canonical Product/Service or Offer, with seller participation, channel scope, terms, governance and lifecycle. Product/Offer identity and commercial/operational authorities remain elsewhere.
+
+Do not expand the legacy Catalog boolean to Offerings as a quick shortcut. The appropriate long-term design is a reusable Marketplace Listing target-reference model that can represent connected Catalog products/services, versioned Offerings, and governed external seller submissions without copying canonical business identity or forcing independent sellers to create a Sellify tenant. Existing Catalog flag behavior should be preserved during migration/adaptation until a tested compatibility path exists.
+
+The existing `docs/commerce/Marketplace-listing-and-availability-contract.md` correctly states that Listing publication and availability are separate and Marketplace-owned; the current Catalog boolean implementation is a legacy implementation shortcut that does not yet fully express that target boundary.
