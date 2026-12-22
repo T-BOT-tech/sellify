@@ -13,7 +13,7 @@
 
 The inspected mainline already contains substantial reusable foundations for capability composition and authority preservation. In particular:
 
-- Inventory movements converge on a canonical server ledger with a durable outbox path for offline delivery.
+- The active Warehouse UI submits inventory movement commands to the canonical server Inventory API and queues the same event identity for offline/unknown transport outcomes; the server-side `inventory_movements` ledger is the authority.
 - Procurement has its own authority and delegates physical stock changes to Inventory.
 - Logistics has a bounded coordination/projection role over Core Order and Fulfillment rather than creating duplicate Order, Inventory, Payment or Fulfillment authorities.
 - Payment has a dedicated core, provider adapter registry and frontend contract/projection modules.
@@ -21,9 +21,9 @@ The inspected mainline already contains substantial reusable foundations for cap
 
 These are meaningful assets. The evidence does **not** justify replacing them with a new universal capability runtime, generic workflow engine, second ledger, or new authority registry.
 
-The main issue found in this limited review is **authority-contract drift around Inventory**: several older Warehouse, Logistics and cross-pack contracts still name `applyStockChange()` and `recordInventoryMovement()` as mutation/ledger authorities, while the later FUX-49/50/51/52 source and current Warehouse UI identify `recordCanonicalInventoryMovement()` → canonical inventory API / durable outbox → `inventory_movements` as the active path. The legacy `applyStockChange()` function is explicitly compatibility-only and rejects mutation in authenticated or canonically tracked contexts.
+The main issue found in this limited review is **Inventory authority-contract drift and stale executable seams**: several older Warehouse, Logistics and cross-pack contracts still name `applyStockChange()` and `recordInventoryMovement()` as mutation/ledger authorities, while the active Warehouse UI uses `recordCanonicalInventoryMovement()` → canonical server Inventory API / outbox → server-side `inventory_movements` authority. The legacy `applyStockChange()` function is explicitly compatibility-only and rejects mutation in authenticated or canonically tracked contexts.
 
-This is a contract and verification alignment problem to investigate—not evidence that a second live inventory ledger is currently active. Do not patch it until all consumers, regression expectations, source-hash gates and active work are mapped.
+The caller trace did **not** establish that these older vertical bridge executors are currently wired into a production UI journey. Exact-symbol repository search found the Agriculture receiver only in its defining module; the Warehouse bridge executors only in their defining modules and regression files; and the Restaurant consumption executor through its composition contract and regression coverage, with no confirmed production entry-point invocation in the inspected source. These are real callable seams and their tests currently inject an `applyStockChange` stub, so their semantics and authority labels are stale or at least ambiguous. But that is not proof of a live production outage. The correct next step is to classify each seam as supported API, test-only contract, compatibility path or retired code, then align its contract and execution adapter deliberately. Do not simply replace the function name: the canonical command is asynchronous, server-authoritative and may queue offline, which changes result and partial-failure semantics.
 
 ## 2. Evidence and limitations
 
@@ -50,10 +50,10 @@ GitHub search and file retrieval were used to inspect source. This assessment di
 - New universal Inventory service or parallel ledger: **DO NOT BUILD**.
 
 **Current source evidence**
-- `app/src/warehouse/ledger.js` provides `recordCanonicalInventoryMovement()`, sends online commands to the tenant inventory movement endpoint, and queues the same stable event identity when offline or when transport outcome is unknown.
+- `app/src/warehouse/ledger.js` provides `recordCanonicalInventoryMovement()`, sends online commands to the tenant inventory movement endpoint, and queues the same stable event identity when offline or when transport outcome is unknown. Its older `recordInventoryMovement()` helper remains a local compatibility/history path and must not be described as the canonical server ledger writer.
 - `app/src/warehouse/inventory.js` marks `applyStockChange()` as compatibility-only and rejects its use when authenticated or when canonical inventory exists.
 - `app/src/warehouse/ui.js` imports and uses `recordCanonicalInventoryMovement()` for active Warehouse mutations.
-- FUX-50 describes online API and offline outbox delivery to the same canonical `inventory_movements` ledger; queued intent is not included in canonical balance before server acceptance.
+- FUX-50/FUX-51 describe online API and offline outbox delivery to the server-side `inventory_movements` ledger; queued intent is not confirmed stock and must not be presented as an accepted balance before server processing.
 - FUX-52 records that balances are projections from the canonical movement ledger and that Marketplace, Procurement receiving and fulfillment converge on the same physical Inventory authority.
 
 **Drift requiring investigation**
@@ -69,10 +69,24 @@ The following current-main contracts still contain older authority identifiers:
 - `app/src/verticals/physical-commerce/spine-contract.js`;
 - architecture-lint and regression expectations that pin the old string.
 
-Search found direct test references to the old bridge functions, but no evidence in this limited search that those legacy bridge executors are the active Warehouse UI mutation path. The active UI is documented and sourced as using the canonical movement API. This distinction must be preserved.
+Exact-symbol search produced this preliminary caller classification:
+
+| Surface | Current evidence | Preliminary classification |
+|---|---|---|
+| `app/src/warehouse/ui.js` | Imports and calls `recordCanonicalInventoryMovement()` | Active Warehouse UI path |
+| `app/src/verticals/agriculture/inventory-bridge.js` | Exports `receiveHarvestIntoInventory()`; exact-symbol search found no other source caller | Callable legacy bridge; production wiring unverified |
+| `app/src/verticals/warehouse/inventory-bridge.js` | Exports `executeWarehouseInventoryBridge()`; references found in regression files | Contract executor / test seam; production wiring unverified |
+| `app/src/verticals/warehouse/inventory-contract.js` | Exports `executeWarehouseInventoryHandoff()`; references found in regression files | Contract executor / test seam; production wiring unverified |
+| `app/src/verticals/restaurant/inventory-consumption.js` | `consumeThroughCoreInventory()` is composed by the Restaurant commerce contract; regression injects a stub | Supported contract seam, but production invocation unverified |
+| `app/src/verticals/agriculture/commerce-inventory-contract.js` | Accepts an injected `receiveHarvest` capability | Composition contract; it does not select or wire the production mutation implementation itself |
+| `app/src/procurement/receiving-contract.js` | Declares older frontend function paths, while Phase 17.7 backend receiving posts through the canonical procurement API and Inventory transaction boundary | Metadata drift; backend path is separate and should be verified against exact route/transaction implementation |
+
+The Phase 13.12.8 mutation-enforcement gate is a separate server-side authorization wrapper. It proves that a mutation callback is not invoked before tenant/location scope and capability authorization return `ALLOW`; it does not, by itself, prove that each older frontend bridge is wired to the canonical Inventory command or that its offline/partial-failure semantics are correct.
+
+The active Warehouse UI is sourced as using the canonical movement API. Preserve that distinction and do not infer production invocation from an exported function or a unit test.
 
 **Recommended next action**
-Trace every import/call site and identify which contracts are still operational, which are test fixtures, and which are historical declarations. Then propose one coordinated ADAPT change that updates authority metadata and tests to the canonical command path without changing the ledger, event identity, offline semantics or existing business records. Preserve source-hash and certification controls; do not bypass them.
+Finish the caller classification for the remaining adapter seams and confirm the intended public contract for each. Then make a coordinated ADAPT proposal: update inaccurate authority metadata; for any seam retained as executable, replace the synchronous legacy injection with an explicitly asynchronous canonical Inventory command contract and define queued/pending/accepted/rejected outcomes, duplicate handling and batch partial-failure policy. Keep unreferenced seams quarantined or mark them deprecated rather than wiring them into production by default. Preserve the ledger, stable event identity, offline semantics and existing business records. Extend tests without bypassing Phase 13.11.22 and the current source-hash controls.
 
 ### 3.2 Procurement and sourcing
 
@@ -156,9 +170,9 @@ Start with explicit configuration and authority declarations only for a validate
 
 ## 5. Priority findings and sequence
 
-### Priority 1 — Inventory authority declaration reconciliation
+### Priority 1 — Inventory bridge contract classification and reconciliation
 
-This is the most concrete discrepancy found. Trace the older bridge and contract references, identify active versus test-only callers, and update the authority declaration/test graph as one controlled change. Do not alter canonical Inventory behavior in the same change unless the caller audit proves it is required.
+The active Warehouse UI already uses the canonical command. The remaining task is not to rewrite all Inventory mutation paths indiscriminately. Classify callable bridge seams by supported product use, current entry-point wiring and regression purpose. Update stale declarations and tests as one controlled change. Only retain or modernize an executor when a real journey requires it; use an asynchronous command contract that makes queued/pending/accepted/rejected outcomes explicit. Do not alter the canonical server ledger or retrofit dormant seams into production without a product requirement.
 
 ### Priority 2 — Capability-instance pilot, not a registry project
 
@@ -189,4 +203,4 @@ This assessment does not:
 
 The most efficient next implementation task is not a broad platform build: it is a tightly scoped Inventory authority-reference reconciliation, followed by a real capability-instance pilot only when a validated multi-authority use case exists.
 
-**Certification status:** SOURCE REVIEWED (limited scope only). Tests not executed in this assessment. DEPLOYMENT VERIFIED: not assessed. PRODUCTION OPERATIONAL: not assessed.
+**Certification status:** SOURCE REVIEWED (limited scope only; exact-symbol caller search performed, not exhaustive static call-graph analysis). Tests not executed in this assessment. DEPLOYMENT VERIFIED: not assessed. PRODUCTION OPERATIONAL: not assessed.
