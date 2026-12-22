@@ -119,6 +119,9 @@ jobs:
       - name: Verify runtime
         run: node --version
 
+      - name: Print critical source integrity hashes
+        run: sha256sum .github/workflows/ci.yml package.json
+
       - name: Install root dependencies
         run: npm install --ignore-scripts
       - name: Install Chromium system dependencies for outbox browser runtime regression
