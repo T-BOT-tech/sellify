@@ -16027,7 +16027,7 @@ export async function listMarketplaceBuyerOrders(buyerPrincipalId, limit = 20) {
   const principal = db.prepare('SELECT status FROM marketplace_buyer_principals WHERE id = ?').get(principalId);
   if (!principal || principal.status !== 'ACTIVE') throw Object.assign(new Error('Marketplace buyer is unavailable'), { statusCode: 404, code: 'MARKETPLACE_BUYER_NOT_FOUND' });
   const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
-  const rows = db.prepare("SELECT mo.id AS marketplace_order_id, mo.currency, mo.total_minor, mo.total_by_currency_json, mo.status AS marketplace_status, mo.created_at, mo.updated_at, mso.seller_id, mso.seller_order_id, mso.currency AS seller_currency, mso.subtotal_minor, mso.status AS seller_status, t.seller_name FROM marketplace_orders mo JOIN marketplace_seller_orders mso ON mso.marketplace_order_id = mo.id LEFT JOIN tenants t ON t.chat_id = mso.seller_id WHERE mo.id IN (SELECT id FROM marketplace_orders WHERE buyer_principal_id = ? ORDER BY created_at DESC LIMIT ?) ORDER BY mo.created_at DESC, mso.created_at ASC").all(principalId, safeLimit);
+  const rows = db.prepare("SELECT mo.id AS marketplace_order_id, mo.currency, mo.total_minor, mo.total_by_currency_json, mo.status AS marketplace_status, mo.created_at, mo.updated_at, mso.seller_order_id, mso.currency AS seller_currency, mso.subtotal_minor, mso.status AS seller_status, o.name AS seller_name FROM marketplace_orders mo LEFT JOIN marketplace_seller_orders mso ON mso.marketplace_order_id = mo.id LEFT JOIN organizations o ON o.id = mso.organization_id WHERE mo.id IN (SELECT id FROM marketplace_orders WHERE buyer_principal_id = ? ORDER BY created_at DESC LIMIT ?) ORDER BY mo.created_at DESC, mso.created_at ASC").all(principalId, safeLimit);
   const grouped = new Map();
   for (const row of rows) {
     if (!grouped.has(row.marketplace_order_id)) grouped.set(row.marketplace_order_id, {
@@ -16038,8 +16038,8 @@ export async function listMarketplaceBuyerOrders(buyerPrincipalId, limit = 20) {
       totals_by_currency: parseJSON(row.total_by_currency_json, { [row.currency]: Number(row.total_minor || 0) }),
       sellers: [],
     });
-    grouped.get(row.marketplace_order_id).sellers.push({
-      seller_id: row.seller_id, seller_name: row.seller_name || 'Seller', seller_order_id: row.seller_order_id,
+    if (row.seller_order_id) grouped.get(row.marketplace_order_id).sellers.push({
+      seller_name: row.seller_name || 'Seller',
       status: row.seller_status, subtotal_minor: Number(row.subtotal_minor || 0), currency: row.seller_currency,
     });
   }
