@@ -21,6 +21,7 @@ import { STORAGE_KEYS } from '../constants.js';
 import { config, currentStaff, orders } from '../state.js';
 import { saveJSON } from '../storage/json.js';
 import { idbGet, idbSet } from '../storage/idb.js';
+import { getMarketplaceBuyerSessionToken } from './buyer-session.js';
 import { marketplaceCart, setMarketplaceCart } from './cart.js';
 import { marketplaceListings, renderMarketplace } from './listings.js';
 import { getActivePlatform } from '../platform/index.js';
@@ -219,17 +220,17 @@ function cartMatchesIntent(intent) {
 
 async function postMarketplaceCheckoutIntent(intent) {
   const syncBase = config.syncUrl || window.location.origin;
+  const buyerSessionToken = await getMarketplaceBuyerSessionToken();
   const response = await fetch(`${syncBase.replace(/\/$/, '')}/api/marketplace/checkout`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': intent.idempotencyKey },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': intent.idempotencyKey,
+      'X-Marketplace-Buyer-Session': buyerSessionToken,
+    },
     body: JSON.stringify(intent.request),
   });
   if (!response.ok) {
-    // A definitive client error did not create a checkout. Preserve intent on
-    // timeouts/rate limits because the outcome may still be ambiguous.
-    if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
-      await clearPendingMarketplaceIntent();
-    }
     let errorBody = null;
     try {
       errorBody = await response.json();
@@ -239,6 +240,14 @@ async function postMarketplaceCheckoutIntent(intent) {
     const message = String(errorBody?.error?.message || errorBody?.message || '').trim()
       || `Marketplace checkout responded ${response.status}`;
     const code = errorBody?.error?.code || errorBody?.code || null;
+    // Preserve unresolved intents when buyer-session continuity is invalid:
+    // the order may have committed before a response was lost or the session expired.
+    // A verified recovery path must resolve that state; clearing it could hide an order.
+    const buyerSessionRecoveryRequired = code === 'MARKETPLACE_BUYER_SESSION_INVALID' || code === 'IDEMPOTENCY_KEY_REUSED';
+    if (response.status >= 400 && response.status < 500 && response.status !== 408
+      && response.status !== 429 && !buyerSessionRecoveryRequired) {
+      await clearPendingMarketplaceIntent();
+    }
     throw Object.assign(new Error(message), { status: response.status, code });
   }
   const order = await response.json();
