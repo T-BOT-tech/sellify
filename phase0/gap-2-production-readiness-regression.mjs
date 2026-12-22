@@ -73,6 +73,7 @@ assert.match(store, /if \(!applied\.includes\(92\)\)[\s\S]*?ALTER TABLE offering
 assert.ok(migrationPosition(93) > migrationPosition(92), 'fixed-bundle pricing and Quote/PO snapshots must follow included-component policy');
 assert.ok(migrationPosition(104) > migrationPosition(96), 'Marketplace reservation quantity snapshots must use migration 104 after the protected 97–103 slots');
 assert.ok(migrationPosition(105) > migrationPosition(104), 'channel-neutral Marketplace buyer principals must follow migration 104');
+assert.ok(migrationPosition(106) > migrationPosition(105), 'Marketplace seller participation and Listings must follow channel-neutral buyer principals');
 assert.match(store, /if \(!applied\.includes\(93\)\)[\s\S]*?ADD COLUMN pricing_mode TEXT[\s\S]*?ADD COLUMN fixed_bundle_price_minor INTEGER[\s\S]*?CREATE TABLE IF NOT EXISTS quote_offering_pricing[\s\S]*?CREATE TABLE IF NOT EXISTS purchase_order_offering_pricing/, 'migration 93 must add versioned Offering pricing mode and immutable Quote/PO bundle snapshots');
 assert.match(store, /if \(!applied\.includes\(89\)\)[\s\S]*?ADD COLUMN min_qty_units INTEGER[\s\S]*?ADD COLUMN quantity_precision INTEGER[\s\S]*?ADD COLUMN rule_type TEXT[\s\S]*?ADD COLUMN fixed_unit_price_minor INTEGER/,
   'migration 89 must add exact threshold units, precision, rule type, and fixed unit price');
