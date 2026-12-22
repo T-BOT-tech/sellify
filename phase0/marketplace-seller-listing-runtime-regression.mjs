@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+// Migration 106 is validated here, alongside the runtime slice that owns it.
+// Keep the historical GAP-2 source-hash-pinned regression unchanged.
+const migrationSource = fs.readFileSync(new URL('../backend/lib/store-sqlite.js', import.meta.url), 'utf8');
+const migrationVersions = [...migrationSource.matchAll(/if \\(!applied\\.includes\\((\\d+)\\)\\)/g)].map(match => Number(match[1]));
+const migrationPosition = version => migrationSource.indexOf(`if (!applied.includes(${version}))`);
+assert.ok(migrationVersions.includes(105), 'channel-neutral buyer principal migration 105 must remain explicit');
+assert.ok(migrationVersions.includes(106), 'Marketplace seller participation and Listing migration 106 must remain explicit');
+assert.ok(migrationPosition(106) > migrationPosition(105), 'Listing migration 106 must follow buyer principal migration 105');
+assert.match(migrationSource, /CREATE TABLE IF NOT EXISTS marketplace_seller_participations/);
+assert.match(migrationSource, /CREATE TABLE IF NOT EXISTS marketplace_listings/);
+assert.match(migrationSource, /CREATE TABLE IF NOT EXISTS marketplace_listing_commands/);
 
 const dataDir = await mkdtemp(path.join(tmpdir(), 'sellify-marketplace-listing-runtime-'));
 const port = 22000 + Math.floor(Math.random() * 1000);
