@@ -22,7 +22,7 @@ process.env.SELLIFY_BACKUP_DIR = path.join(dataDir, 'backups');
 process.env.NODE_ENV = 'test';
 
 function request(method, url, body, headers = {}) {
-  return fetch(\`http://127.0.0.1:\${port}\${url}\`, {
+  return fetch(`http://127.0.0.1:${port}${url}`, {
     method,
     headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -40,7 +40,7 @@ async function waitForHealth(child) {
       const result = await request('GET', '/health');
       if (result.response.ok) return;
     } catch {}
-    if (child.exitCode !== null) throw new Error(\`server exited with \${child.exitCode}\`);
+    if (child.exitCode !== null) throw new Error(`server exited with ${child.exitCode}`);
     await sleep(50);
   }
   throw new Error('Marketplace Listing backend did not become healthy');
@@ -64,7 +64,7 @@ try {
     timezone: 'Africa/Addis_Ababa',
   });
   const session = await store.createSession({ userId: sellerUser.id, chatId: seller.chatId, deviceName: 'Marketplace Listing Regression' });
-  const auth = { Authorization: \`Bearer \${session.token}\` };
+  const auth = { Authorization: `Bearer ${session.token}` };
   const secondUser = await store.getOrCreateUserByTelegram('marketplace-listing-other-' + Date.now(), 'Other Seller');
   const other = await store.createTenantForUser({
     userId: secondUser.id,
@@ -83,7 +83,7 @@ try {
     { id: 'foreign-product', name: 'Foreign Product', price: 1000, stock: 2, marketplace_listed: false },
   ]);
 
-  const participationUrl = \`/tenants/\${encodeURIComponent(seller.chatId)}/marketplace/seller-participation\`;
+  const participationUrl = `/tenants/${encodeURIComponent(seller.chatId)}/marketplace/seller-participation`;
   const requested = await request('POST', participationUrl, {}, auth);
   assert.equal(requested.response.status, 201, requested.text);
   assert.equal(requested.json.participation.status, 'PENDING_REVIEW');
@@ -93,7 +93,7 @@ try {
   assert.equal(participationReplay.response.status, 200);
   assert.equal(participationReplay.json.participation.id, requested.json.participation.id);
 
-  const createUrl = \`/tenants/\${encodeURIComponent(seller.chatId)}/marketplace/listings\`;
+  const createUrl = `/tenants/${encodeURIComponent(seller.chatId)}/marketplace/listings`;
   const createPayload = { targetType: 'CATALOG_PRODUCT', targetId: 'listing-product' };
   const created = await request('POST', createUrl, createPayload, { ...auth, 'Idempotency-Key': 'listing-create-product-1' });
   assert.equal(created.response.status, 201, created.text);
@@ -117,7 +117,7 @@ try {
   assert.equal(foreign.response.status, 404);
   assert.equal(foreign.json?.error?.code, 'MARKETPLACE_LISTING_TARGET_NOT_FOUND');
 
-  const submitUrl = \`\${createUrl}/\${encodeURIComponent(created.json.listing.id)}/submit\`;
+  const submitUrl = `${createUrl}/${encodeURIComponent(created.json.listing.id)}/submit`;
   const db = store.getDatabaseForTests();
   const catalogRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(seller.chatId, 'listing-product');
   const originalProduct = JSON.parse(catalogRow.product_json);
@@ -149,7 +149,7 @@ try {
   assert.equal(listingList.json.listings[0].id, created.json.listing.id);
 
   const otherSession = await store.createSession({ userId: secondUser.id, chatId: other.chatId, deviceName: 'Other Seller' });
-  const otherList = await request('GET', \`/tenants/\${encodeURIComponent(other.chatId)}/marketplace/listings\`, undefined, { Authorization: \`Bearer \${otherSession.token}\` });
+  const otherList = await request('GET', `/tenants/${encodeURIComponent(other.chatId)}/marketplace/listings`, undefined, { Authorization: `Bearer ${otherSession.token}` });
   assert.equal(otherList.response.status, 200);
   assert.equal(otherList.json.listings.length, 0, 'a different seller organization must not see this Listing');
 
