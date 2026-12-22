@@ -3,6 +3,7 @@
 import { config } from '../state.js';
 import { STORAGE_KEYS } from '../constants.js';
 import { idbDelete, idbGet, idbSet } from '../storage/idb.js';
+import { getOrCreateMarketplaceBuyerSession } from './buyer-session-lock.js';
 
 const MARKETPLACE_BUYER_SESSION_KEY = 'sellify_marketplace_buyer_session_v1';
 let buyerSessionIssuancePromise = null;
@@ -40,23 +41,27 @@ export async function getMarketplaceBuyerSessionToken() {
   if (existing) return existing;
   if (buyerSessionIssuancePromise) return buyerSessionIssuancePromise;
 
-  buyerSessionIssuancePromise = (async () => {
-    const response = await fetch(marketplaceApiBase() + '/api/marketplace/buyer-session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
-    });
-    if (!response.ok) {
-      throw Object.assign(new Error('Marketplace buyer session could not be created (HTTP ' + response.status + ')'), {
-        status: response.status,
+  buyerSessionIssuancePromise = getOrCreateMarketplaceBuyerSession({
+    readToken: readStoredBuyerSessionToken,
+    locks: globalThis.navigator?.locks,
+    issueToken: async () => {
+      const response = await fetch(marketplaceApiBase() + '/api/marketplace/buyer-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
       });
-    }
-    const body = await response.json();
-    const token = String(body?.session?.token || '').trim();
-    if (!token) throw new Error('Marketplace buyer session response did not include a session token.');
-    await persistBuyerSessionToken(token);
-    return token;
-  })();
+      if (!response.ok) {
+        throw Object.assign(new Error('Marketplace buyer session could not be created (HTTP ' + response.status + ')'), {
+          status: response.status,
+        });
+      }
+      const body = await response.json();
+      const token = String(body?.session?.token || '').trim();
+      if (!token) throw new Error('Marketplace buyer session response did not include a session token.');
+      await persistBuyerSessionToken(token);
+      return token;
+    },
+  });
 
   try {
     return await buyerSessionIssuancePromise;

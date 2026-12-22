@@ -6,6 +6,8 @@ on:
       - "backend/lib/store-sqlite.js"
       - "backend/server.js"
       - "app/src/marketplace/buyer-session.js"
+      - "app/src/marketplace/buyer-session-lock.js"
+      - "phase0/marketplace-buyer-session-cross-tab-regression.mjs"
       - "app/src/marketplace/checkout.js"
       - "app/index.html"
       - "app/styles.css"
@@ -27,6 +29,8 @@ on:
       - "backend/lib/store-sqlite.js"
       - "backend/server.js"
       - "app/src/marketplace/buyer-session.js"
+      - "app/src/marketplace/buyer-session-lock.js"
+      - "phase0/marketplace-buyer-session-cross-tab-regression.mjs"
       - "app/src/marketplace/checkout.js"
       - "app/index.html"
       - "app/styles.css"
@@ -61,9 +65,12 @@ jobs:
         run: |
           node --check backend/server.js
           node --check app/src/marketplace/buyer-session.js
+          node --check app/src/marketplace/buyer-session-lock.js
           node --check app/src/marketplace/buyer-activity.js
           node --check app/src/marketplace/checkout.js
           node --check app/src/ui/tabs.js
+      - name: Marketplace buyer-session cross-tab Web Locks regression
+        run: node phase0/marketplace-buyer-session-cross-tab-regression.mjs
       - name: Marketplace buyer principal HTTP, idempotency and isolation regression
         run: node phase0/marketplace-buyer-principal-http-regression.mjs
       - name: Public Marketplace buyer activity UI contract regression
