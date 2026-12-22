@@ -43,7 +43,7 @@ The default guest session lifetime is 90 days and can be configured with `SELLIF
 
 ## Current PWA integration
 
-The Marketplace checkout client stores the opaque buyer-session token in IndexedDB, with localStorage fallback, and reuses it for the exact pending checkout retry. The existing idempotency key and request payload behavior remain intact. The backend derives buyer identity from the session rather than trusting the PWA's former local `web_user` or profile-derived ID.
+The reusable `app/src/marketplace/buyer-session.js` client contract stores the opaque buyer-session token in IndexedDB, with localStorage fallback, and exposes buyer activity retrieval and session revocation for future buyer-facing surfaces. The current PWA checkout client imports this shared contract and reuses the token for the exact pending checkout retry. The existing idempotency key and request payload behavior remain intact. The backend derives buyer identity from the session rather than trusting the PWA's former local `web_user` or profile-derived ID.
 
 ## Deliberate limitations and next gates
 
