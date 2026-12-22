@@ -72,7 +72,7 @@ This is the current backend allowlist, not a statement that every pack may use e
 The online endpoint:
 1. Resolves the tenant from the route.
 2. Requires an authenticated tenant session.
-3. requires server-side `inventory:edit` authorization.
+3. Requires server-side `inventory:edit` authorization.
 4. Validates any supplied location belongs to the organization and is within the actor's location scope.
 5. Calls the canonical append operation.
 
