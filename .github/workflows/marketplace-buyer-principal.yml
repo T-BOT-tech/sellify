@@ -7,6 +7,11 @@ on:
       - "backend/server.js"
       - "app/src/marketplace/buyer-session.js"
       - "app/src/marketplace/checkout.js"
+      - "app/index.html"
+      - "app/styles.css"
+      - "app/src/ui/tabs.js"
+      - "app/src/marketplace/buyer-activity.js"
+      - "phase0/marketplace-buyer-activity-ui-regression.mjs"
       - "phase0/marketplace-buyer-principal-http-regression.mjs"
       - "phase0/first-experience-service-catalog-http-regression.mjs"
       - "phase0/marketplace-migration-97-collision-regression.mjs"
@@ -51,8 +56,13 @@ jobs:
         run: |
           node --check backend/server.js
           node --check app/src/marketplace/buyer-session.js
+          node --check app/src/marketplace/buyer-activity.js
+          node --check app/src/marketplace/checkout.js
+          node --check app/src/ui/tabs.js
       - name: Marketplace buyer principal HTTP, idempotency and isolation regression
         run: npm run test:marketplace-buyer-principal
+      - name: Public Marketplace buyer activity UI contract regression
+        run: npm run test:marketplace-buyer-activity-ui
       - name: First-experience service commerce HTTP and canonical Logistics regression
         run: node phase0/first-experience-service-catalog-http-regression.mjs
       - name: Marketplace migration 97 collision and schema 105 regression
