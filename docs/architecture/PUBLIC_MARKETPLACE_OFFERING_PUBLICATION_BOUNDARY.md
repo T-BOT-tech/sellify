@@ -193,3 +193,26 @@ This creates a deliberate distinction between:
 Do not expand the legacy Catalog boolean to Offerings as a quick shortcut. The appropriate long-term design is a reusable Marketplace Listing target-reference model that can represent connected Catalog products/services, versioned Offerings, and governed external seller submissions without copying canonical business identity or forcing independent sellers to create a Sellify tenant. Existing Catalog flag behavior should be preserved during migration/adaptation until a tested compatibility path exists.
 
 The existing `docs/commerce/Marketplace-listing-and-availability-contract.md` correctly states that Listing publication and availability are separate and Marketplace-owned; the current Catalog boolean implementation is a legacy implementation shortcut that does not yet fully express that target boundary.
+
+
+## 2.8 Strategic scope guard: the Listing target must not be Offering-only or Sellify-tenant-only
+
+The current repository implementation is narrower than the established Marketplace target architecture. Current public search joins `catalog_products` to `tenants`, so the evidenced source is a Sellify-connected tenant Catalog. The existing seller channel handler currently projects Telegram configuration. The current seller channel settings UI is not an independent Seller Center/Portal.
+
+The strategic Marketplace architecture establishes a broader target:
+- public multi-seller discovery plus B2B sourcing;
+- both Sellify-connected businesses and independent external sellers;
+- direct purchase and negotiated/RFQ transactions;
+- a separate Public Marketplace frontend;
+- a focused Seller Center/Portal and governed API path for independent sellers;
+- canonical Product/Service identity where connected, and governed external seller mappings where not connected;
+- Listing as Marketplace-owned publication/presentation, distinct from Offer, Product/Service, Availability, Quote and Order.
+
+Accordingly, the future Marketplace Listing contract must be target-polymorphic and seller-participation aware. At minimum it must be capable of referencing:
+1. a connected canonical Catalog Product/Service;
+2. a versioned internal Offering;
+3. a governed external seller offer/listing whose source identity is not a Sellify tenant Catalog row.
+
+These are not three separate commerce engines. They are different seller/target adapters into one Marketplace publication and discovery boundary, with shared seller governance, public projection and policy. Negotiated/RFQ offers should converge on the existing Commerce Quote/Order authorities rather than be forced into direct checkout.
+
+Do not let this Offering work package become a reason to narrow Marketplace to bundles or connected Catalog sellers. This PR addresses one high-value buyer/seller path and records the reusable listing boundary that the wider Marketplace requires.
