@@ -29,6 +29,8 @@ on:
       - "backend/lib/store-sqlite.js"
       - "backend/server.js"
       - "app/src/marketplace/buyer-session.js"
+      - "app/src/marketplace/buyer-session-lock.js"
+      - "phase0/marketplace-buyer-session-cross-tab-regression.mjs"
       - "app/src/marketplace/checkout.js"
       - "app/index.html"
       - "app/styles.css"
