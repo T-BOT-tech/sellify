@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // Migration 106 is validated here, alongside the runtime slice that owns it.
 // Keep the historical GAP-2 source-hash-pinned regression unchanged.
 const migrationSource = fs.readFileSync(new URL('../backend/lib/store-sqlite.js', import.meta.url), 'utf8');
-const migrationVersions = [...migrationSource.matchAll(/if \\(!applied\\.includes\\((\\d+)\\)\\)/g)].map(match => Number(match[1]));
+const migrationVersions = [...migrationSource.matchAll(/if \(!applied\.includes\((\d+)\)\)/g)].map(match => Number(match[1]));
 const migrationPosition = version => migrationSource.indexOf(`if (!applied.includes(${version}))`);
 assert.ok(migrationVersions.includes(105), 'channel-neutral buyer principal migration 105 must remain explicit');
 assert.ok(migrationVersions.includes(106), 'Marketplace seller participation and Listing migration 106 must remain explicit');
