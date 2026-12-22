@@ -148,10 +148,13 @@ The current source corpus contains a known authority-description conflict:
 - `app/src/warehouse/inventory.js` implements a guarded compatibility-only `applyStockChange()`.
 - The Phase 13.11.17 Architecture-Lint document still names `app/src/warehouse/inventory.js#applyStockChange` as a canonical stock-mutation anchor and explicitly describes Agriculture's direct bridge import as legitimate.
 - The Phase 16.2 authority registry also names `applyStockChange` as the Inventory execution boundary.
-- `app/src/verticals/agriculture/inventory-bridge.js` exports `receiveHarvestIntoInventory()`, which imports and calls `applyStockChange()`.
+- `app/src/verticals/agriculture/inventory-bridge.js` exports `receiveHarvestIntoInventory()`, which imports and calls `applyStockChange()` synchronously and checks the local `inventoryMovements` projection for duplicates.
+- The separate Agriculture ↔ Warehouse composition contract exports `buildAgricultureWarehouseReceivingHandoff()` and `executeAgricultureWarehouseReceivingHandoff()`. The latter delegates an existing Warehouse receiving contract to an injected `executeReceiving`; it does not execute the Agriculture Inventory bridge.
+- Repository code search found no non-test production imports/calls of `receiveHarvestIntoInventory()`, `buildAgricultureWarehouseReceivingHandoff()` or `executeAgricultureWarehouseReceivingHandoff()`. The source-level functions exist, but a live product entry point is **not established**.
 - `app/src/verticals/restaurant/inventory-consumption.js` exports `consumeThroughCoreInventory()`, which accepts and calls an injected `applyStockChange`; the Restaurant composition contract exposes this through `executeRestaurantInventoryHandoff()`.
-- Repository code search found no additional production import/call sites for those exported bridge functions beyond their contract modules and regression fixtures. Their production reachability is therefore **unverified**, not established as an active end-to-end journey.
-- Existing Agriculture and Restaurant regression fixtures inject a synchronous `applyStockChange` stub. They verify the legacy bridge contract, not the authenticated asynchronous API/outbox behavior.
+- Repository code search found no non-test production imports/calls of `executeRestaurantInventoryHandoff()` or `consumeThroughCoreInventory()`. Existing Restaurant integration regressions exercise them with injected synchronous stubs, not a connected user journey.
+- Separately, `phase0/inventory-movement-batch-runtime-regression.mjs` exercises the real backend batch operation: multi-line atomic commit, exact replay, conflicting command reuse, rollback on an invalid later line, concurrent replay and organization-bound event identity. This proves the backend batch primitive, not Restaurant UI/command wiring.
+- Phase 13.12.1's authorization inventory explicitly records that Agriculture and Restaurant have no executable vertical authorization evaluator and that executable mutations must map to the canonical Core authorization boundary before mutation. The Inventory batch HTTP handler itself enforces Core Inventory edit authorization and canonical location scope.
 
 These descriptions cannot all be authoritative at once. The source evidence supports the API/outbox/ledger as the current canonical mutation path, while some architecture metadata still encodes the older anchor. The correct next step is a controlled caller and regression audit, then a coordinated metadata/bridge update. Do not simply rename the function, weaken its guard, or change a single lint assertion.
 
@@ -172,12 +175,14 @@ These descriptions cannot all be authoritative at once. The source evidence supp
 
 ## 10. Controlled next steps
 
-1. Inventory every production import/call of `applyStockChange()`, `recordInventoryMovement()` and the canonical command.
-2. Classify each caller as active, compatibility-only, test fixture, unreachable or unknown; prove classifications through route/module wiring and runtime evidence where available.
-3. Update stale architecture anchors and tests only after caller disposition is agreed.
-4. Adapt intended Agriculture and Restaurant journeys to the shared asynchronous command contract where physical inventory consequences are genuinely required.
-5. Preserve Warehouse, Procurement, Marketplace and Fulfillment behavior while verifying the full protected regression chain.
-6. Keep schema migrations, production data, protected source hashes and existing active PR chains untouched unless a separately reviewed change proves they must change.
+1. Do not yet describe either vertical Inventory bridge as a confirmed production defect: current evidence establishes exported bridge code and test coverage, but not a user-facing route/module entry point.
+2. Decide whether harvest receipt and preparation consumption are intended executable capabilities in the current product experience or future capabilities awaiting UI/workflow wiring.
+3. If Agriculture harvest receipt is activated, replace the synchronous legacy bridge execution with the canonical single-movement command, preserve the harvest event identity/reference, and define how Warehouse Receiving acceptance relates to stock acceptance (one must not imply the other).
+4. If Restaurant preparation consumption is activated, replace sequential legacy ingredient mutations with the existing atomic batch command; derive a stable `commandId` from the preparation lifecycle and stable line IDs from ingredient identity. Do not mark preparation consumption complete until the batch outcome is confirmed or explicitly represented as pending/unknown.
+5. Before either integration becomes executable, map its actor, organization and location permissions to the canonical Core authorization boundary; the server endpoint remains authoritative.
+6. Add end-to-end tests through the actual product entry point, including offline/restart/retry and rejection cases. Keep the existing backend batch runtime regression as the lower-level atomicity proof.
+7. Update stale architecture anchors and tests only after caller disposition is agreed; preserve Warehouse, Procurement, Marketplace and Fulfillment behavior and all protected integrity controls.
+8. Keep schema migrations, production data and existing active PR chains untouched unless a separately reviewed change proves they must change.
 
 ---
 
