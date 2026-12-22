@@ -3127,6 +3127,8 @@ async function handleDiscoveryOrganizations(req, res) {
 }
 
 async function handleMarketplaceBuyerSession(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
   const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
   if (token) {
     const existing = await authenticateMarketplaceBuyerSession(token);
@@ -3144,6 +3146,7 @@ async function handleMarketplaceBuyerSession(req, res) {
 }
 
 async function handleMarketplaceBuyerSessionRevoke(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
   if (!token) throw Object.assign(new Error('Marketplace buyer session is required'), { statusCode: 400, code: 'MARKETPLACE_BUYER_SESSION_REQUIRED' });
   const revoked = await revokeMarketplaceBuyerSession(token);
@@ -3151,6 +3154,7 @@ async function handleMarketplaceBuyerSessionRevoke(req, res) {
 }
 
 async function handleMarketplaceBuyerOrders(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
   const session = await authenticateMarketplaceBuyerSession(token);
   if (!session) throw Object.assign(new Error('Marketplace buyer session is invalid or expired'), { statusCode: 401, code: 'MARKETPLACE_BUYER_SESSION_INVALID' });
