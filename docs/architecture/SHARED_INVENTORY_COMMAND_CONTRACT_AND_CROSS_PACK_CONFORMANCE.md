@@ -138,7 +138,10 @@ The current source corpus contains a known authority-description conflict:
 - `app/src/warehouse/inventory.js` implements a guarded compatibility-only `applyStockChange()`.
 - The Phase 13.11.17 Architecture-Lint document still names `app/src/warehouse/inventory.js#applyStockChange` as a canonical stock-mutation anchor and explicitly describes Agriculture's direct bridge import as legitimate.
 - The Phase 16.2 authority registry also names `applyStockChange` as the Inventory execution boundary.
-- Some historical regression fixtures inject `applyStockChange` into bridge executors. Those fixtures demonstrate contract behavior under injection; they do not, by themselves, prove a production caller is active.
+- `app/src/verticals/agriculture/inventory-bridge.js` exports `receiveHarvestIntoInventory()`, which imports and calls `applyStockChange()`.
+- `app/src/verticals/restaurant/inventory-consumption.js` exports `consumeThroughCoreInventory()`, which accepts and calls an injected `applyStockChange`; the Restaurant composition contract exposes this through `executeRestaurantInventoryHandoff()`.
+- Repository code search found no additional production import/call sites for those exported bridge functions beyond their contract modules and regression fixtures. Their production reachability is therefore **unverified**, not established as an active end-to-end journey.
+- Existing Agriculture and Restaurant regression fixtures inject a synchronous `applyStockChange` stub. They verify the legacy bridge contract, not the authenticated asynchronous API/outbox behavior.
 
 These descriptions cannot all be authoritative at once. The source evidence supports the API/outbox/ledger as the current canonical mutation path, while some architecture metadata still encodes the older anchor. The correct next step is a controlled caller and regression audit, then a coordinated metadata/bridge update. Do not simply rename the function, weaken its guard, or change a single lint assertion.
 
