@@ -21,6 +21,7 @@ import { STORAGE_KEYS } from '../constants.js';
 import { config, currentStaff, orders } from '../state.js';
 import { saveJSON } from '../storage/json.js';
 import { idbGet, idbSet } from '../storage/idb.js';
+import { getMarketplaceBuyerSessionToken } from './buyer-session.js';
 import { marketplaceCart, setMarketplaceCart } from './cart.js';
 import { marketplaceListings, renderMarketplace } from './listings.js';
 import { getActivePlatform } from '../platform/index.js';
@@ -215,35 +216,6 @@ function cartMatchesIntent(intent) {
       && Number(item.price) === Number(listing.price)
       && requestedCurrency === currentCurrency;
   });
-}
-
-const MARKETPLACE_BUYER_SESSION_KEY = 'sellify_marketplace_buyer_session_v1';
-
-async function getMarketplaceBuyerSessionToken() {
-  let token = null;
-  try { token = await idbGet(MARKETPLACE_BUYER_SESSION_KEY); } catch (error) {}
-  if (!token) {
-    try { token = localStorage.getItem(MARKETPLACE_BUYER_SESSION_KEY); } catch (error) {}
-  }
-  if (typeof token === 'string' && token.trim()) return token.trim();
-
-  const syncBase = config.syncUrl || window.location.origin;
-  const response = await fetch(`${syncBase.replace(/\/$/, '')}/api/marketplace/buyer-session`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (!response.ok) throw Object.assign(new Error(`Marketplace buyer session could not be created (HTTP ${response.status})`), { status: response.status });
-  const body = await response.json();
-  const issuedToken = String(body?.session?.token || '').trim();
-  if (!issuedToken) throw new Error('Marketplace buyer session response did not include a session token.');
-  try {
-    await idbSet(MARKETPLACE_BUYER_SESSION_KEY, issuedToken);
-    try { localStorage.removeItem(MARKETPLACE_BUYER_SESSION_KEY); } catch (error) {}
-  } catch (error) {
-    try { localStorage.setItem(MARKETPLACE_BUYER_SESSION_KEY, issuedToken); }
-    catch { throw new Error('Could not securely persist the Marketplace buyer session on this device.'); }
-  }
-  return issuedToken;
 }
 
 async function postMarketplaceCheckoutIntent(intent) {
