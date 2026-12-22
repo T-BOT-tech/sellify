@@ -29,7 +29,7 @@ Migration 105 adds:
 - `marketplace_buyer_sessions`: opaque token hash, principal reference, expiry, last-seen and revocation fields.
 - `marketplace_orders.buyer_principal_id`: nullable FK for orders created under a guest principal.
 
-Historical Marketplace orders remain unchanged with a NULL principal reference. Existing `buyer_identity` remains for compatibility and current rate-limit/idempotency behavior. New guest checkout uses the server-derived identity `marketplace_buyer:<principal-id>`; client-supplied identity strings do not influence it.
+Historical Marketplace orders remain unchanged with a NULL principal reference. Existing `buyer_identity` remains for compatibility and current rate-limit/idempotency behavior. Requests that omit all authenticated buyer context and do not use the new session contract remain on a temporary `legacy-anonymous` compatibility identity; client IDs are ignored there too, so this path is not durable buyer continuity and should be retired as channel clients adopt the session contract. New guest checkout uses the server-derived identity `marketplace_buyer:<principal-id>`; client-supplied identity strings do not influence it.
 
 The default guest session lifetime is 90 days and can be configured with `SELLIFY_MARKETPLACE_BUYER_SESSION_TTL_MS`. Raw session tokens are returned once at issuance and are never persisted in SQLite.
 
@@ -37,6 +37,7 @@ The default guest session lifetime is 90 days and can be configured with `SELLIF
 
 - `POST /api/marketplace/buyer-session`: creates a guest principal and opaque session token when no buyer-session header is supplied. With a valid existing token, it returns the principal and expiry metadata without reissuing the secret.
 - `GET /api/marketplace/buyer/orders`: returns the authenticated guest principal's Marketplace order activity across sellers. It does not accept a buyer ID in the path or query.
+- `POST /api/marketplace/buyer-session/revoke`: revokes the presented buyer session; subsequent use fails closed.
 - `POST /api/marketplace/checkout`: accepts `X-Marketplace-Buyer-Session`; the server resolves the principal and ignores client-provided buyer identity fields for that path.
 - CORS preflight allows the buyer-session header for separately hosted first-party clients. No cookie credentials or wildcard credential CORS are introduced.
 
@@ -67,5 +68,6 @@ The focused HTTP regression covers:
 - same-principal checkout replay returns the original order;
 - a second principal cannot retrieve the first principal's My Activity;
 - invalid session tokens fail closed.
+- session revocation immediately blocks subsequent My Activity access.
 
 The regression is registered in the Node 24 CI baseline as `test:marketplace-buyer-principal`.
