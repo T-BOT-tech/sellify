@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { createOfferingStore } from './offerings-store.js';
+import { createMarketplaceListingStore } from './marketplace-listings-store.js';
 import { parseQuantityUnits, formatQuantityUnits, quantityUnitsToNumber, multiplyMinorByQuantityUnits } from './quantity.js';
 import {
   normalizeMarketplaceQuantity,
@@ -4228,6 +4229,64 @@ if (!applied.includes(39)) {
     }
     db.exec('CREATE INDEX IF NOT EXISTS idx_marketplace_orders_buyer_principal ON marketplace_orders(buyer_principal_id, created_at DESC)');
     db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(105, nowIso());
+  }
+
+  // Migration 106: Marketplace-owned seller participation and Listing lifecycle.
+  // This is additive; the legacy Catalog marketplace_listed flag remains readable
+  // during transition and is not promoted into a governed Listing record.
+  if (!applied.includes(106)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS marketplace_seller_participations (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL UNIQUE REFERENCES organizations(id) ON DELETE RESTRICT,
+        seller_chat_id TEXT NOT NULL UNIQUE REFERENCES tenants(chat_id) ON DELETE RESTRICT,
+        status TEXT NOT NULL CHECK (status IN ('PENDING_REVIEW','APPROVED','REJECTED','SUSPENDED')),
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+        requested_by TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        reviewed_by TEXT,
+        reviewed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_seller_participation_review
+        ON marketplace_seller_participations(status, requested_at);
+
+      CREATE TABLE IF NOT EXISTS marketplace_listings (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+        seller_chat_id TEXT NOT NULL REFERENCES tenants(chat_id) ON DELETE RESTRICT,
+        target_type TEXT NOT NULL CHECK (target_type IN ('CATALOG_PRODUCT','CATALOG_SERVICE')),
+        target_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('DRAFT','PENDING_REVIEW','PUBLISHED','SUSPENDED','RETIRED')),
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+        submitted_at TEXT,
+        reviewed_at TEXT,
+        created_by TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (seller_chat_id, target_id) REFERENCES catalog_products(chat_id, product_id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_listings_org_status
+        ON marketplace_listings(organization_id, status, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_marketplace_listings_target
+        ON marketplace_listings(seller_chat_id, target_type, target_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_marketplace_listing_active_target
+        ON marketplace_listings(seller_chat_id, target_type, target_id)
+        WHERE status IN ('DRAFT','PENDING_REVIEW','PUBLISHED','SUSPENDED');
+
+      CREATE TABLE IF NOT EXISTS marketplace_listing_commands (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+        idempotency_key TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        listing_id TEXT NOT NULL REFERENCES marketplace_listings(id) ON DELETE RESTRICT,
+        created_at TEXT NOT NULL,
+        UNIQUE(organization_id, idempotency_key)
+      );
+    `);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(106, nowIso());
   }
 }
 
@@ -17568,6 +17627,24 @@ export async function updateRestaurantRecipe(chatId, recipeId, input = {}, actor
     throw error;
   }
 }
+const marketplaceListingStore = createMarketplaceListingStore({
+  getDb: () => db,
+  ensureDatabase,
+  tenantOrganizationId,
+  assertProcurementActor,
+  audit,
+  nowIso,
+  parseJSON,
+  json,
+});
+
+export const getMarketplaceSellerParticipation = (...args) => marketplaceListingStore.getParticipation(...args);
+export const requestMarketplaceSellerParticipation = (...args) => marketplaceListingStore.requestParticipation(...args);
+export const listMarketplaceListings = (...args) => marketplaceListingStore.listListings(...args);
+export const createMarketplaceListingDraft = (...args) => marketplaceListingStore.createDraft(...args);
+export const submitMarketplaceListingDraft = (...args) => marketplaceListingStore.submitDraft(...args);
+
+
 const offeringStore = createOfferingStore({
   getDb: () => db,
   ensureDatabase,
