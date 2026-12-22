@@ -151,3 +151,30 @@ The Offering schema migration (Phase 22 / migration 86) defines `offerings.statu
 The canonical storage function signature is `createMarketplaceOrder({ buyer_id, buyer_identity, customer_name, customer_phone, items, service_delivery, idempotency_key })`. Its input contract is item-line based; no Offering/version/component-selection parameter is present. The client and server signatures therefore agree on the current Catalog-line checkout boundary.
 
 This evidence is stronger than UI-only inspection, but still bounded to the inspected current-main storage schema and route. Complete repository-wide cross-reference remains a Gate A task.
+
+
+## 2.5 Existing seller channel configuration is not a listing-publication authority
+
+A repository-wide path/name and source check found existing cross-channel work that must be reused rather than overlooked:
+
+- `app/src/platform/seller-channel-storefront-contract.js` defines a generic channel vocabulary (`web`, `pwa`, `telegram`, `native_android`, `native_ios`, `embedded`, `partner`) and channel configuration statuses (`DRAFT`, `CONFIGURED`, `VERIFIED`, `PUBLISHED`, `PAUSED`, `UNPUBLISHED`). It explicitly says channel configuration does not own transactions, inventory, payments, fulfillment, identity, events or analytics.
+- `app/src/platform/cross-channel-consistency-contract.js` defines one-business-truth/many-experiences invariants and identifies checkout/order as Commerce-owned, inventory as Inventory-owned, payment as Payments-owned, and fulfillment/logistics as their own authorities.
+- `docs/FUX-55-SELLER-STOREFRONT-CHANNEL-AUTHORITY.md` documents the canonical seller channel settings path and Telegram verification/publication boundary.
+- However, the current `backend/server.js` `handleSellerStorefrontChannelsGet()` builds its channel list only from `getTelegramStorefrontConfig(chatId)`. The concrete persisted/configured seller channel currently evidenced by this handler is Telegram. The generic channel vocabulary is a reusable contract, not proof that all channel types have persisted operational implementations.
+- The Telegram `PUBLISHED` state gates that seller's Telegram storefront and Telegram checkout capability. It does not publish individual Catalog items or Offering targets into the Public Marketplace.
+
+Therefore, reuse the seller-channel configuration and consistency contracts for channel readiness/capability declarations where applicable, but do not treat them as a generic per-target Marketplace Listing record or as evidence that an Offering is listed. Marketplace target publication remains a distinct responsibility to verify/design.
+
+## 2.6 Existing Marketplace order persistence and snapshot lineage
+
+The current Marketplace checkout store already persists a multi-seller purchase group and seller-specific order records:
+
+- `marketplace_orders` stores the buyer-facing group, buyer identity, totals/status, tracking-token hash and idempotency key.
+- `marketplace_seller_orders` links each seller-specific order to the buyer-facing group, seller tenant, organization, currency and subtotal.
+- `marketplace_fulfillments`, `marketplace_inventory_reservations`, `marketplace_payment_allocations` and `marketplace_settlements` are existing Marketplace operational/financial projections and coordination records. Their existence does not remove the authority of the relevant canonical domains.
+- The actual seller order item snapshots are embedded in the seller order's `order_json` through `insertOrder()`. Each current line snapshot includes Catalog item ID/type, name, server-resolved unit/quantity precision/quantity units, price, line total, currency and category. The seller order snapshot also records the buyer identity and Marketplace group ID.
+- No separate `marketplace_order_items` table was found in the inspected schema; do not propose one without a demonstrated query/authority need.
+
+The checkout command is idempotent: it hashes normalized buyer, customer, item and service-delivery intent; an identical replay returns the stored response, while conflicting reuse rejects. The transaction writes the buyer group, seller order snapshots and related Marketplace records together.
+
+**Implication for Offering-aware checkout:** extend the existing seller order snapshot/lineage deliberately. Preserve parent Offering ID, immutable Offering version and normalized selected-component snapshot in the accepted seller order lineage. Do not build a parallel buyer-group/order persistence system or assume that simply exploding an Offering into Catalog lines preserves its commercial identity.
