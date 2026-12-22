@@ -16011,6 +16011,15 @@ export async function authenticateMarketplaceBuyerSession(token) {
   return { sessionId: row.session_id, buyerPrincipalId: row.buyer_principal_id, expiresAt: row.expires_at, sessionType: 'guest' };
 }
 
+export async function revokeMarketplaceBuyerSession(token) {
+  ensureDatabase();
+  const raw = String(token || '').trim();
+  if (!raw || raw.length > 256) return false;
+  const result = db.prepare('UPDATE marketplace_buyer_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL')
+    .run(nowIso(), hashToken(raw));
+  return Number(result.changes || 0) === 1;
+}
+
 export async function listMarketplaceBuyerOrders(buyerPrincipalId, limit = 20) {
   ensureDatabase();
   const principalId = String(buyerPrincipalId || '').trim();
