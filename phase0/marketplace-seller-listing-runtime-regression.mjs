@@ -118,6 +118,17 @@ try {
   assert.equal(foreign.json?.error?.code, 'MARKETPLACE_LISTING_TARGET_NOT_FOUND');
 
   const submitUrl = \`\${createUrl}/\${encodeURIComponent(created.json.listing.id)}/submit\`;
+  const db = store.getDatabaseForTests();
+  const catalogRow = db.prepare('SELECT product_json FROM catalog_products WHERE chat_id = ? AND product_id = ?').get(seller.chatId, 'listing-product');
+  const originalProduct = JSON.parse(catalogRow.product_json);
+  db.prepare('UPDATE catalog_products SET product_json = ? WHERE chat_id = ? AND product_id = ?')
+    .run(JSON.stringify({ ...originalProduct, item_type: 'service' }), seller.chatId, 'listing-product');
+  const staleTarget = await request('POST', submitUrl, { expectedVersion: 1 }, { ...auth, 'Idempotency-Key': 'listing-submit-stale-target' });
+  assert.equal(staleTarget.response.status, 409);
+  assert.equal(staleTarget.json?.error?.code, 'MARKETPLACE_LISTING_TARGET_STALE');
+  db.prepare('UPDATE catalog_products SET product_json = ? WHERE chat_id = ? AND product_id = ?')
+    .run(JSON.stringify(originalProduct), seller.chatId, 'listing-product');
+
   const submitted = await request('POST', submitUrl, { expectedVersion: 1 }, { ...auth, 'Idempotency-Key': 'listing-submit-1' });
   assert.equal(submitted.response.status, 200, submitted.text);
   assert.equal(submitted.json.listing.status, 'PENDING_REVIEW');
@@ -151,6 +162,10 @@ try {
   throw error;
 } finally {
   child.kill('SIGTERM');
-  await new Promise(resolve => child.once('exit', resolve).catch?.(() => {})).catch(() => {});
+  await new Promise(resolve => {
+    if (child.exitCode !== null) return resolve();
+    const timeout = setTimeout(resolve, 1500);
+    child.once('exit', () => { clearTimeout(timeout); resolve(); });
+  });
   await rm(dataDir, { recursive: true, force: true });
 }
