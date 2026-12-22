@@ -4239,6 +4239,9 @@ if (!applied.includes(39)) {
         ON marketplace_listings(organization_id, status, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_marketplace_listings_target
         ON marketplace_listings(seller_chat_id, target_type, target_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_marketplace_listing_active_target
+        ON marketplace_listings(seller_chat_id, target_type, target_id)
+        WHERE status IN ('DRAFT','PENDING_REVIEW','PUBLISHED','SUSPENDED');
 
       CREATE TABLE IF NOT EXISTS marketplace_listing_commands (
         id TEXT PRIMARY KEY,
