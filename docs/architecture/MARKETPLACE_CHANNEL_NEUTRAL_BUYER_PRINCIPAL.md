@@ -71,4 +71,4 @@ The focused HTTP regression covers:
 - invalid and expired session tokens fail closed;
 - session revocation immediately blocks subsequent My Activity access.
 
-The regression is registered in the Node 24 CI baseline as `test:marketplace-buyer-principal`.
+The focused regressions run directly in the dedicated Node 24 Marketplace workflow; no package script or historical package hash snapshot is changed.
