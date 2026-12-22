@@ -137,10 +137,12 @@ const ROLE_PERMISSIONS = Object.freeze({
   // fulfillment, or logistics authority.
   marketplace_seller_admin: new Set([
     'marketplace_orders:view', 'marketplace_orders:update',
+    'marketplace:participation:request', 'marketplace:listings:view', 'marketplace:listings:create', 'marketplace:listings:submit',
     'locations:view',
   ]),
   marketplace_seller_staff: new Set([
     'marketplace_orders:view', 'marketplace_orders:update',
+    'marketplace:listings:view', 'marketplace:listings:create',
     'locations:view',
   ]),
   // GAP-2 foundation — Logistics contextual roles. Assignment ownership is

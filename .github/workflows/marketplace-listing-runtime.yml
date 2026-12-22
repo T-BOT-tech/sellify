@@ -1,0 +1,36 @@
+name: Marketplace Listing Runtime
+
+on:
+  pull_request:
+    paths:
+      - "backend/lib/marketplace-listings-store.js"
+      - "backend/lib/store-sqlite.js"
+      - "backend/lib/authorization.js"
+      - "backend/server.js"
+      - "phase0/marketplace-seller-listing-runtime-regression.mjs"
+      - ".github/workflows/marketplace-listing-runtime.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  connected_seller_listing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm install --ignore-scripts
+      - name: Verify changed JavaScript syntax
+        run: |
+          node --check backend/lib/marketplace-listings-store.js
+          node --check backend/lib/store-sqlite.js
+          node --check backend/lib/authorization.js
+          node --check backend/server.js
+          node --check phase0/marketplace-seller-listing-runtime-regression.mjs
+      - name: Marketplace seller participation and Listing runtime regression
+        run: node phase0/marketplace-seller-listing-runtime-regression.mjs
