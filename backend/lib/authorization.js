@@ -35,6 +35,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'locations:view', 'locations:manage', 'audit:view',
     'pack:lifecycle:view', 'pack:lifecycle:install', 'pack:lifecycle:activate', 'pack:lifecycle:deactivate', 'pack:lifecycle:upgrade', 'pack:lifecycle:recover', 'membership:role:manage',
     'marketplace_orders:view', 'marketplace_orders:update',
+    'marketplace_listings:view', 'marketplace_listings:manage',
     'customers:view', 'customers:manage',
     'inventory:view', 'compliance:manage',
     'supplier-network:view', 'supplier-network:manage', 'supplier-network:publish', 'supplier-network:suspend', 'supplier-network:capability:view', 'supplier-network:capability:manage', 'supplier-network:capability:activate', 'supplier-network:capability:deactivate', 'supplier-network:catalog:view', 'supplier-network:catalog:manage', 'supplier-network:catalog:activate', 'supplier-network:catalog:deactivate', 'supplier-network:service-area:view', 'supplier-network:service-area:manage', 'supplier-network:service-area:activate', 'supplier-network:service-area:deactivate', 'supplier-network:commercial:view', 'supplier-network:commercial:manage', 'supplier-network:commercial:activate', 'supplier-network:commercial:deactivate', 'supplier-network:qualification:view', 'supplier-network:qualification:manage', 'supplier-network:qualification:document', 'supplier-network:qualification:verify', 'supplier-network:qualification:revoke', 'supplier-network:performance:view', 'supplier-network:performance:recalculate', 'supplier-network:trust:view', 'supplier-network:trust:refresh', 'supplier-network:discovery:discover', 'supplier-network:marketplace-integration:view',
@@ -137,10 +138,12 @@ const ROLE_PERMISSIONS = Object.freeze({
   // fulfillment, or logistics authority.
   marketplace_seller_admin: new Set([
     'marketplace_orders:view', 'marketplace_orders:update',
+    'marketplace_listings:view', 'marketplace_listings:manage',
     'locations:view',
   ]),
   marketplace_seller_staff: new Set([
     'marketplace_orders:view', 'marketplace_orders:update',
+    'marketplace_listings:view', 'marketplace_listings:manage',
     'locations:view',
   ]),
   // GAP-2 foundation — Logistics contextual roles. Assignment ownership is

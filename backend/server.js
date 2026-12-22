@@ -102,6 +102,7 @@ import {
   getCatalog,
   saveCatalog,
   listOfferings, getOffering, createOffering, updateOfferingDraft, createOfferingDraftVersion, publishOffering, suspendOffering, retireOffering,
+  getMarketplaceSellerParticipation, requestMarketplaceSellerParticipation, listMarketplaceListings, createMarketplaceListingDraft, submitMarketplaceListingDraft,
   saveQueuedOrders,
   reviewOrderPricing,
   processSyncEvent,
@@ -1805,6 +1806,50 @@ async function handleProcurementComparisons(req, res, chatId, comparisonId = nul
     const comparison = await createProcurementComparison(chatId, rfqId, session);
     return sendJSON(res, 201, { comparison }, req);
   }
+  return sendJSON(res, 405, { error: { message: 'Method not allowed', status: 405 } }, req);
+}
+
+async function handleMarketplaceSellerListings(req, res, chatId, listingId = null, action = null) {
+  const tenant = await getTenant(chatId);
+  if (!tenant) return sendJSON(res, 404, { error: { message: 'Unknown store', status: 404 } }, req);
+  const session = await requireSession(req, tenant.chatId);
+  const permission = req.method === 'GET' ? 'marketplace_listings:view' : 'marketplace_listings:manage';
+  await requireAuthorization(session, tenant, 'marketplace_listings', permission, {
+    deniedMessage: 'Marketplace seller participation and Listing permission required',
+  });
+
+  if (req.method === 'GET' && !listingId) {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    if (url.pathname.endsWith('/seller-participation')) {
+      const participation = await getMarketplaceSellerParticipation(chatId);
+      return sendJSON(res, 200, { participation }, req);
+    }
+    const listings = await listMarketplaceListings(chatId, {
+      status: url.searchParams.get('status') || 'all',
+      limit: Number(url.searchParams.get('limit') || 100),
+    });
+    return sendJSON(res, 200, { listings }, req);
+  }
+
+  if (req.method === 'POST' && !listingId && action === 'participation') {
+    const result = await requestMarketplaceSellerParticipation(chatId, session);
+    return sendJSON(res, result.duplicate ? 200 : 201, result, req);
+  }
+
+  if (req.method === 'POST' && !listingId && !action) {
+    const body = await readBody(req);
+    const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
+    const result = await createMarketplaceListingDraft(chatId, { ...body, idempotencyKey }, session);
+    return sendJSON(res, result.duplicate ? 200 : 201, result, req);
+  }
+
+  if (req.method === 'POST' && listingId && action === 'submit') {
+    const body = await readBody(req);
+    const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotencyKey || body.idempotency_key || '').trim();
+    const result = await submitMarketplaceListingDraft(chatId, listingId, { ...body, idempotencyKey }, session);
+    return sendJSON(res, 200, result, req);
+  }
+
   return sendJSON(res, 405, { error: { message: 'Method not allowed', status: 405 } }, req);
 }
 
@@ -4161,6 +4206,11 @@ const ROUTES = [
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/procurement\/demands\/([^/]+)\/start-sourcing$/, handler: (req, res, m) => handleProcurementDemands(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'start-sourcing') },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes\/([^/]+)\/convert$/, handler: (req, res, m) => handleB2BQuoteConversion(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/b2b\/quotes$/, handler: (req, res, m) => handleB2BQuotes(req, res, decodeURIComponent(m[1])) },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/marketplace\/seller-participation$/, handler: (req, res, m) => handleMarketplaceSellerListings(req, res, decodeURIComponent(m[1])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/marketplace\/seller-participation$/, handler: (req, res, m) => handleMarketplaceSellerListings(req, res, decodeURIComponent(m[1]), null, 'participation') },
+  { method: 'GET', pattern: /^\/tenants\/([^/]+)\/marketplace\/listings$/, handler: (req, res, m) => handleMarketplaceSellerListings(req, res, decodeURIComponent(m[1])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/marketplace\/listings$/, handler: (req, res, m) => handleMarketplaceSellerListings(req, res, decodeURIComponent(m[1])) },
+  { method: 'POST', pattern: /^\/tenants\/([^/]+)\/marketplace\/listings\/([^/]+)\/submit$/, handler: (req, res, m) => handleMarketplaceSellerListings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2]), 'submit') },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/offerings$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1])) },
   { method: 'POST', pattern: /^\/tenants\/([^/]+)\/offerings$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1])) },
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/offerings\/([^/]+)$/, handler: (req, res, m) => handleOfferings(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
