@@ -40,6 +40,11 @@ async function runScenario(name, { catalogIdentityTable }) {
     const versions = new Set(verify.prepare('SELECT version FROM schema_migrations').all().map(row => Number(row.version)));
     const columns = new Set(verify.prepare('PRAGMA table_info(marketplace_inventory_reservations)').all().map(row => String(row.name)));
     assert.ok(versions.has(104), 'Marketplace reservation metadata must be recorded under migration 104');
+    assert.ok(versions.has(105), 'channel-neutral Marketplace buyer principals must be recorded under migration 105');
+    const buyerPrincipalTables = new Set(verify.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('marketplace_buyer_principals','marketplace_buyer_sessions')").all().map(row => String(row.name)));
+    assert.ok(buyerPrincipalTables.has('marketplace_buyer_principals'));
+    assert.ok(buyerPrincipalTables.has('marketplace_buyer_sessions'));
+    assert.ok(new Set(verify.prepare('PRAGMA table_info(marketplace_orders)').all().map(row => String(row.name))).has('buyer_principal_id'));
     assert.ok(columns.has('quantity_units'));
     assert.ok(columns.has('quantity_precision'));
     assert.ok(columns.has('unit'));
