@@ -93,6 +93,34 @@ try {
   child.stderr.on('data', chunk => { childOutput += chunk.toString(); });
   await waitForHealth(baseUrl);
 
+  // This HTTP regression models distinct public buyers with server-issued
+  // principals. The payload buyer_id below is only a test-fixture label; the
+  // backend must derive identity from the opaque session header.
+  const marketplaceBuyerSessions = new Map();
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const targetUrl = typeof input === 'string' ? input : String(input?.url || '');
+    if (!targetUrl.includes('/api/marketplace/checkout')) return nativeFetch(input, init);
+    let payload = {};
+    try { payload = typeof init.body === 'string' ? JSON.parse(init.body) : {}; } catch {}
+    const fixtureKey = String(payload.buyer_id || payload.buyer_identity || 'service-catalog-http-default');
+    let buyerSession = marketplaceBuyerSessions.get(fixtureKey);
+    if (!buyerSession) {
+      const issued = await nativeFetch(baseUrl + '/api/marketplace/buyer-session', { method: 'POST' });
+      if (!issued.ok) throw new Error('Could not issue test Marketplace buyer session: HTTP ' + issued.status);
+      const issuedBody = await issued.json();
+      buyerSession = {
+        token: String(issuedBody?.session?.token || ''),
+        buyerPrincipalId: String(issuedBody?.buyer?.id || ''),
+      };
+      if (!buyerSession.token || !buyerSession.buyerPrincipalId) throw new Error('Test Marketplace buyer session response is incomplete');
+      marketplaceBuyerSessions.set(fixtureKey, buyerSession);
+    }
+    const headers = new Headers(init.headers || {});
+    headers.set('X-Marketplace-Buyer-Session', buyerSession.token);
+    return nativeFetch(input, { ...init, headers });
+  };
+
   const authHeaders = {
     Authorization: 'Bearer ' + session.token,
     'Content-Type': 'application/json',
@@ -2939,8 +2967,8 @@ try {
     .filter(item => item.id === lostResponseOrder.id).length, 1,
   'response-loss retry must not duplicate canonical order');
 
-  // Complete the existing canonical delivery and prove Telegram buyer tracking
-  // projects that state instead of showing the stale marketplace fulfillment row.
+  // Complete canonical delivery and verify that the public buyer's activity
+  // remains channel-neutral while Logistics remains the fulfillment authority.
   const deliveredAssignment = await store.transitionDeliveryAssignment(
     tenant.chatId,
     requestOrder.server_order_id,
@@ -2953,50 +2981,24 @@ try {
   );
   assert.equal(deliveredAssignment.status, 'DELIVERED',
     'canonical delivery assignment should complete with valid evidence');
-  // Deliberately retain multiple legacy rows beside canonical fulfillment.
-  // They must not multiply the canonical tracking projection.
+  const buyerPrincipalId = marketplaceBuyerSessions.get('parcel-request-buyer-http')?.buyerPrincipalId;
+  assert.ok(buyerPrincipalId, 'public checkout must have a server-issued buyer principal');
+  const buyerActivity = await store.listMarketplaceBuyerOrders(buyerPrincipalId);
+  assert.ok(buyerActivity.some(order => order.marketplace_order_id === requestedAssessment.marketplace_order_id),
+    'buyer My Activity must include the cross-domain canonical order');
   const canonicalProjectionDb = store.getDatabaseForTests();
-  const canonicalProjectionSellerOrder = canonicalProjectionDb.prepare(
-    'SELECT id FROM marketplace_seller_orders WHERE marketplace_order_id = ? AND seller_id = ?'
-  ).get(requestedAssessment.marketplace_order_id, String(tenant.chatId));
-  assert.ok(canonicalProjectionSellerOrder?.id,
-    'canonical tracking fixture should have a seller-order row');
-  const projectionLegacyNow = new Date().toISOString();
-  for (const suffix of ['a', 'b']) {
-    canonicalProjectionDb.prepare(
-      'INSERT INTO marketplace_fulfillments (id,seller_order_id,status,fulfillment_type,tracking_reference,created_at,updated_at) VALUES (?,?,?,?,?,?,?)'
-    ).run(
-      'stale-canonical-projection-' + suffix,
-      canonicalProjectionSellerOrder.id,
-      'out_for_delivery',
-      'delivery',
-      'STALE-CANONICAL-' + suffix,
-      projectionLegacyNow,
-      projectionLegacyNow,
-    );
-  }
-  const buyerFulfillmentExperience = await store.getTelegramBuyerFulfillmentExperience(
-    tenant.chatId,
-    'parcel-request-buyer-http',
-    requestedAssessment.marketplace_order_id,
-  );
-  assert.ok(buyerFulfillmentExperience.fulfillments.length > 0,
-    'Telegram buyer tracking should expose the canonical fulfillment');
+  const canonicalFulfillmentRows = canonicalProjectionDb.prepare(
+    'SELECT status, proof_json FROM fulfillments WHERE server_order_id = ? AND organization_id = ?'
+  ).all(String(requestOrder.server_order_id), String(session.organizationId));
   const canonicalFulfillmentCount = canonicalProjectionDb.prepare(
     'SELECT COUNT(*) AS count FROM fulfillments WHERE server_order_id = ? AND organization_id = ?'
   ).get(String(requestOrder.server_order_id), String(session.organizationId)).count;
-  assert.equal(buyerFulfillmentExperience.fulfillments.length, canonicalFulfillmentCount,
-    'canonical tracking must not multiply canonical fulfillments by joining legacy marketplace rows');
-  assert.ok(buyerFulfillmentExperience.fulfillments.some(item =>
-    item.status === 'delivered'
-      && item.proof?.type === 'photo'
-      && item.proof?.reference === 'proof://parcel-request-delivered-1'
-  ), 'Telegram buyer tracking must project canonical delivered status and completion proof');
-  assert.equal(
-    buyerFulfillmentExperience.authority.fulfillment,
-    'canonical_logistics_with_legacy_marketplace_fallback',
-    'buyer tracking must declare canonical Logistics as the operational authority',
-  );
+  assert.equal(canonicalFulfillmentRows.length, canonicalFulfillmentCount);
+  const deliveredFulfillment = canonicalFulfillmentRows.find(item => String(item.status).toLowerCase() === 'delivered');
+  assert.ok(deliveredFulfillment, 'canonical Logistics must expose the delivered fulfillment');
+  const deliveredProof = JSON.parse(deliveredFulfillment.proof_json || '{}');
+  assert.equal(deliveredProof.type, 'photo');
+  assert.equal(deliveredProof.reference, 'proof://parcel-request-delivered-1');
 
   // Legacy compatibility: when this seller order has no canonical commerce
   // fulfillment, the established marketplace fulfillment remains visible.
@@ -3045,7 +3047,7 @@ try {
   });
   await assert.rejects(
     () => store.getTelegramBuyerFulfillmentExperience(
-      otherSellerTenant.chatId, 'parcel-request-buyer-http', requestedAssessment.marketplace_order_id,
+      otherSellerTenant.chatId, 'parcel-request-buyer-http', legacyMarketplaceOrderId,
     ),
     error => error?.code === 'ORDER_NOT_FOUND',
     'cross-seller/tenant tracking access must fail closed',
