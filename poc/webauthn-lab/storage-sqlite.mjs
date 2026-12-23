@@ -1,10 +1,17 @@
-import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
+import { chmodSync, closeSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export function createWebAuthnStore(databasePath) {
   if (typeof databasePath !== 'string' || databasePath.trim() === '') throw new TypeError('A non-empty SQLite database path is required');
-  if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
+  if (databasePath !== ':memory:') {
+    const directory = dirname(databasePath);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const directoryMode = statSync(directory).mode & 0o777;
+    if ((directoryMode & 0o077) !== 0) {
+      throw new Error('WebAuthn database directory must be private (owner-only permissions)');
+    }
+  }
   if (databasePath !== ':memory:') {
     const fd = openSync(databasePath, 'a', 0o600);
     closeSync(fd);
