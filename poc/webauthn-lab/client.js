@@ -47,9 +47,10 @@ authenticateButton.addEventListener('click', async () => {
     const response = await startAuthentication({ optionsJSON: options });
     status.textContent = 'Verifying authentication…';
     const result = await postJSON('/api/auth/verify', response);
-    status.textContent = result.authenticated
-      ? 'Passkey authentication verified successfully.'
-      : 'Authentication was not verified.';
+    window.__lastAuthenticationResult = result;
+    status.textContent = result.verified && result.sessionCreated === false
+      ? 'Passkey proof verified. No Sellify session or access was created.'
+      : 'Authentication proof was not verified.';
   } catch (error) {
     status.textContent = `Authentication failed: ${error.message}`;
   } finally {
