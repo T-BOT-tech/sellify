@@ -48,6 +48,6 @@ Do not use real customer accounts or production credentials in this lab.
 
 ## Storage contract and deployment boundary
 
-The adapter uses Node.js 24's built-in `node:sqlite` API, matching the existing Sellify backend runtime direction without adding a native npm dependency. It persists challenges and credential public-key material, and uses SQLite transactions with conditional challenge deletion and credential-counter checks. A failed conditional operation rolls back rather than burning a valid challenge.
+The lab defines its provider-neutral method contract in `storage-contract.mjs`; `storage-sqlite.mjs` is the current Track A adapter. The adapter uses Node.js 24's built-in `node:sqlite` API, matching the existing Sellify backend runtime direction without adding a native npm dependency. It persists challenges and credential public-key material, and uses SQLite transactions with conditional challenge deletion and credential-counter checks. A failed conditional operation rolls back rather than burning a valid challenge. A future adapter can replace SQLite by implementing the same contract without changing the ceremony routes.
 
 This is a single-host persistent-file design. A future hosted lab must use a durable local volume, one active application instance, backups, restrictive filesystem permissions, and an explicit database path. Do not put the SQLite file on an arbitrary network filesystem or assume it can be shared safely across horizontally scaled instances. The storage contract is intentionally isolated from production Sellify identity and schema.
