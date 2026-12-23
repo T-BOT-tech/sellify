@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createWebAuthnStore } from './storage-sqlite.mjs';
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -25,8 +26,7 @@ const USER = Object.freeze({
   name: 'Synthetic Sellify POC User',
 });
 const CHALLENGE_TTL_MS = 120_000;
-const challenges = new Map();
-const credentials = new Map();
+const store = createWebAuthnStore(process.env.WEBAUTHN_DB_PATH);
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.writeHead(status, {
@@ -57,26 +57,15 @@ async function readJSON(req) {
 }
 
 function saveChallenge(kind, challenge) {
-  challenges.set(kind, { challenge, expiresAt: Date.now() + CHALLENGE_TTL_MS });
+  store.saveChallenge(kind, challenge, Date.now() + CHALLENGE_TTL_MS);
 }
 
 function findChallenge(kind) {
-  const item = challenges.get(kind);
-  if (!item || item.expiresAt <= Date.now()) {
+  const challenge = store.findChallenge(kind);
+  if (!challenge) {
     throw Object.assign(new Error('Missing or expired challenge'), { status: 400 });
   }
-  return item.challenge;
-}
-
-// Called only after cryptographic verification. The synchronous compare-and-delete
-// is atomic within this single-process reference adapter: one concurrent request wins.
-function consumeVerifiedChallenge(kind, expectedChallenge) {
-  const item = challenges.get(kind);
-  if (!item || item.expiresAt <= Date.now() || item.challenge !== expectedChallenge) {
-    return false;
-  }
-  challenges.delete(kind);
-  return true;
+  return challenge;
 }
 
 async function route(req, res) {
@@ -103,7 +92,7 @@ async function route(req, res) {
         residentKey: 'required',
         userVerification: 'required',
       },
-      excludeCredentials: [...credentials.values()].map(item => ({
+      excludeCredentials: store.listCredentials(USER.id).map(item => ({
         id: item.id,
         transports: item.transports,
       })),
@@ -125,11 +114,8 @@ async function route(req, res) {
     if (!verification.verified || !verification.registrationInfo?.credential) {
       return send(res, 400, { error: 'Registration could not be verified' });
     }
-    if (!consumeVerifiedChallenge('registration', expectedChallenge)) {
-      return send(res, 409, { error: 'Challenge expired, changed, or was already consumed' });
-    }
     const credential = verification.registrationInfo.credential;
-    credentials.set(credential.id, {
+    const completed = store.completeRegistration('registration', expectedChallenge, {
       id: credential.id,
       publicKey: credential.publicKey,
       counter: credential.counter,
@@ -138,14 +124,18 @@ async function route(req, res) {
       deviceType: verification.registrationInfo.credentialDeviceType,
       backedUp: verification.registrationInfo.credentialBackedUp,
     });
-    return send(res, 200, { verified: true, credentialCount: credentials.size });
+    if (!completed) {
+      return send(res, 409, { error: 'Challenge expired, changed, or was already consumed' });
+    }
+    return send(res, 200, { verified: true, credentialCount: store.listCredentials(USER.id).length });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/auth/options') {
-    if (credentials.size === 0) return send(res, 409, { error: 'Register the synthetic test passkey first' });
+    const userCredentials = store.listCredentials(USER.id);
+    if (userCredentials.length === 0) return send(res, 409, { error: 'Register the synthetic test passkey first' });
     const options = await generateAuthenticationOptions({
       rpID: RP_ID,
-      allowCredentials: [...credentials.values()].map(item => ({
+      allowCredentials: userCredentials.map(item => ({
         id: item.id,
         transports: item.transports,
       })),
@@ -158,7 +148,7 @@ async function route(req, res) {
   if (req.method === 'POST' && url.pathname === '/api/auth/verify') {
     const response = await readJSON(req);
     const expectedChallenge = findChallenge('authentication');
-    const credential = credentials.get(response.id);
+    const credential = store.findCredential(response.id);
     if (!credential || credential.userId !== USER.id) {
       return send(res, 401, { error: 'Unknown credential' });
     }
@@ -176,10 +166,17 @@ async function route(req, res) {
       requireUserVerification: true,
     });
     if (!verification.verified) return send(res, 401, { error: 'Authentication could not be verified' });
-    if (!consumeVerifiedChallenge('authentication', expectedChallenge)) {
-      return send(res, 409, { error: 'Challenge expired, changed, or was already consumed' });
+    const completed = store.completeAuthentication(
+      'authentication',
+      expectedChallenge,
+      credential.id,
+      USER.id,
+      credential.counter,
+      verification.authenticationInfo.newCounter,
+    );
+    if (!completed) {
+      return send(res, 409, { error: 'Challenge expired, changed, or credential state was updated concurrently' });
     }
-    credential.counter = verification.authenticationInfo.newCounter;
     return send(res, 200, { authenticated: true });
   }
 
@@ -200,5 +197,8 @@ server.listen(PORT, HOST, () => {
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => server.close(() => process.exit(0)));
+  process.on(signal, () => server.close(() => {
+    store.close();
+    process.exit(0);
+  }));
 }
