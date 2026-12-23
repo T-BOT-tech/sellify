@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -17,6 +17,9 @@ export function createWebAuthnStore(databasePath) {
   if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
 
   const db = new DatabaseSync(databasePath);
+  // Credential public keys and authentication metadata are private security material.
+  // Restrict the database file even when it already existed with broader permissions.
+  if (databasePath !== ':memory:') chmodSync(databasePath, 0o600);
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA busy_timeout = 5000');
   if (databasePath !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
