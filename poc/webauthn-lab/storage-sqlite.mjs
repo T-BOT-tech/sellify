@@ -22,41 +22,9 @@ export function createWebAuthnStore(databasePath) {
     throw new Error('Unsupported WebAuthn lab database schema version: ' + version);
   }
   if (version === 0) {
-    db.exec(\`
-      CREATE TABLE webauthn_challenges (
-        kind TEXT NOT NULL,
-        challenge TEXT NOT NULL,
-        expires_at INTEGER NOT NULL,
-        PRIMARY KEY (kind, challenge)
-      );
-      CREATE TABLE webauthn_credentials (
-        credential_id TEXT PRIMARY KEY,
-        public_key BLOB NOT NULL,
-        counter INTEGER NOT NULL CHECK (counter >= 0),
-        transports_json TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        device_type TEXT,
-        backed_up INTEGER NOT NULL DEFAULT 0 CHECK (backed_up IN (0, 1))
-      );
-      CREATE INDEX webauthn_credentials_user_id ON webauthn_credentials(user_id);
-      PRAGMA user_version = 2;
-    \`);
+    db.exec("CREATE TABLE webauthn_challenges (kind TEXT NOT NULL, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (kind, challenge)); CREATE TABLE webauthn_credentials (credential_id TEXT PRIMARY KEY, public_key BLOB NOT NULL, counter INTEGER NOT NULL CHECK (counter >= 0), transports_json TEXT NOT NULL, user_id TEXT NOT NULL, device_type TEXT, backed_up INTEGER NOT NULL DEFAULT 0 CHECK (backed_up IN (0, 1))); CREATE INDEX webauthn_credentials_user_id ON webauthn_credentials(user_id); PRAGMA user_version = 2;");
   } else if (version === 1) {
-    db.exec(\`
-      BEGIN IMMEDIATE;
-      CREATE TABLE webauthn_challenges_v2 (
-        kind TEXT NOT NULL,
-        challenge TEXT NOT NULL,
-        expires_at INTEGER NOT NULL,
-        PRIMARY KEY (kind, challenge)
-      );
-      INSERT INTO webauthn_challenges_v2 (kind, challenge, expires_at)
-        SELECT kind, challenge, expires_at FROM webauthn_challenges;
-      DROP TABLE webauthn_challenges;
-      ALTER TABLE webauthn_challenges_v2 RENAME TO webauthn_challenges;
-      PRAGMA user_version = 2;
-      COMMIT;
-    \`);
+    db.exec("BEGIN IMMEDIATE; CREATE TABLE webauthn_challenges_v2 (kind TEXT NOT NULL, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (kind, challenge)); INSERT INTO webauthn_challenges_v2 (kind, challenge, expires_at) SELECT kind, challenge, expires_at FROM webauthn_challenges; DROP TABLE webauthn_challenges; ALTER TABLE webauthn_challenges_v2 RENAME TO webauthn_challenges; PRAGMA user_version = 2; COMMIT;");
   }
 
   const save = db.prepare('INSERT INTO webauthn_challenges (kind, challenge, expires_at) VALUES (?, ?, ?)');
@@ -94,23 +62,18 @@ export function createWebAuthnStore(databasePath) {
     completeRegistration(kind, expectedChallenge, credential, now = Date.now()) {
       return transaction(() => {
         if (consume.run(kind, expectedChallenge, now).changes !== 1) return false;
-        db.prepare(\`
-          INSERT INTO webauthn_credentials
-            (credential_id, public_key, counter, transports_json, user_id, device_type, backed_up)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        \`).run(credential.id, Buffer.from(credential.publicKey), credential.counter,
-          JSON.stringify(credential.transports ?? []), credential.userId,
-          credential.deviceType ?? null, credential.backedUp ? 1 : 0);
+        db.prepare('INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports_json, user_id, device_type, backed_up) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(credential.id, Buffer.from(credential.publicKey), credential.counter,
+            JSON.stringify(credential.transports ?? []), credential.userId,
+            credential.deviceType ?? null, credential.backedUp ? 1 : 0);
         return true;
       });
     },
     completeAuthentication(kind, expectedChallenge, credentialId, userId, previousCounter, nextCounter, now = Date.now()) {
       return transaction(() => {
         if (consume.run(kind, expectedChallenge, now).changes !== 1) return false;
-        const updated = db.prepare(\`
-          UPDATE webauthn_credentials SET counter = ?
-          WHERE credential_id = ? AND user_id = ? AND counter = ?
-        \`).run(nextCounter, credentialId, userId, previousCounter);
+        const updated = db.prepare('UPDATE webauthn_credentials SET counter = ? WHERE credential_id = ? AND user_id = ? AND counter = ?')
+          .run(nextCounter, credentialId, userId, previousCounter);
         return updated.changes === 1;
       });
     },
