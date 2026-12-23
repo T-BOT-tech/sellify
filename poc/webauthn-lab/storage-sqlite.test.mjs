@@ -69,7 +69,7 @@ try {
   assert.deepEqual(stored.publicKey, credential.publicKey);
 
   // A credential uniqueness failure must roll back the preceding challenge deletion.
-  first.saveChallenge('duplicate-registration', 'duplicate-registration-challenge', Date.now() + 60_000);
+  first.saveChallenge('registration', 'duplicate-registration-challenge', Date.now() + 60_000);
   assert.throws(
     () => first.completeRegistration('duplicate-registration', 'duplicate-registration-challenge', credential),
     /UNIQUE constraint failed/,
@@ -108,7 +108,7 @@ try {
     true,
     'the valid challenge and credential counter must commit together',
   );
-  assert.equal(second.findChallenge('authentication'), null);
+  assert.equal(second.findChallenge('authentication', 'authentication-challenge'), null);
   assert.equal(second.findCredential(credential.id).counter, 5);
 
   first.saveChallenge('expired', 'expired-challenge', Date.now() - 1);
