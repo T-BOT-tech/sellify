@@ -27,6 +27,7 @@ export function createWebAuthnStore(databasePath) {
     db.exec("BEGIN IMMEDIATE; CREATE TABLE webauthn_challenges_v2 (kind TEXT NOT NULL, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (kind, challenge)); INSERT INTO webauthn_challenges_v2 (kind, challenge, expires_at) SELECT kind, challenge, expires_at FROM webauthn_challenges; DROP TABLE webauthn_challenges; ALTER TABLE webauthn_challenges_v2 RENAME TO webauthn_challenges; PRAGMA user_version = 2; COMMIT;");
   }
 
+  const pruneExpired = db.prepare('DELETE FROM webauthn_challenges WHERE expires_at <= ?');
   const save = db.prepare('INSERT INTO webauthn_challenges (kind, challenge, expires_at) VALUES (?, ?, ?)');
   const find = db.prepare('SELECT challenge FROM webauthn_challenges WHERE kind = ? AND challenge = ? AND expires_at > ?');
   const consume = db.prepare('DELETE FROM webauthn_challenges WHERE kind = ? AND challenge = ? AND expires_at > ?');
@@ -55,7 +56,10 @@ export function createWebAuthnStore(databasePath) {
   }
 
   return Object.freeze({
-    saveChallenge(kind, challenge, expiresAt) { save.run(kind, challenge, expiresAt); },
+    saveChallenge(kind, challenge, expiresAt) {
+      pruneExpired.run(Date.now());
+      save.run(kind, challenge, expiresAt);
+    },
     findChallenge(kind, challenge, now = Date.now()) { return find.get(kind, challenge, now)?.challenge ?? null; },
     listCredentials(userId) { return listCredentials.all(userId).map(mapCredential); },
     findCredential(credentialId) { return mapCredential(findCredential.get(credentialId)); },
