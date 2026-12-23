@@ -60,6 +60,19 @@ try {
   assert.deepEqual(stored.transports, ['internal']);
   assert.deepEqual(stored.publicKey, credential.publicKey);
 
+  // A credential uniqueness failure must roll back the preceding challenge deletion.
+  first.saveChallenge('duplicate-registration', 'duplicate-registration-challenge', Date.now() + 60_000);
+  assert.throws(
+    () => first.completeRegistration('duplicate-registration', 'duplicate-registration-challenge', credential),
+    /UNIQUE constraint failed/,
+    'a duplicate credential must be rejected by the database',
+  );
+  assert.equal(
+    first.findChallenge('duplicate-registration'),
+    'duplicate-registration-challenge',
+    'a failed credential insert must leave its challenge usable',
+  );
+
   first.saveChallenge('authentication', 'authentication-challenge', Date.now() + 60_000);
   assert.equal(
     second.completeAuthentication(
