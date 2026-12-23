@@ -57,12 +57,26 @@ async function readJSON(req) {
   }
 }
 
+function extractClientChallenge(response) {
+  const encoded = response?.response?.clientDataJSON;
+  if (typeof encoded !== 'string' || encoded.length === 0 || encoded.length > 32_768 || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
+    throw Object.assign(new Error('Missing or malformed WebAuthn client data'), { status: 400 });
+  }
+  let clientData;
+  try { clientData = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')); }
+  catch { throw Object.assign(new Error('Invalid WebAuthn client data'), { status: 400 }); }
+  if (!clientData || typeof clientData.challenge !== 'string' || clientData.challenge.length === 0 || clientData.challenge.length > 512) {
+    throw Object.assign(new Error('Missing WebAuthn challenge'), { status: 400 });
+  }
+  return clientData.challenge;
+}
+
 function saveChallenge(kind, challenge) {
   store.saveChallenge(kind, challenge, Date.now() + CHALLENGE_TTL_MS);
 }
 
-function findChallenge(kind) {
-  const challenge = store.findChallenge(kind);
+function findChallenge(kind, clientChallenge) {
+  const challenge = store.findChallenge(kind, clientChallenge);
   if (!challenge) {
     throw Object.assign(new Error('Missing or expired challenge'), { status: 400 });
   }
@@ -104,7 +118,7 @@ async function route(req, res) {
 
   if (req.method === 'POST' && url.pathname === '/api/register/verify') {
     const response = await readJSON(req);
-    const expectedChallenge = findChallenge('registration');
+    const expectedChallenge = findChallenge('registration', extractClientChallenge(response));
     const verification = await verifyRegistrationResponse({
       response,
       expectedChallenge,
@@ -148,7 +162,7 @@ async function route(req, res) {
 
   if (req.method === 'POST' && url.pathname === '/api/auth/verify') {
     const response = await readJSON(req);
-    const expectedChallenge = findChallenge('authentication');
+    const expectedChallenge = findChallenge('authentication', extractClientChallenge(response));
     const credential = store.findCredential(response.id);
     if (!credential || credential.userId !== USER.id) {
       return send(res, 401, { error: 'Unknown credential' });
