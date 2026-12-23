@@ -2,7 +2,6 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes } from 'node:crypto';
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -61,13 +60,23 @@ function saveChallenge(kind, challenge) {
   challenges.set(kind, { challenge, expiresAt: Date.now() + CHALLENGE_TTL_MS });
 }
 
-function consumeChallenge(kind) {
+function findChallenge(kind) {
   const item = challenges.get(kind);
-  challenges.delete(kind);
   if (!item || item.expiresAt <= Date.now()) {
-    throw Object.assign(new Error('Missing, expired, or already-consumed challenge'), { status: 400 });
+    throw Object.assign(new Error('Missing or expired challenge'), { status: 400 });
   }
   return item.challenge;
+}
+
+// Called only after cryptographic verification. The synchronous compare-and-delete
+// is atomic within this single-process reference adapter: one concurrent request wins.
+function consumeVerifiedChallenge(kind, expectedChallenge) {
+  const item = challenges.get(kind);
+  if (!item || item.expiresAt <= Date.now() || item.challenge !== expectedChallenge) {
+    return false;
+  }
+  challenges.delete(kind);
+  return true;
 }
 
 async function route(req, res) {
@@ -105,7 +114,7 @@ async function route(req, res) {
 
   if (req.method === 'POST' && url.pathname === '/api/register/verify') {
     const response = await readJSON(req);
-    const expectedChallenge = consumeChallenge('registration');
+    const expectedChallenge = findChallenge('registration');
     const verification = await verifyRegistrationResponse({
       response,
       expectedChallenge,
@@ -115,6 +124,9 @@ async function route(req, res) {
     });
     if (!verification.verified || !verification.registrationInfo?.credential) {
       return send(res, 400, { error: 'Registration could not be verified' });
+    }
+    if (!consumeVerifiedChallenge('registration', expectedChallenge)) {
+      return send(res, 409, { error: 'Challenge expired, changed, or was already consumed' });
     }
     const credential = verification.registrationInfo.credential;
     credentials.set(credential.id, {
@@ -145,7 +157,7 @@ async function route(req, res) {
 
   if (req.method === 'POST' && url.pathname === '/api/auth/verify') {
     const response = await readJSON(req);
-    const expectedChallenge = consumeChallenge('authentication');
+    const expectedChallenge = findChallenge('authentication');
     const credential = credentials.get(response.id);
     if (!credential || credential.userId !== USER.id) {
       return send(res, 401, { error: 'Unknown credential' });
@@ -164,6 +176,9 @@ async function route(req, res) {
       requireUserVerification: true,
     });
     if (!verification.verified) return send(res, 401, { error: 'Authentication could not be verified' });
+    if (!consumeVerifiedChallenge('authentication', expectedChallenge)) {
+      return send(res, 409, { error: 'Challenge expired, changed, or was already consumed' });
+    }
     credential.counter = verification.authenticationInfo.newCounter;
     return send(res, 200, { authenticated: true });
   }
