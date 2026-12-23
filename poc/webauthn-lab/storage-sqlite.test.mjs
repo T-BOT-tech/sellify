@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createWebAuthnStore } from './storage-sqlite.mjs';
+import { assertWebAuthnStore, WEBAUTHN_STORAGE_METHODS } from './storage-contract.mjs';
 
 const directory = await mkdtemp(path.join(tmpdir(), 'sellify-webauthn-sqlite-'));
 const databasePath = path.join(directory, 'lab.sqlite');
@@ -19,7 +20,13 @@ const credential = {
 let first;
 let second;
 try {
-  first = createWebAuthnStore(databasePath);
+  first = assertWebAuthnStore(createWebAuthnStore(databasePath));
+  assert.equal(WEBAUTHN_STORAGE_METHODS.length, 7);
+  assert.throws(
+    () => assertWebAuthnStore({ saveChallenge() {} }),
+    /missing methods/,
+    'incomplete adapters must fail at the composition boundary',
+  );
   first.saveChallenge('registration', 'registration-challenge', Date.now() + 60_000);
   first.close();
   first = null;
