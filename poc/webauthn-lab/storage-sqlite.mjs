@@ -89,7 +89,7 @@ export function createWebAuthnStore(databasePath) {
     completeAuthentication(kind, expectedChallenge, credentialId, userId, previousCounter, nextCounter, now = Date.now()) {
       return transaction(() => {
         if (consume.run(kind, expectedChallenge, now).changes !== 1) return false;
-        const updated = db.prepare('UPDATE webauthn_credentials SET counter = ? WHERE credential_id = ? AND user_id = ? AND counter = ?')
+        const updated = db.prepare('UPDATE webauthn_credentials SET counter = ? WHERE credential_id = ? AND user_id = ? AND counter = ? AND revoked_at IS NULL')
           .run(nextCounter, credentialId, userId, previousCounter);
         return updated.changes === 1;
       });
