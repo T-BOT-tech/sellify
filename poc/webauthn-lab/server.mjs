@@ -202,7 +202,7 @@ async function route(req, res) {
     if (!completed) {
       return send(res, 409, { error: 'Challenge expired, changed, or credential state was updated concurrently' });
     }
-    return send(res, 200, { authenticated: true });
+    return send(res, 200, { verified: true, sessionCreated: false });
   }
 
   return send(res, 404, { error: 'Not found' });
