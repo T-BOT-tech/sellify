@@ -57,12 +57,26 @@ async function readJSON(req) {
   }
 }
 
+function extractClientChallenge(response) {
+  const encoded = response?.response?.clientDataJSON;
+  if (typeof encoded !== 'string' || encoded.length === 0 || encoded.length > 32_768 || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
+    throw Object.assign(new Error('Missing or malformed WebAuthn client data'), { status: 400 });
+  }
+  let clientData;
+  try { clientData = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')); }
+  catch { throw Object.assign(new Error('Invalid WebAuthn client data'), { status: 400 }); }
+  if (!clientData || typeof clientData.challenge !== 'string' || clientData.challenge.length === 0 || clientData.challenge.length > 512) {
+    throw Object.assign(new Error('Missing WebAuthn challenge'), { status: 400 });
+  }
+  return clientData.challenge;
+}
+
 function saveChallenge(kind, challenge) {
   store.saveChallenge(kind, challenge, Date.now() + CHALLENGE_TTL_MS);
 }
 
-function findChallenge(kind) {
-  const challenge = store.findChallenge(kind);
+function findChallenge(kind, clientChallenge) {
+  const challenge = store.findChallenge(kind, clientChallenge);
   if (!challenge) {
     throw Object.assign(new Error('Missing or expired challenge'), { status: 400 });
   }
@@ -104,14 +118,19 @@ async function route(req, res) {
 
   if (req.method === 'POST' && url.pathname === '/api/register/verify') {
     const response = await readJSON(req);
-    const expectedChallenge = findChallenge('registration');
-    const verification = await verifyRegistrationResponse({
-      response,
-      expectedChallenge,
-      expectedOrigin: ORIGIN,
-      expectedRPID: RP_ID,
-      requireUserVerification: true,
-    });
+    const expectedChallenge = findChallenge('registration', extractClientChallenge(response));
+    let verification;
+    try {
+      verification = await verifyRegistrationResponse({
+        response,
+        expectedChallenge,
+        expectedOrigin: ORIGIN,
+        expectedRPID: RP_ID,
+        requireUserVerification: true,
+      });
+    } catch {
+      return send(res, 400, { error: 'Registration could not be verified' });
+    }
     if (!verification.verified || !verification.registrationInfo?.credential) {
       return send(res, 400, { error: 'Registration could not be verified' });
     }
@@ -148,24 +167,29 @@ async function route(req, res) {
 
   if (req.method === 'POST' && url.pathname === '/api/auth/verify') {
     const response = await readJSON(req);
-    const expectedChallenge = findChallenge('authentication');
+    const expectedChallenge = findChallenge('authentication', extractClientChallenge(response));
     const credential = store.findCredential(response.id);
     if (!credential || credential.userId !== USER.id) {
       return send(res, 401, { error: 'Unknown credential' });
     }
-    const verification = await verifyAuthenticationResponse({
-      response,
-      expectedChallenge,
-      expectedOrigin: ORIGIN,
-      expectedRPID: RP_ID,
-      credential: {
-        id: credential.id,
-        publicKey: credential.publicKey,
-        counter: credential.counter,
-        transports: credential.transports,
-      },
-      requireUserVerification: true,
-    });
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response,
+        expectedChallenge,
+        expectedOrigin: ORIGIN,
+        expectedRPID: RP_ID,
+        credential: {
+          id: credential.id,
+          publicKey: credential.publicKey,
+          counter: credential.counter,
+          transports: credential.transports,
+        },
+        requireUserVerification: true,
+      });
+    } catch {
+      return send(res, 401, { error: 'Authentication could not be verified' });
+    }
     if (!verification.verified) return send(res, 401, { error: 'Authentication could not be verified' });
     const completed = store.completeAuthentication(
       'authentication',
@@ -178,7 +202,7 @@ async function route(req, res) {
     if (!completed) {
       return send(res, 409, { error: 'Challenge expired, changed, or credential state was updated concurrently' });
     }
-    return send(res, 200, { authenticated: true });
+    return send(res, 200, { verified: true, sessionCreated: false });
   }
 
   return send(res, 404, { error: 'Not found' });
@@ -188,8 +212,8 @@ const server = createServer(async (req, res) => {
   try {
     await route(req, res);
   } catch (error) {
-    const status = Number.isInteger(error.status) ? error.status : Number.isInteger(error.statusCode) ? error.statusCode : 400;
-    send(res, status, { error: error.message || 'POC request failed' });
+    const status = Number.isInteger(error.status) ? error.status : Number.isInteger(error.statusCode) ? error.statusCode : 500;
+    send(res, status, { error: status >= 500 ? 'Internal server error' : (error.message || 'POC request failed') });
   }
 });
 
