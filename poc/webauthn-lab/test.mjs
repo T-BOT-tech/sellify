@@ -93,6 +93,11 @@ try {
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
-  server.kill('SIGTERM');
+  if (server.exitCode === null) {
+    await new Promise(resolve => {
+      server.once('exit', resolve);
+      server.kill('SIGTERM');
+    });
+  }
   await rm(dataDirectory, { recursive: true, force: true });
 }
