@@ -71,7 +71,7 @@ try {
   // A credential uniqueness failure must roll back the preceding challenge deletion.
   first.saveChallenge('registration', 'duplicate-registration-challenge', Date.now() + 60_000);
   assert.throws(
-    () => first.completeRegistration('duplicate-registration', 'duplicate-registration-challenge', credential),
+    () => first.completeRegistration('registration', 'duplicate-registration-challenge', credential),
     /UNIQUE constraint failed/,
     'a duplicate credential must be rejected by the database',
   );
