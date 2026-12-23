@@ -38,6 +38,8 @@ async function waitForServer() {
 let browser;
 try {
   await waitForServer();
+  const malformed = await fetch('http://localhost:4173/api/register/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) });
+  assert.equal(malformed.status, 400, 'malformed client data must be rejected before challenge lookup');
   browser = await chromium.launch({ headless: true });
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -86,6 +88,7 @@ try {
 
   console.log('PASS: virtual-authenticator registration and authentication');
   console.log('PASS: same-origin security headers and no-store responses');
+  console.log('PASS: malformed WebAuthn client data rejected');
   console.log('PASS: consumed registration challenge replay rejected');
 } catch (error) {
   console.error(error);
