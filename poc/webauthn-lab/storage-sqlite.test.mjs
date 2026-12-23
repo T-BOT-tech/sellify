@@ -125,6 +125,18 @@ try {
     'expired challenges must not be accepted',
   );
 
+  // Synced authenticators may legitimately report a zero signature counter.
+  const zeroCounterCredential = { ...credential, id: 'syncable-credential-zero', counter: 0 };
+  first.saveChallenge('registration', 'zero-counter-registration', Date.now() + 60_000);
+  assert.equal(first.completeRegistration('registration', 'zero-counter-registration', zeroCounterCredential), true);
+  first.saveChallenge('authentication', 'zero-counter-authentication', Date.now() + 60_000);
+  assert.equal(
+    first.completeAuthentication('authentication', 'zero-counter-authentication', zeroCounterCredential.id, credential.userId, 0, 0),
+    true,
+    'a legitimate zero-to-zero authenticator counter must remain valid',
+  );
+  assert.equal(second.findCredential(zeroCounterCredential.id).counter, 0);
+
   const legacyPath = path.join(directory, 'legacy.sqlite');
   const legacy = new DatabaseSync(legacyPath);
   legacy.exec(`CREATE TABLE webauthn_challenges (kind TEXT PRIMARY KEY, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL); CREATE TABLE webauthn_credentials (credential_id TEXT PRIMARY KEY, public_key BLOB NOT NULL, counter INTEGER NOT NULL CHECK (counter >= 0), transports_json TEXT NOT NULL, user_id TEXT NOT NULL, device_type TEXT, backed_up INTEGER NOT NULL DEFAULT 0 CHECK (backed_up IN (0, 1))); CREATE INDEX webauthn_credentials_user_id ON webauthn_credentials(user_id); INSERT INTO webauthn_challenges VALUES ('registration', 'legacy-live-challenge', 1999999999999); PRAGMA user_version = 1;`);
@@ -143,6 +155,7 @@ try {
   console.log('PASS: conditional challenge consumption across independent connections');
   console.log('PASS: failed operations roll back without burning challenges');
   console.log('PASS: authentication counter update is atomic with challenge consumption');
+  console.log('PASS: zero-counter synced authenticator remains supported');
   console.log('PASS: expired challenge rejection');
 } finally {
   first?.close();
