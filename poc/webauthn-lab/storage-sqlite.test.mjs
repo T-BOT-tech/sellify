@@ -113,6 +113,9 @@ try {
 
   first.saveChallenge('expired', 'expired-challenge', Date.now() - 1);
   assert.equal(first.findChallenge('expired', 'expired-challenge'), null);
+  first.saveChallenge('expired', 'fresh-challenge', Date.now() + 60_000);
+  assert.equal(first.findChallenge('expired', 'expired-challenge'), null, 'expired rows must be pruned during challenge issuance');
+  assert.equal(first.findChallenge('expired', 'fresh-challenge'), 'fresh-challenge');
   assert.equal(
     first.completeRegistration('expired', 'expired-challenge', {
       ...credential,
