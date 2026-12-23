@@ -154,6 +154,14 @@ try {
   assert.equal(first.listCredentials(credential.userId).some(item => item.id === credential.id), false, 'revoked credentials must be excluded from active credential lists');
   assert.equal(first.findCredential('synthetic-credential-002')?.id, 'synthetic-credential-002', 'revoking one credential must not affect another device');
 
+  // A credential read before revocation must not complete authentication afterwards.
+  const staleCredentialRead = first.findCredential('synthetic-credential-002');
+  first.saveChallenge('authentication', 'revoked-during-authentication', Date.now() + 60_000);
+  assert.equal(first.revokeCredential('synthetic-credential-002', credential.userId), true);
+  assert.equal(first.completeAuthentication('authentication', 'revoked-during-authentication', staleCredentialRead.id, credential.userId, staleCredentialRead.counter, staleCredentialRead.counter + 1), false, 'a concurrent revocation must win over a stale authentication read');
+  assert.equal(first.findChallenge('authentication', 'revoked-during-authentication'), 'revoked-during-authentication', 'failed authentication must roll back challenge consumption');
+  assert.equal(first.findCredential('synthetic-credential-002'), null);
+
   const legacyPath = path.join(directory, 'legacy.sqlite');
   const legacy = new DatabaseSync(legacyPath);
   legacy.exec(`CREATE TABLE webauthn_challenges (kind TEXT PRIMARY KEY, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL); CREATE TABLE webauthn_credentials (credential_id TEXT PRIMARY KEY, public_key BLOB NOT NULL, counter INTEGER NOT NULL CHECK (counter >= 0), transports_json TEXT NOT NULL, user_id TEXT NOT NULL, device_type TEXT, backed_up INTEGER NOT NULL DEFAULT 0 CHECK (backed_up IN (0, 1))); CREATE INDEX webauthn_credentials_user_id ON webauthn_credentials(user_id); INSERT INTO webauthn_challenges VALUES ('registration', 'legacy-live-challenge', 1999999999999); PRAGMA user_version = 1;`);
@@ -175,6 +183,7 @@ try {
   console.log('PASS: authentication counter update is atomic with challenge consumption');
   console.log('PASS: zero-counter synced authenticator remains supported');
   console.log('PASS: owner-scoped credential revocation and active-credential filtering');
+  console.log('PASS: concurrent revocation prevents stale authentication completion');
   console.log('PASS: expired challenge rejection');
 } finally {
   first?.close();
