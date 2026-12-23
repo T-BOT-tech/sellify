@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createWebAuthnStore } from './storage-sqlite.mjs';
@@ -34,6 +34,8 @@ try {
   // Reopening proves challenge state is persisted rather than process memory.
   first = createWebAuthnStore(databasePath);
   second = createWebAuthnStore(databasePath);
+  const databaseMode = (await stat(databasePath)).mode & 0o777;
+  assert.equal(databaseMode, 0o600, 'the SQLite file must not be readable by group or other users');
   assert.equal(first.findChallenge('registration'), 'registration-challenge');
 
   assert.equal(
@@ -114,6 +116,7 @@ try {
     'expired challenges must not be accepted',
   );
 
+  console.log('PASS: SQLite database file permissions are restricted to owner read/write');
   console.log('PASS: SQLite challenge and credential persistence across reopen');
   console.log('PASS: conditional challenge consumption across independent connections');
   console.log('PASS: failed operations roll back without burning challenges');
