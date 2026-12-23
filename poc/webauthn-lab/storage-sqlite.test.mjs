@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createWebAuthnStore } from './storage-sqlite.mjs';
+import { assertWebAuthnStore, WEBAUTHN_STORAGE_METHODS } from './storage-contract.mjs';
+
+const directory = await mkdtemp(path.join(tmpdir(), 'sellify-webauthn-sqlite-'));
+const databasePath = path.join(directory, 'lab.sqlite');
+const credential = {
+  id: 'synthetic-credential-001',
+  publicKey: Buffer.from('synthetic-public-key'),
+  counter: 4,
+  transports: ['internal'],
+  userId: 'synthetic-user-001',
+  deviceType: 'multiDevice',
+  backedUp: true,
+};
+
+let first;
+let second;
+try {
+  first = assertWebAuthnStore(createWebAuthnStore(databasePath));
+  assert.equal(WEBAUTHN_STORAGE_METHODS.length, 7);
+  assert.throws(
+    () => assertWebAuthnStore({ saveChallenge() {} }),
+    /missing methods/,
+    'incomplete adapters must fail at the composition boundary',
+  );
+  first.saveChallenge('registration', 'registration-challenge', Date.now() + 60_000);
+  first.close();
+  first = null;
+
+  // Reopening proves challenge state is persisted rather than process memory.
+  first = createWebAuthnStore(databasePath);
+  second = createWebAuthnStore(databasePath);
+  const databaseMode = (await stat(databasePath)).mode & 0o777;
+  assert.equal(databaseMode, 0o600, 'the SQLite file must not be readable by group or other users');
+  assert.equal(first.findChallenge('registration'), 'registration-challenge');
+
+  assert.equal(
+    first.completeRegistration('registration', 'wrong-challenge', credential),
+    false,
+    'a mismatched challenge must not be consumed',
+  );
+  assert.equal(first.findChallenge('registration'), 'registration-challenge');
+
+  assert.equal(
+    first.completeRegistration('registration', 'registration-challenge', credential),
+    true,
+    'the verified registration must atomically consume and persist',
+  );
+  assert.equal(
+    second.completeRegistration('registration', 'registration-challenge', credential),
+    false,
+    'a second connection must not consume the same challenge twice',
+  );
+
+  const stored = second.findCredential(credential.id);
+  assert.equal(stored.userId, credential.userId);
+  assert.equal(stored.counter, 4);
+  assert.deepEqual(stored.transports, ['internal']);
+  assert.deepEqual(stored.publicKey, credential.publicKey);
+
+  // A credential uniqueness failure must roll back the preceding challenge deletion.
+  first.saveChallenge('duplicate-registration', 'duplicate-registration-challenge', Date.now() + 60_000);
+  assert.throws(
+    () => first.completeRegistration('duplicate-registration', 'duplicate-registration-challenge', credential),
+    /UNIQUE constraint failed/,
+    'a duplicate credential must be rejected by the database',
+  );
+  assert.equal(
+    first.findChallenge('duplicate-registration'),
+    'duplicate-registration-challenge',
+    'a failed credential insert must leave its challenge usable',
+  );
+
+  first.saveChallenge('authentication', 'authentication-challenge', Date.now() + 60_000);
+  assert.equal(
+    second.completeAuthentication(
+      'authentication',
+      'authentication-challenge',
+      credential.id,
+      credential.userId,
+      999,
+      5,
+    ),
+    false,
+    'a stale credential counter must not consume the challenge',
+  );
+  assert.equal(second.findChallenge('authentication'), 'authentication-challenge');
+
+  assert.equal(
+    first.completeAuthentication(
+      'authentication',
+      'authentication-challenge',
+      credential.id,
+      credential.userId,
+      4,
+      5,
+    ),
+    true,
+    'the valid challenge and credential counter must commit together',
+  );
+  assert.equal(second.findChallenge('authentication'), null);
+  assert.equal(second.findCredential(credential.id).counter, 5);
+
+  first.saveChallenge('expired', 'expired-challenge', Date.now() - 1);
+  assert.equal(first.findChallenge('expired'), null);
+  assert.equal(
+    first.completeRegistration('expired', 'expired-challenge', {
+      ...credential,
+      id: 'expired-credential',
+    }),
+    false,
+    'expired challenges must not be accepted',
+  );
+
+  console.log('PASS: SQLite database file permissions are restricted to owner read/write');
+  console.log('PASS: SQLite challenge and credential persistence across reopen');
+  console.log('PASS: conditional challenge consumption across independent connections');
+  console.log('PASS: failed operations roll back without burning challenges');
+  console.log('PASS: authentication counter update is atomic with challenge consumption');
+  console.log('PASS: expired challenge rejection');
+} finally {
+  first?.close();
+  second?.close();
+  await rm(directory, { recursive: true, force: true });
+}

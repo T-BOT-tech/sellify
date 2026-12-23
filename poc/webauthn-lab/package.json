@@ -5,7 +5,7 @@
   "description": "Isolated, non-production WebAuthn POC. Not imported by Sellify runtime.",
   "scripts": {
     "build:client": "node build-client.mjs",
-    "test": "npm run build:client && node test.mjs"
+    "test": "node storage-sqlite.test.mjs && npm run build:client && node test.mjs"
   },
   "dependencies": {
     "@simplewebauthn/browser": "14.2.0",

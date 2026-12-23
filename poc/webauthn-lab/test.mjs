@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright';
 
 const origin = 'http://localhost:4173';
+const dataDirectory = await mkdtemp(path.join(tmpdir(), 'sellify-webauthn-browser-'));
 const server = spawn(process.execPath, ['server.mjs'], {
   cwd: new URL('.', import.meta.url),
-  env: { ...process.env, WEBAUTHN_POC: '1', NODE_ENV: 'test' },
+  env: {
+    ...process.env,
+    WEBAUTHN_POC: '1',
+    NODE_ENV: 'test',
+    WEBAUTHN_DB_PATH: path.join(dataDirectory, 'lab.sqlite'),
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 
@@ -84,5 +93,11 @@ try {
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
-  server.kill('SIGTERM');
+  if (server.exitCode === null) {
+    await new Promise(resolve => {
+      server.once('exit', resolve);
+      server.kill('SIGTERM');
+    });
+  }
+  await rm(dataDirectory, { recursive: true, force: true });
 }
