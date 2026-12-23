@@ -38,6 +38,15 @@ try {
   second = createWebAuthnStore(databasePath);
   const databaseMode = (await stat(databasePath)).mode & 0o777;
   assert.equal(databaseMode, 0o600, 'the SQLite file must not be readable by group or other users');
+  assert.equal((await stat(directory)).mode & 0o077, 0, 'the database directory must be private');
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecarPath = databasePath + suffix;
+    const sidecarMode = (await stat(sidecarPath)).mode & 0o777;
+    assert.equal(sidecarMode, 0o600, 'SQLite ' + suffix + ' sidecar must be owner-only');
+  }
+  const unsafeDirectory = path.join(directory, 'unsafe');
+  await import('node:fs/promises').then(({ mkdir, chmod }) => mkdir(unsafeDirectory).then(() => chmod(unsafeDirectory, 0o755)));
+  assert.throws(() => createWebAuthnStore(path.join(unsafeDirectory, 'unsafe.sqlite')), /directory must be private/);
   assert.equal(first.findChallenge('registration', 'registration-challenge-A'), 'registration-challenge-A');
   assert.equal(first.findChallenge('registration', 'registration-challenge-B'), 'registration-challenge-B');
 
@@ -148,7 +157,8 @@ try {
   assert.equal(migrated.findChallenge('registration', 'parallel-after-migration'), 'parallel-after-migration');
   migrated.close();
 
-  console.log('PASS: SQLite database file permissions are restricted to owner read/write');
+  console.log('PASS: SQLite database, WAL and SHM permissions are owner-only');
+  console.log('PASS: insecure database directories are rejected');
   console.log('PASS: SQLite challenge and credential persistence across reopen');
   console.log('PASS: parallel challenges survive independently');
   console.log('PASS: v1-to-v2 migration preserves active challenges');
