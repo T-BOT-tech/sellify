@@ -15,7 +15,7 @@ if (process.env.WEBAUTHN_POC !== '1' || process.env.NODE_ENV === 'production') {
 }
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
-const HOST = '127.0.0.1';
+const HOST = 'localhost';
 const PORT = 4173;
 const RP_ID = 'localhost';
 const RP_NAME = 'Sellify isolated POC';
