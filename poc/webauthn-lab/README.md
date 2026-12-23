@@ -18,10 +18,10 @@ From this directory, using Node 24:
 
 ```sh
 npm install
-WEBAUTHN_DB_PATH="$(mktemp -u)/sellify-webauthn-lab.sqlite" WEBAUTHN_POC=1 NODE_ENV=test node server.mjs
+npm test
 ```
 
-The automated test command first exercises the SQLite storage contract, then builds the browser bundle, launches the local-only server against a temporary SQLite file, launches Chromium with a virtual internal authenticator, and tests registration, authentication, response headers, and one-time challenge replay rejection. The server requires an explicit `WEBAUTHN_DB_PATH` and remains localhost-only in this POC.
+The automated test command first exercises the SQLite storage contract, then builds the browser bundle, launches the local-only server against a temporary SQLite file, launches Chromium with a virtual internal authenticator, and tests registration, authentication, response headers, and one-time challenge replay rejection. The server requires an explicit `WEBAUTHN_DB_PATH` and remains localhost-only in this POC. For a manual server start, set `WEBAUTHN_DB_PATH` to a durable file path and set `WEBAUTHN_POC=1` and `NODE_ENV=test` before running `node server.mjs`.
 
 ## What this proves
 
