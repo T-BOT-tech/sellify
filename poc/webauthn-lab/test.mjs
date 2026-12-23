@@ -72,8 +72,17 @@ try {
   await page.getByRole('button', { name: 'Register passkey' }).click();
   await page.locator('#status').filter({ hasText: 'Passkey registered successfully' }).waitFor({ timeout: 15_000 });
 
-  await page.getByRole('button', { name: 'Sign in with passkey' }).click();
-  await page.locator('#status').filter({ hasText: 'Passkey authentication verified successfully' }).waitFor({ timeout: 15_000 });
+  let authenticationResponseHeaders;
+  page.on('response', async response => {
+    if (new URL(response.url()).pathname === '/api/auth/verify') {
+      authenticationResponseHeaders = await response.allHeaders();
+    }
+  });
+  await page.getByRole('button', { name: 'Verify passkey' }).click();
+  await page.locator('#status').filter({ hasText: 'No Sellify session or access was created' }).waitFor({ timeout: 15_000 });
+  const authenticationResult = await page.evaluate(() => window.__lastAuthenticationResult);
+  assert.deepEqual(authenticationResult, { verified: true, sessionCreated: false });
+  assert.equal(authenticationResponseHeaders?.['set-cookie'], undefined, 'the POC must not create an application session cookie');
 
   const replay = await page.evaluate(async () => {
     const response = await fetch('/api/register/verify', {
@@ -86,7 +95,8 @@ try {
   assert.equal(replay.status, 400, 'A consumed registration challenge must not be replayable');
   assert.match(replay.body.error, /already-consumed|expired|Missing/);
 
-  console.log('PASS: virtual-authenticator registration and authentication');
+  console.log('PASS: virtual-authenticator registration and authentication proof');
+  console.log('PASS: authentication proof does not create a Sellify session or cookie');
   console.log('PASS: same-origin security headers and no-store responses');
   console.log('PASS: malformed WebAuthn client data rejected');
   console.log('PASS: consumed registration challenge replay rejected');
