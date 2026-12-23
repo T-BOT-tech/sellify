@@ -22,7 +22,7 @@ let first;
 let second;
 try {
   first = assertWebAuthnStore(createWebAuthnStore(databasePath));
-  assert.equal(WEBAUTHN_STORAGE_METHODS.length, 7);
+  assert.equal(WEBAUTHN_STORAGE_METHODS.length, 8);
   assert.throws(
     () => assertWebAuthnStore({ saveChallenge() {} }),
     /missing methods/,
@@ -146,6 +146,14 @@ try {
   );
   assert.equal(second.findCredential(zeroCounterCredential.id).counter, 0);
 
+  // Revocation is owner-scoped, idempotent, and leaves other credentials intact.
+  assert.equal(first.revokeCredential(credential.id, 'another-user'), false, 'a different user must not revoke the credential');
+  assert.equal(first.revokeCredential(credential.id, credential.userId, 123456789), true, 'the owning user scope can revoke a credential');
+  assert.equal(first.findCredential(credential.id), null, 'revoked credentials must no longer be returned for authentication');
+  assert.equal(first.revokeCredential(credential.id, credential.userId), false, 'revocation is one-way and idempotent');
+  assert.equal(first.listCredentials(credential.userId).some(item => item.id === credential.id), false, 'revoked credentials must be excluded from active credential lists');
+  assert.equal(first.findCredential('synthetic-credential-002')?.id, 'synthetic-credential-002', 'revoking one credential must not affect another device');
+
   const legacyPath = path.join(directory, 'legacy.sqlite');
   const legacy = new DatabaseSync(legacyPath);
   legacy.exec(`CREATE TABLE webauthn_challenges (kind TEXT PRIMARY KEY, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL); CREATE TABLE webauthn_credentials (credential_id TEXT PRIMARY KEY, public_key BLOB NOT NULL, counter INTEGER NOT NULL CHECK (counter >= 0), transports_json TEXT NOT NULL, user_id TEXT NOT NULL, device_type TEXT, backed_up INTEGER NOT NULL DEFAULT 0 CHECK (backed_up IN (0, 1))); CREATE INDEX webauthn_credentials_user_id ON webauthn_credentials(user_id); INSERT INTO webauthn_challenges VALUES ('registration', 'legacy-live-challenge', 1999999999999); PRAGMA user_version = 1;`);
@@ -166,6 +174,7 @@ try {
   console.log('PASS: failed operations roll back without burning challenges');
   console.log('PASS: authentication counter update is atomic with challenge consumption');
   console.log('PASS: zero-counter synced authenticator remains supported');
+  console.log('PASS: owner-scoped credential revocation and active-credential filtering');
   console.log('PASS: expired challenge rejection');
 } finally {
   first?.close();
