@@ -5,6 +5,7 @@ const REQUIRED_METHODS = Object.freeze([
   'findCredential',
   'completeRegistration',
   'completeAuthentication',
+  'revokeCredential',
   'close',
 ]);
 
