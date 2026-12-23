@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createWebAuthnStore } from './storage-sqlite.mjs';
 import { assertWebAuthnStore, WEBAUTHN_STORAGE_METHODS } from './storage-contract.mjs';
 
@@ -27,7 +28,8 @@ try {
     /missing methods/,
     'incomplete adapters must fail at the composition boundary',
   );
-  first.saveChallenge('registration', 'registration-challenge', Date.now() + 60_000);
+  first.saveChallenge('registration', 'registration-challenge-A', Date.now() + 60_000);
+  first.saveChallenge('registration', 'registration-challenge-B', Date.now() + 60_000);
   first.close();
   first = null;
 
@@ -36,25 +38,29 @@ try {
   second = createWebAuthnStore(databasePath);
   const databaseMode = (await stat(databasePath)).mode & 0o777;
   assert.equal(databaseMode, 0o600, 'the SQLite file must not be readable by group or other users');
-  assert.equal(first.findChallenge('registration'), 'registration-challenge');
+  assert.equal(first.findChallenge('registration', 'registration-challenge-A'), 'registration-challenge-A');
+  assert.equal(first.findChallenge('registration', 'registration-challenge-B'), 'registration-challenge-B');
 
   assert.equal(
     first.completeRegistration('registration', 'wrong-challenge', credential),
     false,
     'a mismatched challenge must not be consumed',
   );
-  assert.equal(first.findChallenge('registration'), 'registration-challenge');
+  assert.equal(first.findChallenge('registration', 'registration-challenge-A'), 'registration-challenge-A');
 
   assert.equal(
-    first.completeRegistration('registration', 'registration-challenge', credential),
+    first.completeRegistration('registration', 'registration-challenge-A', credential),
     true,
     'the verified registration must atomically consume and persist',
   );
   assert.equal(
-    second.completeRegistration('registration', 'registration-challenge', credential),
+    second.completeRegistration('registration', 'registration-challenge-A', credential),
     false,
     'a second connection must not consume the same challenge twice',
   );
+
+  assert.equal(second.findChallenge('registration', 'registration-challenge-B'), 'registration-challenge-B');
+  assert.equal(first.completeRegistration('registration', 'registration-challenge-B', { ...credential, id: 'synthetic-credential-002' }), true);
 
   const stored = second.findCredential(credential.id);
   assert.equal(stored.userId, credential.userId);
@@ -70,7 +76,7 @@ try {
     'a duplicate credential must be rejected by the database',
   );
   assert.equal(
-    first.findChallenge('duplicate-registration'),
+    first.findChallenge('registration', 'duplicate-registration-challenge'),
     'duplicate-registration-challenge',
     'a failed credential insert must leave its challenge usable',
   );
@@ -88,7 +94,7 @@ try {
     false,
     'a stale credential counter must not consume the challenge',
   );
-  assert.equal(second.findChallenge('authentication'), 'authentication-challenge');
+  assert.equal(second.findChallenge('authentication', 'authentication-challenge'), 'authentication-challenge');
 
   assert.equal(
     first.completeAuthentication(
@@ -106,7 +112,7 @@ try {
   assert.equal(second.findCredential(credential.id).counter, 5);
 
   first.saveChallenge('expired', 'expired-challenge', Date.now() - 1);
-  assert.equal(first.findChallenge('expired'), null);
+  assert.equal(first.findChallenge('expired', 'expired-challenge'), null);
   assert.equal(
     first.completeRegistration('expired', 'expired-challenge', {
       ...credential,
@@ -116,8 +122,21 @@ try {
     'expired challenges must not be accepted',
   );
 
+  const legacyPath = path.join(directory, 'legacy.sqlite');
+  const legacy = new DatabaseSync(legacyPath);
+  legacy.exec(`CREATE TABLE webauthn_challenges (kind TEXT PRIMARY KEY, challenge TEXT NOT NULL, expires_at INTEGER NOT NULL); CREATE TABLE webauthn_credentials (credential_id TEXT PRIMARY KEY, public_key BLOB NOT NULL, counter INTEGER NOT NULL CHECK (counter >= 0), transports_json TEXT NOT NULL, user_id TEXT NOT NULL, device_type TEXT, backed_up INTEGER NOT NULL DEFAULT 0 CHECK (backed_up IN (0, 1))); CREATE INDEX webauthn_credentials_user_id ON webauthn_credentials(user_id); INSERT INTO webauthn_challenges VALUES ('registration', 'legacy-live-challenge', 1999999999999); PRAGMA user_version = 1;`);
+  legacy.close();
+  const migrated = createWebAuthnStore(legacyPath);
+  assert.equal(migrated.findChallenge('registration', 'legacy-live-challenge'), 'legacy-live-challenge');
+  migrated.saveChallenge('registration', 'parallel-after-migration', Date.now() + 60_000);
+  assert.equal(migrated.findChallenge('registration', 'legacy-live-challenge'), 'legacy-live-challenge');
+  assert.equal(migrated.findChallenge('registration', 'parallel-after-migration'), 'parallel-after-migration');
+  migrated.close();
+
   console.log('PASS: SQLite database file permissions are restricted to owner read/write');
   console.log('PASS: SQLite challenge and credential persistence across reopen');
+  console.log('PASS: parallel challenges survive independently');
+  console.log('PASS: v1-to-v2 migration preserves active challenges');
   console.log('PASS: conditional challenge consumption across independent connections');
   console.log('PASS: failed operations roll back without burning challenges');
   console.log('PASS: authentication counter update is atomic with challenge consumption');
