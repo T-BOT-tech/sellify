@@ -119,13 +119,18 @@ async function route(req, res) {
   if (req.method === 'POST' && url.pathname === '/api/register/verify') {
     const response = await readJSON(req);
     const expectedChallenge = findChallenge('registration', extractClientChallenge(response));
-    const verification = await verifyRegistrationResponse({
-      response,
-      expectedChallenge,
-      expectedOrigin: ORIGIN,
-      expectedRPID: RP_ID,
-      requireUserVerification: true,
-    });
+    let verification;
+    try {
+      verification = await verifyRegistrationResponse({
+        response,
+        expectedChallenge,
+        expectedOrigin: ORIGIN,
+        expectedRPID: RP_ID,
+        requireUserVerification: true,
+      });
+    } catch {
+      return send(res, 400, { error: 'Registration could not be verified' });
+    }
     if (!verification.verified || !verification.registrationInfo?.credential) {
       return send(res, 400, { error: 'Registration could not be verified' });
     }
@@ -167,19 +172,24 @@ async function route(req, res) {
     if (!credential || credential.userId !== USER.id) {
       return send(res, 401, { error: 'Unknown credential' });
     }
-    const verification = await verifyAuthenticationResponse({
-      response,
-      expectedChallenge,
-      expectedOrigin: ORIGIN,
-      expectedRPID: RP_ID,
-      credential: {
-        id: credential.id,
-        publicKey: credential.publicKey,
-        counter: credential.counter,
-        transports: credential.transports,
-      },
-      requireUserVerification: true,
-    });
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response,
+        expectedChallenge,
+        expectedOrigin: ORIGIN,
+        expectedRPID: RP_ID,
+        credential: {
+          id: credential.id,
+          publicKey: credential.publicKey,
+          counter: credential.counter,
+          transports: credential.transports,
+        },
+        requireUserVerification: true,
+      });
+    } catch {
+      return send(res, 401, { error: 'Authentication could not be verified' });
+    }
     if (!verification.verified) return send(res, 401, { error: 'Authentication could not be verified' });
     const completed = store.completeAuthentication(
       'authentication',
@@ -202,8 +212,8 @@ const server = createServer(async (req, res) => {
   try {
     await route(req, res);
   } catch (error) {
-    const status = Number.isInteger(error.status) ? error.status : Number.isInteger(error.statusCode) ? error.statusCode : 400;
-    send(res, status, { error: error.message || 'POC request failed' });
+    const status = Number.isInteger(error.status) ? error.status : Number.isInteger(error.statusCode) ? error.statusCode : 500;
+    send(res, status, { error: status >= 500 ? 'Internal server error' : (error.message || 'POC request failed') });
   }
 });
 
