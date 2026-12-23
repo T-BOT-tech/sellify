@@ -99,6 +99,10 @@ export function createWebAuthnStore(databasePath) {
     db.exec('BEGIN IMMEDIATE');
     try {
       const result = work();
+      if (result === false) {
+        db.exec('ROLLBACK');
+        return false;
+      }
       db.exec('COMMIT');
       return result;
     } catch (error) {
