@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebAuthnStore } from './storage-sqlite.mjs';
+import { assertWebAuthnStore } from './storage-contract.mjs';
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -26,7 +27,7 @@ const USER = Object.freeze({
   name: 'Synthetic Sellify POC User',
 });
 const CHALLENGE_TTL_MS = 120_000;
-const store = createWebAuthnStore(process.env.WEBAUTHN_DB_PATH);
+const store = assertWebAuthnStore(createWebAuthnStore(process.env.WEBAUTHN_DB_PATH));
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.writeHead(status, {
