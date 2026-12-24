@@ -76,6 +76,95 @@ export function addPublicSupplierToShortlist(draft, candidate, now = new Date().
   return { status: 'added', shortlist: [...shortlist, snapshot] };
 }
 
+
+function parseOptionalDecimal(value, { allowZero = false } = {}) {
+  const text = String(value ?? '').trim();
+  if (!text) return { valid: true, value: null };
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return { valid: false, value: null };
+  const number = Number(text);
+  if (!Number.isFinite(number) || (allowZero ? number < 0 : number <= 0)) return { valid: false, value: null };
+  return { valid: true, value: number };
+}
+function normalizeSupplierResponseFields(raw, now = new Date().toISOString()) {
+  const price = parseOptionalDecimal(raw?.priceAmount);
+  const minimum = parseOptionalDecimal(raw?.minimumOrderQuantity);
+  const lead = parseOptionalDecimal(raw?.leadTimeDays, { allowZero: true });
+  const validUntil = String(raw?.validUntil || '').trim();
+  const parsedValidUntil = validUntil ? new Date(validUntil + 'T00:00:00Z') : null;
+  const validDate = !validUntil || (/^\d{4}-\d{2}-\d{2}$/.test(validUntil) && !Number.isNaN(parsedValidUntil.getTime()) && parsedValidUntil.toISOString().slice(0, 10) === validUntil);
+  return {
+    id: String(raw?.id || uid()).slice(0, 80),
+    source: 'BUYER_RECORDED_EXTERNAL_REPLY',
+    responseSummary: String(raw?.responseSummary || '').trim().slice(0, 500),
+    priceAmount: price.valid ? price.value : null,
+    currency: /^[A-Z]{3}$/.test(String(raw?.currency || '').trim().toUpperCase()) ? String(raw.currency).trim().toUpperCase() : '',
+    priceUnit: String(raw?.priceUnit || '').trim().slice(0, 40),
+    quantityBasis: String(raw?.quantityBasis || '').trim().slice(0, 80),
+    minimumOrderQuantity: minimum.valid ? minimum.value : null,
+    minimumOrderUnit: String(raw?.minimumOrderUnit || '').trim().slice(0, 40),
+    leadTimeDays: lead.valid ? lead.value : null,
+    validUntil: validDate ? validUntil : '',
+    includedCosts: String(raw?.includedCosts || '').trim().slice(0, 240),
+    taxTreatment: String(raw?.taxTreatment || '').trim().slice(0, 120),
+    conditions: String(raw?.conditions || '').trim().slice(0, 600),
+    notes: String(raw?.notes || '').trim().slice(0, 600),
+    recordedAt: String(raw?.recordedAt || now).slice(0, 40),
+  };
+}
+function normalizeSupplierResponseRevision(raw) {
+  return {
+    ...normalizeSupplierResponseFields(raw),
+    supersededAt: String(raw?.supersededAt || '').slice(0, 40),
+    correctionNote: String(raw?.correctionNote || '').trim().slice(0, 240),
+  };
+}
+function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
+  return {
+    ...normalizeSupplierResponseFields(raw, now),
+    updatedAt: String(raw?.updatedAt || '').slice(0, 40),
+    lastCorrectionNote: String(raw?.lastCorrectionNote || '').trim().slice(0, 240),
+    revisionHistory: (Array.isArray(raw?.revisionHistory) ? raw.revisionHistory : [])
+      .slice(0, 10).map(normalizeSupplierResponseRevision).filter(item => item.responseSummary),
+  };
+}
+export function deriveLocalSupplierResponseComparison(draft) {
+  const shortlist = Array.isArray(draft?.shortlist) ? draft.shortlist.slice(0, MAX_SHORTLIST_SUPPLIERS) : [];
+  const entries = [];
+  for (const supplier of shortlist) {
+    const responses = normalizePrivateSupplierReview(supplier?.privateReview).supplierResponses;
+    for (const response of responses) {
+      const completeBasis = response.priceAmount != null && response.currency && response.priceUnit &&
+        response.quantityBasis && response.includedCosts && response.taxTreatment;
+      const basis = completeBasis ? JSON.stringify([
+        response.currency, response.priceUnit.toLowerCase(), response.quantityBasis.toLowerCase(),
+        response.includedCosts.toLowerCase(), response.taxTreatment.toLowerCase(),
+      ]) : null;
+      entries.push({ supplierFingerprint: supplier.fingerprint, supplierName: String(supplier?.profile?.displayName || 'Public supplier').slice(0, 160), response, basis });
+    }
+  }
+  const groups = new Map();
+  for (const entry of entries) {
+    if (!entry.basis) continue;
+    if (!groups.has(entry.basis)) groups.set(entry.basis, []);
+    groups.get(entry.basis).push(entry);
+  }
+  const comparable = new Set();
+  for (const group of groups.values()) if (group.length > 1) group.forEach(entry => comparable.add(entry));
+  return {
+    entries: entries.map(entry => ({
+      ...entry,
+      directlyComparable: comparable.has(entry),
+      comparisonCount: entry.basis && groups.has(entry.basis) ? groups.get(entry.basis).length : 1,
+    })),
+    groups: [...groups.entries()].filter(([, group]) => group.length > 1).map(([basis, group]) => ({
+      basis, currency: group[0].response.currency, priceUnit: group[0].response.priceUnit,
+      quantityBasis: group[0].response.quantityBasis, includedCosts: group[0].response.includedCosts,
+      taxTreatment: group[0].response.taxTreatment,
+      entries: group.map(entry => ({ supplierFingerprint: entry.supplierFingerprint, supplierName: entry.supplierName, amount: entry.response.priceAmount, recordedAt: entry.response.recordedAt })),
+    })),
+  };
+}
+
 function normalizePrivateSupplierReview(raw) {
   const allowed = new Set(['CONSIDERING', 'KEEP', 'NOT_SUITABLE']);
   const status = allowed.has(String(raw?.status || '')) ? String(raw.status) : 'CONSIDERING';
@@ -84,6 +173,7 @@ function normalizePrivateSupplierReview(raw) {
     note: String(raw?.note || '').trim().slice(0, 500),
     clarificationQuestions: [...new Set((Array.isArray(raw?.clarificationQuestions) ? raw.clarificationQuestions : [])
       .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))].slice(0, 8),
+    supplierResponses: (Array.isArray(raw?.supplierResponses) ? raw.supplierResponses : []).slice(0, 10).map(item => normalizeSupplierResponse(item)).filter(item => item.responseSummary),
     communicationLog: (Array.isArray(raw?.communicationLog) ? raw.communicationLog : []).slice(0, 20).map(item => ({
       kind: ['SENT_EXTERNALLY', 'REPLY_RECEIVED', 'FOLLOW_UP_NOTE'].includes(String(item?.kind || '')) ? String(item.kind) : 'FOLLOW_UP_NOTE',
       note: String(item?.note || '').trim().slice(0, 1000),
@@ -480,6 +570,166 @@ export function evaluatePublicSupplierFit(draft, candidate) {
   };
 }
 
+
+
+export function evaluateLocalSupplierResponseTerms(draft, response) {
+  const requested = parseRequirementQuantity(draft?.quantity);
+  const minimum = response?.minimumOrderQuantity;
+  const minimumUnit = String(response?.minimumOrderUnit || '').trim().toLowerCase();
+  let minimumOrderStatus = 'REQUIREMENT_QUANTITY_UNCLEAR';
+  let minimumOrderMessage = 'Enter a simple requested quantity and unit (for example, 200 kg) before comparing the recorded minimum.';
+  if (requested) {
+    if (minimum == null || !minimumUnit) {
+      minimumOrderStatus = 'MINIMUM_NOT_STATED';
+      minimumOrderMessage = 'Minimum order was not recorded; confirm it with the supplier.';
+    } else if (minimumUnit !== requested.unit) {
+      minimumOrderStatus = 'UNIT_DIFFERS';
+      minimumOrderMessage = 'Requested unit and recorded minimum unit differ; no conversion is applied.';
+    } else if (requested.quantity < Number(minimum)) {
+      minimumOrderStatus = 'BELOW_REPORTED_MINIMUM';
+      minimumOrderMessage = 'Buyer-entered quantity is below the manually recorded minimum; reconfirm before proceeding.';
+    } else {
+      minimumOrderStatus = 'AT_OR_ABOVE_REPORTED_MINIMUM';
+      minimumOrderMessage = 'Buyer-entered quantity is at or above the manually recorded minimum; this is not a supply or acceptance confirmation.';
+    }
+  }
+  const fields = [
+    ['Price amount', response?.priceAmount != null],
+    ['Currency', Boolean(response?.currency)],
+    ['Price unit', Boolean(response?.priceUnit)],
+    ['Quantity basis', Boolean(response?.quantityBasis)],
+    ['Minimum order quantity and unit', response?.minimumOrderQuantity != null && Boolean(response?.minimumOrderUnit)],
+    ['Lead time', response?.leadTimeDays != null],
+    ['Validity date', Boolean(response?.validUntil)],
+    ['Included costs', Boolean(response?.includedCosts)],
+    ['Tax treatment', Boolean(response?.taxTreatment)],
+    ['Conditions', Boolean(response?.conditions)],
+  ];
+  const recordedCount = fields.filter(([, present]) => present).length;
+  return {
+    minimumOrderStatus,
+    minimumOrderMessage,
+    recordedCount,
+    totalFields: fields.length,
+    missingFields: fields.filter(([, present]) => !present).map(([label]) => label),
+  };
+}
+
+
+export function buildLocalSupplierCommercialComparisonReport(draft) {
+  if (!draft || typeof draft !== 'object') return '';
+  const comparison = deriveLocalSupplierResponseComparison(draft);
+  const lines = [
+    '# Sellify — private supplier commercial comparison',
+    '',
+    '> BUYER-PRIVATE LOCAL REPORT — based on buyer-entered response notes saved on this device. Not supplier-authored or independently verified.',
+    '',
+    '## Requirement',
+    '',
+    '- Need: ' + String(draft.need || 'Not specified').replace(/\s+/g, ' ').trim(),
+    '- Quantity / scale: ' + String(draft.quantity || 'Not specified').replace(/\s+/g, ' ').trim(),
+    '- Location: ' + String(draft.location || 'Not specified').replace(/\s+/g, ' ').trim(),
+    '',
+    '## Directly comparable recorded price groups',
+    '',
+  ];
+  if (!comparison.groups.length) lines.push('No group contains at least two responses with a complete matching stated basis.');
+  comparison.groups.forEach((group, index) => {
+    lines.push('### Group ' + (index + 1) + ': ' + group.currency + ' / ' + group.priceUnit);
+    lines.push('');
+    lines.push('- Quantity basis: ' + group.quantityBasis);
+    lines.push('- Included costs (entered): ' + group.includedCosts);
+    lines.push('- Tax treatment (entered): ' + group.taxTreatment);
+    lines.push('- Entries:');
+    group.entries.forEach(entry => lines.push('  - ' + entry.supplierName + ': ' + group.currency + ' ' + entry.amount + ' (recorded ' + (entry.recordedAt || 'time not recorded') + ')'));
+    lines.push('');
+  });
+  lines.push('## Responses not directly comparable', '');
+  const notComparable = comparison.entries.filter(entry => !entry.directlyComparable);
+  if (!notComparable.length) lines.push('None.');
+  notComparable.forEach(entry => {
+    const response = entry.response;
+    const missing = [];
+    if (response.priceAmount == null) missing.push('price amount');
+    if (!response.currency) missing.push('currency');
+    if (!response.priceUnit) missing.push('price unit');
+    if (!response.quantityBasis) missing.push('quantity basis');
+    if (!response.includedCosts) missing.push('included-cost description');
+    if (!response.taxTreatment) missing.push('tax treatment');
+    lines.push('- ' + entry.supplierName + ' — ' + response.responseSummary);
+    lines.push('  - Recorded price: ' + (response.priceAmount == null ? 'not stated' : response.priceAmount + ' ' + (response.currency || 'currency unknown') + (response.priceUnit ? ' / ' + response.priceUnit : '')));
+    lines.push('  - Comparison gaps: ' + (missing.length ? missing.join(', ') : 'No matching second response with the same complete basis'));
+    lines.push('  - Correction versions preserved: ' + (response.revisionHistory?.length || 0));
+  });
+  lines.push('', '## All recorded response terms and correction history', '');
+  comparison.entries.forEach(entry => {
+    const response = entry.response;
+    lines.push('### ' + entry.supplierName + ' — ' + response.responseSummary);
+    lines.push('');
+    lines.push('- Price: ' + (response.priceAmount == null ? 'not stated' : response.priceAmount + ' ' + (response.currency || 'currency unknown') + (response.priceUnit ? ' / ' + response.priceUnit : '')));
+    lines.push('- Quantity basis: ' + (response.quantityBasis || 'not stated'));
+    lines.push('- Minimum order: ' + (response.minimumOrderQuantity == null ? 'not stated' : response.minimumOrderQuantity + ' ' + (response.minimumOrderUnit || 'unit not stated')));
+    lines.push('- Lead time: ' + (response.leadTimeDays == null ? 'not stated' : response.leadTimeDays + ' days'));
+    lines.push('- Validity date: ' + (response.validUntil || 'not stated'));
+    lines.push('- Included costs: ' + (response.includedCosts || 'not stated'));
+    lines.push('- Tax treatment: ' + (response.taxTreatment || 'not stated'));
+    lines.push('- Conditions: ' + (response.conditions || 'not stated'));
+    lines.push('- Private buyer notes: ' + (response.notes || 'none recorded'));
+    lines.push('- First recorded in Sellify: ' + (response.recordedAt || 'time not recorded'));
+    if (response.revisionHistory?.length) {
+      lines.push('- Preserved correction history:');
+      response.revisionHistory.forEach(revision => lines.push('  - ' + (revision.supersededAt || 'time not recorded') + ' — ' + revision.responseSummary +
+        (revision.priceAmount == null ? '' : ' — ' + revision.priceAmount + ' ' + (revision.currency || '') + (revision.priceUnit ? ' / ' + revision.priceUnit : '')) +
+        (revision.correctionNote ? ' — correction note: ' + revision.correctionNote : '')));
+    } else {
+      lines.push('- Preserved correction history: none');
+    }
+    lines.push('');
+  });
+  lines.push('', '## Interpretation limits', '');
+  lines.push('- Comparability is based only on exact entered currency, case-insensitive price unit, quantity basis, included-cost description and tax treatment.');
+  lines.push('- No currency conversion, unit conversion, tax calculation, transport normalization, landed-cost calculation or supplier ranking is performed.');
+  lines.push('- Validity, lead time, minimum quantity and conditions remain buyer-entered terms and are not verified.');
+  lines.push('- Correction history records prior buyer-entered versions; timestamps indicate when notes were recorded in Sellify, not when a supplier made a statement.');
+  lines.push('- This report is not a Commerce Quote, accepted offer, Order, Payment, Procurement award, inventory reservation, booking, fulfillment instruction or commitment.');
+  lines.push('- No supplier is contacted and no information is submitted or sent.');
+  return lines.join('\n');
+}
+
+function downloadLocalSupplierCommercialComparisonReport(draft) {
+  const content = buildLocalSupplierCommercialComparisonReport(draft);
+  if (!content || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
+  const slug = String(draft.need || 'requirement').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'requirement';
+  const anchor = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+  anchor.href = url;
+  anchor.download = 'sellify-private-commercial-comparison-' + slug + '.md';
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+function supplierResponseComparisonMarkup(draft) {
+  const comparison = deriveLocalSupplierResponseComparison(draft);
+  if (!comparison.entries.length) return '';
+  const groups = comparison.groups.map(group =>
+    '<li><strong>' + escapeHtml(group.currency + ' ' + group.priceUnit + ' · ' + group.quantityBasis) + '</strong>' +
+    '<small>Same entered basis only · costs: ' + escapeHtml(group.includedCosts) + ' · tax: ' + escapeHtml(group.taxTreatment) + '</small>' +
+    '<ul>' + group.entries.map(entry => '<li>' + escapeHtml(entry.supplierName) + ': <strong>' + escapeHtml(group.currency + ' ' + String(entry.amount)) + '</strong></li>').join('') + '</ul></li>'
+  ).join('');
+  return '<section class="market-requirement-response-comparison" aria-label="Supplier response comparison">' +
+    '<strong>Response comparison · buyer-entered records</strong>' +
+    (groups ? '<p>Only prices with the same currency, price unit, quantity basis, included-cost description and tax treatment are grouped below. Values are not normalized totals and are not independently verified.</p><ul>' + groups + '</ul>' :
+      '<p>No directly comparable price group yet. Add at least two responses with matching currency, price unit, quantity basis, included-cost description and tax treatment.</p>') +
+    '<small>Comparison is descriptive only. It does not rank supplier suitability, verify an offer, calculate landed cost, accept a Quote or create a commitment.</small>' +
+    '<button type="button" data-requirement-action="download-commercial-comparison" data-draft-id="' + escapeAttr(draft.id) + '">Download private commercial comparison</button>' +
+    '<small>The report stays on this device until you choose to share it. Review it carefully; it contains buyer-entered private notes and is not supplier-safe.</small>' +
+  '</section>';
+}
+
 function supplierShortlistMarkup(draft) {
   const shortlist = Array.isArray(draft?.shortlist) ? draft.shortlist : [];
   if (!shortlist.length) return '';
@@ -504,6 +754,7 @@ function supplierShortlistMarkup(draft) {
       '</div>' +
       '<ul class="market-requirement-decision-list">' + decisionRows + '</ul>' +
       '<small>Information gaps are based only on fields in saved public snapshots. They are prompts for buyer follow-up, not proof that a supplier lacks the capability.</small>' +
+      supplierResponseComparisonMarkup(draft) +
     '</section>' +
     '<div class="market-requirement-shortlist-grid">' +
     shortlist.map(snapshot => {
@@ -577,6 +828,60 @@ function supplierShortlistMarkup(draft) {
           '</label>' +
           '<button type="button" data-requirement-action="record-supplier-interaction" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save interaction privately</button>' +
           '<small>The log preserves its first 20 records and will not silently discard older entries. Sellify does not verify that a message was sent or a reply received. Timestamps are when the buyer recorded the note, not independently verified event times. These are buyer-entered notes, not supplier-authored messages or verified delivery records.</small>' +
+        '</section>' +
+
+        '<section class="market-requirement-response-entry" data-supplier-response-form data-editing-response-id="" aria-label="Record supplier response">' +
+          '<strong>Record a supplier response manually</strong>' +
+          '<small>Use details you personally received outside Sellify. This is a private buyer-entered summary, not a verified supplier message or Commerce Quote.</small>' +
+          ((snapshot.privateReview?.supplierResponses || []).map(response => {
+            const comparable = deriveLocalSupplierResponseComparison(draft).entries.find(entry => entry.supplierFingerprint === snapshot.fingerprint && entry.response.id === response.id);
+            return '<article><strong>' + escapeHtml(response.responseSummary) + '</strong>' +
+              '<small>First recorded ' + escapeHtml(new Date(response.recordedAt).toLocaleString()) + ' · buyer-entered · not verified' +
+                (response.updatedAt ? ' · corrected ' + escapeHtml(new Date(response.updatedAt).toLocaleString()) : '') + '</small>' +
+              (response.priceAmount == null ? '' : '<p>Price: ' + escapeHtml(String(response.priceAmount) + ' ' + response.currency + (response.priceUnit ? ' / ' + response.priceUnit : '') + (response.quantityBasis ? ' · basis: ' + response.quantityBasis : '')) + '</p>') +
+              (response.minimumOrderQuantity == null ? '' : '<small>Minimum: ' + escapeHtml(String(response.minimumOrderQuantity) + ' ' + response.minimumOrderUnit) + '</small>') +
+              (response.leadTimeDays == null ? '' : '<small>Lead time: ' + escapeHtml(String(response.leadTimeDays) + ' days') + '</small>') +
+              (response.validUntil ? '<small>Validity date (as entered): ' + escapeHtml(response.validUntil) + '</small>' : '') +
+              (response.includedCosts ? '<small>Included costs: ' + escapeHtml(response.includedCosts) + '</small>' : '') +
+              (response.taxTreatment ? '<small>Tax treatment: ' + escapeHtml(response.taxTreatment) + '</small>' : '') +
+              (response.conditions ? '<small>Conditions: ' + escapeHtml(response.conditions) + '</small>' : '') +
+              (response.notes ? '<small>Private notes: ' + escapeHtml(response.notes) + '</small>' : '') +
+              '<small>' + (comparable?.directlyComparable ? 'Price can be compared with ' + (comparable.comparisonCount - 1) + ' other buyer-entered response(s) on the same stated basis.' : 'Price is not directly comparable with another saved response on the same stated basis.') + '</small>' +
+              (() => {
+                const termReview = evaluateLocalSupplierResponseTerms(draft, response);
+                return '<div class="market-requirement-response-term-review"><strong>Recorded terms review · ' + termReview.recordedCount + '/' + termReview.totalFields + ' fields recorded</strong>' +
+                  '<small>Requested quantity check: ' + escapeHtml(termReview.minimumOrderMessage) + '</small>' +
+                  (termReview.missingFields.length ? '<small>Not recorded: ' + escapeHtml(termReview.missingFields.join(' · ')) + '</small>' : '<small>All listed term fields have buyer-entered values; this is not independent verification.</small>') +
+                '</div>';
+              })() +
+              (response.revisionHistory?.length ? '<details><summary>Correction history (' + response.revisionHistory.length + ')</summary>' +
+                '<small>Earlier buyer-entered versions; timestamps show when corrections were recorded in Sellify.</small>' +
+                '<ol>' + response.revisionHistory.map(revision => '<li><small>' + escapeHtml(revision.supersededAt || revision.recordedAt || 'Time not recorded') +
+                  ' · ' + escapeHtml(revision.responseSummary) +
+                  (revision.priceAmount == null ? '' : ' · ' + escapeHtml(String(revision.priceAmount) + ' ' + revision.currency + (revision.priceUnit ? ' / ' + revision.priceUnit : ''))) +
+                  (revision.correctionNote ? ' · Correction: ' + escapeHtml(revision.correctionNote) : '') + '</small></li>').join('') + '</ol></details>' : '') +
+              '<button type="button" data-requirement-action="edit-supplier-response" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '"' +
+                (response.revisionHistory?.length >= 10 ? ' disabled' : '') + '>Correct recorded response</button>' +
+              '</article>';
+          }).join('') || '<small>No supplier responses recorded.</small>') +
+          '<label>Response summary (required, up to 500 characters)<textarea data-supplier-response-field="responseSummary" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="500" rows="2" placeholder="Summarize what the supplier communicated"></textarea></label>' +
+          '<div class="market-requirement-response-grid">' +
+            '<label>Price amount<input data-supplier-response-field="priceAmount" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" inputmode="decimal" type="number" min="0.000001" step="any" placeholder="e.g. 125"></label>' +
+            '<label>Currency (3 letters)<input data-supplier-response-field="currency" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="3" placeholder="ETB"></label>' +
+            '<label>Price unit<input data-supplier-response-field="priceUnit" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="40" placeholder="kg, litre, item"></label>' +
+            '<label>Quantity basis<input data-supplier-response-field="quantityBasis" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="80" placeholder="per 1 kg / per 100 kg"></label>' +
+            '<label>Minimum order quantity<input data-supplier-response-field="minimumOrderQuantity" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" inputmode="decimal" type="number" min="0.000001" step="any"></label>' +
+            '<label>Minimum order unit<input data-supplier-response-field="minimumOrderUnit" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="40" placeholder="kg"></label>' +
+            '<label>Lead time (days)<input data-supplier-response-field="leadTimeDays" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" type="number" min="0" step="1"></label>' +
+            '<label>Validity date<input data-supplier-response-field="validUntil" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" type="date"></label>' +
+            '<label>Included costs<input data-supplier-response-field="includedCosts" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="240" placeholder="e.g. transport included to Bishoftu"></label>' +
+            '<label>Tax treatment<input data-supplier-response-field="taxTreatment" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="120" placeholder="e.g. VAT excluded / not stated"></label>' +
+          '</div>' +
+          '<label>Conditions (up to 600 characters)<textarea data-supplier-response-field="conditions" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="600" rows="2"></textarea></label>' +
+          '<label>Private notes (up to 600 characters)<textarea data-supplier-response-field="notes" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="600" rows="2"></textarea></label>' +
+          '<label>Correction note (optional, up to 240 characters)<input data-supplier-response-field="correctionNote" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="240" placeholder="What was corrected? (private)"></label>' +
+          '<button type="button" data-requirement-action="record-supplier-response" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save response privately</button>' +
+          '<small>Up to 10 response records and 10 preserved corrections per response. Corrections remain private on this device. Sellify does not verify the source, sender, delivery, terms or validity.</small>' +
         '</section>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
         '<button type="button" data-requirement-action="prepare-supplier-message" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Prepare supplier-specific message</button>' +
@@ -781,6 +1086,16 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       onChange();
       return;
     }
+    if (action === 'download-commercial-comparison') {
+      const draft = drafts.find(item => item.id === id);
+      if (!draft) return;
+      const downloaded = downloadLocalSupplierCommercialComparisonReport(draft);
+      statusMessage = downloaded
+        ? 'Private commercial comparison downloaded locally. It contains buyer-entered, unverified response notes.'
+        : 'The commercial comparison report could not be downloaded in this browser.';
+      onChange();
+      return;
+    }
     if (action === 'download-private-brief' || action === 'download-supplier-brief') {
       const draft = drafts.find(item => item.id === id);
       if (!draft) return;
@@ -965,6 +1280,123 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         : kind === 'REPLY_RECEIVED'
           ? 'Buyer-recorded supplier reply saved locally. It is not a verified supplier message.'
           : 'Private follow-up note saved locally.';
+      onChange();
+      return;
+    }
+
+    if (action === 'edit-supplier-response') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const supplierKey = String(button.dataset.supplierKey || '');
+      const responseId = String(button.dataset.responseId || '');
+      const supplier = draft?.shortlist?.find(item => item.fingerprint === supplierKey);
+      const response = normalizePrivateSupplierReview(supplier?.privateReview).supplierResponses.find(item => item.id === responseId);
+      const section = [...container.querySelectorAll('[data-supplier-response-form]')]
+        .find(item => [...item.querySelectorAll('[data-supplier-response-field]')].some(control => control.dataset.supplierKey === supplierKey));
+      if (!draft || !response || !section) return;
+      for (const control of section.querySelectorAll('[data-supplier-response-field]')) {
+        if (control.dataset.supplierKey !== supplierKey) continue;
+        control.value = response[control.dataset.supplierResponseField] ?? '';
+      }
+      section.dataset.editingResponseId = response.id;
+      const saveButton = section.querySelector('[data-requirement-action="record-supplier-response"]');
+      if (saveButton) saveButton.textContent = 'Save correction';
+      statusMessage = 'Correct the buyer-entered details. The previous version will be preserved locally; nothing is sent.';
+      const status = container.querySelector('.market-requirement-status');
+      if (status) status.textContent = statusMessage;
+      return;
+    }
+
+    if (action === 'record-supplier-response') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const supplierKey = String(button.dataset.supplierKey || '');
+      const controls = [...container.querySelectorAll('[data-supplier-response-field]')].filter(control => control.dataset.supplierKey === supplierKey);
+      const values = Object.fromEntries(controls.map(control => [control.dataset.supplierResponseField, control.value]));
+      const price = parseOptionalDecimal(values.priceAmount);
+      const minimum = parseOptionalDecimal(values.minimumOrderQuantity);
+      const lead = parseOptionalDecimal(values.leadTimeDays, { allowZero: true });
+      if (!draft || !supplierKey || !String(values.responseSummary || '').trim()) {
+        statusMessage = 'Enter a response summary before saving.';
+        onChange();
+        return;
+      }
+      if (!price.valid || !minimum.valid || !lead.valid) {
+        statusMessage = 'Enter a valid positive price and minimum quantity, and a non-negative lead time, or leave those fields blank.';
+        onChange();
+        return;
+      }
+      if (String(values.currency || '').trim() && !/^[A-Za-z]{3}$/.test(String(values.currency).trim())) {
+        statusMessage = 'Currency must be a three-letter code such as ETB or USD.';
+        onChange();
+        return;
+      }
+      if (String(values.validUntil || '').trim() && !/^\d{4}-\d{2}-\d{2}$/.test(String(values.validUntil).trim())) {
+        statusMessage = 'Enter a valid response validity date or leave it blank.';
+        onChange();
+        return;
+      }
+      const recordedAt = new Date().toISOString();
+      const responseForm = [...container.querySelectorAll('[data-supplier-response-form]')]
+        .find(section => [...section.querySelectorAll('[data-supplier-response-field]')].some(control => control.dataset.supplierKey === supplierKey));
+      const editingResponseId = String(responseForm?.dataset.editingResponseId || '');
+      let mutationError = '';
+      const shortlist = (draft.shortlist || []).map(entry => {
+        if (entry.fingerprint !== supplierKey) return entry;
+        const review = normalizePrivateSupplierReview(entry.privateReview);
+        if (editingResponseId) {
+          const index = review.supplierResponses.findIndex(item => item.id === editingResponseId);
+          if (index < 0) {
+            mutationError = 'The response being corrected is no longer available. Reload the draft and try again.';
+            return entry;
+          }
+          const existing = review.supplierResponses[index];
+          if (existing.revisionHistory.length >= 10) {
+            mutationError = 'This response has reached its 10-correction limit. Its existing history is preserved; create a separate response record for further information.';
+            return entry;
+          }
+          const previousVersion = {
+            ...normalizeSupplierResponseFields(existing),
+            supersededAt: recordedAt,
+            correctionNote: String(values.correctionNote || '').trim().slice(0, 240),
+          };
+          review.supplierResponses[index] = normalizeSupplierResponse({
+            ...values,
+            id: existing.id,
+            recordedAt: existing.recordedAt,
+            updatedAt: recordedAt,
+            lastCorrectionNote: String(values.correctionNote || '').trim().slice(0, 240),
+            revisionHistory: [...existing.revisionHistory, previousVersion],
+          });
+        } else {
+          if (review.supplierResponses.length >= 10) {
+            mutationError = 'This supplier has reached the 10-response limit. Existing records are preserved.';
+            return entry;
+          }
+          review.supplierResponses.push(normalizeSupplierResponse({ ...values, recordedAt }));
+        }
+        review.updatedAt = recordedAt;
+        return { ...entry, privateReview: review };
+      });
+      if (mutationError) {
+        statusMessage = mutationError;
+        onChange();
+        return;
+      }
+      const next = drafts.map(item => item.id === draft.id ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: recordedAt }) : item);
+      const saved = await saveJSONAsync(STORAGE_KEY, next);
+      if (!saved) {
+        statusMessage = 'Could not save this supplier response on the device.';
+        onChange();
+        return;
+      }
+      drafts = next;
+      if (responseForm) {
+        responseForm.dataset.editingResponseId = '';
+        const saveButton = responseForm.querySelector('[data-requirement-action="record-supplier-response"]');
+        if (saveButton) saveButton.textContent = 'Save response privately';
+      }
+      statusMessage = editingResponseId
+        ? 'Correction saved privately. The previous buyer-entered version remains in local correction history; no Quote or Order was created.'
+        : 'Buyer-entered supplier response saved privately. Sellify has not verified it and no Quote or Order was created.';
       onChange();
       return;
     }

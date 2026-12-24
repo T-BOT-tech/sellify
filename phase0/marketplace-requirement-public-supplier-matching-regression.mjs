@@ -284,6 +284,185 @@ assert.match(requirements, /data-requirement-action="save-supplier"/);
 assert.match(requirements, /data-requirement-action="remove-shortlist"/);
 assert.ok(requirements.includes('supplierShortlistMarkup(draft)'));
 assert.ok(requirements.includes('saveJSONAsync(STORAGE_KEY, next)'));
+
+const responseHelperStart = requirements.indexOf('function parseOptionalDecimal');
+const responseHelperEnd = requirements.indexOf('function normalizePrivateSupplierReview', responseHelperStart);
+assert.ok(responseHelperStart >= 0 && responseHelperEnd > responseHelperStart, 'supplier response helpers must be independently testable');
+const responseContext = { uid: () => 'response-id' };
+vm.runInNewContext(
+  requirements.slice(responseHelperStart, responseHelperEnd).replace(/^export /gm, '') +
+    '\nglobalThis.parseOptionalDecimal = parseOptionalDecimal; globalThis.normalizeSupplierResponse = normalizeSupplierResponse;',
+  responseContext,
+);
+assert.equal(responseContext.parseOptionalDecimal('1,000').valid, false, 'ambiguous thousands separators must be rejected');
+assert.equal(responseContext.parseOptionalDecimal('-1').valid, false);
+assert.equal(responseContext.parseOptionalDecimal('0', { allowZero: true }).value, 0);
+const normalizedResponse = responseContext.normalizeSupplierResponse({
+  responseSummary: 'Indicative offer from external conversation',
+  priceAmount: '125.50', currency: 'etb', priceUnit: 'kg', quantityBasis: 'per 1 kg',
+  minimumOrderQuantity: '200', minimumOrderUnit: 'kg', leadTimeDays: '14',
+  validUntil: '2027-01-15', includedCosts: 'Transport included to Bishoftu',
+  taxTreatment: 'VAT excluded', conditions: 'Subject to final quality inspection',
+  notes: 'Buyer private note', recordedAt: '2026-12-24T10:00:00.000Z',
+});
+assert.equal(normalizedResponse.priceAmount, 125.5);
+assert.equal(normalizedResponse.currency, 'ETB');
+assert.equal(normalizedResponse.source, 'BUYER_RECORDED_EXTERNAL_REPLY');
+assert.equal(normalizedResponse.minimumOrderQuantity, 200);
+assert.equal(normalizedResponse.leadTimeDays, 14);
+const correctedResponse = responseContext.normalizeSupplierResponse({
+  ...normalizedResponse,
+  responseSummary: 'Corrected price after buyer rechecked message',
+  priceAmount: '127.25',
+  updatedAt: '2026-12-24T12:00:00.000Z',
+  revisionHistory: [{
+    ...normalizedResponse,
+    supersededAt: '2026-12-24T12:00:00.000Z',
+    correctionNote: 'Corrected transcription',
+  }],
+});
+assert.equal(correctedResponse.id, normalizedResponse.id, 'correction must retain response identity');
+assert.equal(correctedResponse.priceAmount, 127.25);
+assert.equal(correctedResponse.revisionHistory.length, 1);
+assert.equal(correctedResponse.revisionHistory[0].priceAmount, 125.5, 'previous commercial terms must remain available');
+assert.equal(correctedResponse.revisionHistory[0].correctionNote, 'Corrected transcription');
+assert.equal(correctedResponse.updatedAt, '2026-12-24T12:00:00.000Z');
+const tenRevisions = responseContext.normalizeSupplierResponse({
+  responseSummary: 'Current response',
+  revisionHistory: Array.from({ length: 12 }, (_, index) => ({
+    responseSummary: 'Prior version ' + index,
+    priceAmount: String(100 + index),
+    supersededAt: '2026-12-24T12:00:00.000Z',
+  })),
+});
+assert.equal(tenRevisions.revisionHistory.length, 10, 'normalization must bound correction history');
+assert.equal(tenRevisions.revisionHistory[0].responseSummary, 'Prior version 0', 'bounded history preserves earliest versions');
+assert.match(requirements, /Correct recorded response/);
+assert.match(requirements, /10-correction limit/);
+assert.match(requirements, /previous version will be preserved locally/);
+assert.match(requirements, /Correction history/);
+assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', priceAmount: '1,2' }).priceAmount, null);
+assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', minimumOrderQuantity: '0' }).minimumOrderQuantity, null, 'zero minimum quantities must be left unstated rather than treated as a valid MOQ');
+assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', validUntil: 'not-a-date' }).validUntil, '');
+assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', validUntil: '2027-02-31' }).validUntil, '', 'calendar-invalid dates must be rejected');
+assert.match(requirements, /Response comparison · buyer-entered records/);
+assert.match(requirements, /same stated basis/);
+assert.match(requirements, /not independently verified/);
+assert.match(requirements, /not a verified supplier message or Commerce Quote/);
+assert.match(requirements, /record-supplier-response/);
+assert.match(requirements, /no Quote or Order was created/i);
+assert.match(requirements, /Up to 10 response records/);
+assert.match(styles, /market-requirement-response-entry/);
+
+const comparisonStart = requirements.indexOf('export function deriveLocalSupplierResponseComparison');
+const comparisonEnd = requirements.indexOf('function supplierResponseComparisonMarkup', comparisonStart);
+assert.ok(comparisonStart >= 0 && comparisonEnd > comparisonStart, 'response comparison must be a pure projection');
+const comparisonContext = {
+  MAX_SHORTLIST_SUPPLIERS: 5,
+  normalizeSupplierResponse: value => ({ ...value, responseSummary: value.responseSummary || 'Recorded response' }),
+  normalizePrivateSupplierReview: value => ({ supplierResponses: Array.isArray(value?.supplierResponses) ? value.supplierResponses : [] }),
+};
+vm.runInNewContext(
+  requirements.slice(comparisonStart, comparisonEnd).replace(/^export /gm, '') +
+    '\nglobalThis.deriveLocalSupplierResponseComparison = deriveLocalSupplierResponseComparison;',
+  comparisonContext,
+);
+const comparison = comparisonContext.deriveLocalSupplierResponseComparison({
+  shortlist: [
+    { fingerprint: 'a', profile: { displayName: 'Supplier A' }, privateReview: { supplierResponses: [{ id: 'a1', priceAmount: 120, currency: 'ETB', priceUnit: 'kg', quantityBasis: 'per 1 kg', includedCosts: 'transport included', taxTreatment: 'VAT excluded' }] } },
+    { fingerprint: 'b', profile: { displayName: 'Supplier B' }, privateReview: { supplierResponses: [{ id: 'b1', priceAmount: 130, currency: 'ETB', priceUnit: 'KG', quantityBasis: 'per 1 kg', includedCosts: 'transport included', taxTreatment: 'VAT excluded' }] } },
+    { fingerprint: 'c', profile: { displayName: 'Supplier C' }, privateReview: { supplierResponses: [{ id: 'c1', priceAmount: 90, currency: 'USD', priceUnit: 'kg', quantityBasis: 'per 1 kg', includedCosts: 'transport included', taxTreatment: 'VAT excluded' }] } },
+    { fingerprint: 'd', profile: { displayName: 'Supplier D' }, privateReview: { supplierResponses: [{ id: 'd1', priceAmount: 80, currency: 'ETB', priceUnit: 'kg', quantityBasis: 'per 1 kg', includedCosts: 'transport excluded', taxTreatment: 'VAT excluded' }] } },
+  ],
+});
+assert.equal(comparison.groups.length, 1, 'different currency or included-cost treatment must not be grouped');
+assert.deepEqual(JSON.parse(JSON.stringify(comparison.groups[0].entries.map(item => item.supplierName))), ['Supplier A', 'Supplier B']);
+assert.equal(comparison.entries.find(item => item.response.id === 'c1').directlyComparable, false);
+assert.equal(comparison.entries.find(item => item.response.id === 'd1').directlyComparable, false);
+const duplicateIdComparison = comparisonContext.deriveLocalSupplierResponseComparison({ shortlist: [
+  { fingerprint: 'same-id-a', profile: { displayName: 'Same ID A' }, privateReview: { supplierResponses: [{ id: 'shared', priceAmount: 10, currency: 'ETB', priceUnit: 'kg', quantityBasis: 'per kg', includedCosts: 'included', taxTreatment: 'excluded' }] } },
+  { fingerprint: 'same-id-b', profile: { displayName: 'Same ID B' }, privateReview: { supplierResponses: [{ id: 'shared', priceAmount: 10, currency: 'USD', priceUnit: 'kg', quantityBasis: 'per kg', includedCosts: 'included', taxTreatment: 'excluded' }] } },
+] });
+assert.equal(duplicateIdComparison.entries.every(item => !item.directlyComparable), true, 'duplicate local IDs must not make incompatible prices comparable');
+const reportStart = requirements.indexOf('export function buildLocalSupplierCommercialComparisonReport');
+const reportEnd = requirements.indexOf('function downloadLocalSupplierCommercialComparisonReport', reportStart);
+assert.ok(reportStart >= 0 && reportEnd > reportStart, 'private commercial comparison report must be a pure local projection');
+const reportContext = comparisonContext;
+vm.runInNewContext(
+  requirements.slice(reportStart, reportEnd).replace(/^export /gm, '') +
+    '\nglobalThis.buildLocalSupplierCommercialComparisonReport = buildLocalSupplierCommercialComparisonReport;',
+  reportContext,
+);
+const commercialReport = reportContext.buildLocalSupplierCommercialComparisonReport({
+  need: 'Washed coffee',
+  quantity: '200 kg',
+  location: 'Bishoftu',
+  shortlist: [
+    { fingerprint: 'a', profile: { displayName: 'Supplier A' }, privateReview: { supplierResponses: [{
+      id: 'a1', responseSummary: 'Offer summary', priceAmount: 120, currency: 'ETB', priceUnit: 'kg',
+      quantityBasis: 'per 1 kg', includedCosts: 'transport included', taxTreatment: 'VAT excluded',
+      recordedAt: '2026-12-24T10:00:00Z', revisionHistory: [{ responseSummary: 'Old price', priceAmount: 115, currency: 'ETB', priceUnit: 'kg', supersededAt: '2026-12-24T09:00:00Z', correctionNote: 'Buyer corrected transcription' }],
+    }] } },
+    { fingerprint: 'b', profile: { displayName: 'Supplier B' }, privateReview: { supplierResponses: [{
+      id: 'b1', responseSummary: 'Different cost basis', priceAmount: 130, currency: 'ETB', priceUnit: 'kg',
+      quantityBasis: 'per 1 kg', includedCosts: 'transport excluded', taxTreatment: 'VAT excluded',
+    }] } },
+  ],
+});
+assert.match(commercialReport, /BUYER-PRIVATE LOCAL REPORT/);
+assert.ok(commercialReport.includes('\n## Requirement\n'), 'report sections must be separated by real newlines');
+assert.match(commercialReport, /Supplier A/);
+assert.match(commercialReport, /Supplier B/);
+assert.match(commercialReport, /Correction versions preserved: 1/);
+assert.match(commercialReport, /Preserved correction history:/);
+assert.match(commercialReport, /Old price — 115 ETB \/ kg — correction note: Buyer corrected transcription/);
+assert.match(commercialReport, /Minimum order: not stated/);
+assert.match(commercialReport, /Comparison gaps: No matching second response/);
+assert.match(commercialReport, /not a Commerce Quote/);
+assert.match(requirements, /download-commercial-comparison/);
+assert.match(requirements, /Download private commercial comparison/);
+
+
+const termsStart = requirements.indexOf('export function evaluateLocalSupplierResponseTerms');
+const termsEnd = requirements.indexOf('function supplierResponseComparisonMarkup', termsStart);
+assert.ok(termsStart >= 0 && termsEnd > termsStart, 'local response term review must be a pure projection');
+const termsContext = {
+  parseRequirementQuantity: value => {
+    const match = String(value || '').trim().match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
+    return match ? { quantity: Number(match[1]), unit: match[2].toLowerCase() } : null;
+  },
+};
+vm.runInNewContext(
+  requirements.slice(termsStart, termsEnd).replace(/^export /gm, '') +
+    '\nglobalThis.evaluateLocalSupplierResponseTerms = evaluateLocalSupplierResponseTerms;',
+  termsContext,
+);
+const evaluateTerms = termsContext.evaluateLocalSupplierResponseTerms;
+const baseTerms = {
+  priceAmount: 125, currency: 'ETB', priceUnit: 'kg', quantityBasis: 'per 1 kg',
+  minimumOrderQuantity: 250, minimumOrderUnit: 'KG', leadTimeDays: 14,
+  validUntil: '2027-01-15', includedCosts: 'Transport included', taxTreatment: 'VAT excluded',
+  conditions: 'Subject to inspection',
+};
+const belowMinimumTermReview = evaluateTerms({ quantity: '200 kg' }, baseTerms);
+assert.equal(belowMinimumTermReview.minimumOrderStatus, 'BELOW_REPORTED_MINIMUM');
+assert.equal(belowMinimumTermReview.recordedCount, 10);
+assert.equal(belowMinimumTermReview.missingFields.length, 0);
+const atMinimumTermReview = evaluateTerms({ quantity: '250 kg' }, baseTerms);
+assert.equal(atMinimumTermReview.minimumOrderStatus, 'AT_OR_ABOVE_REPORTED_MINIMUM');
+assert.equal(evaluateTerms({ quantity: '250 litre' }, baseTerms).minimumOrderStatus, 'UNIT_DIFFERS');
+assert.equal(evaluateTerms({ quantity: 'unclear' }, baseTerms).minimumOrderStatus, 'REQUIREMENT_QUANTITY_UNCLEAR');
+assert.equal(evaluateTerms({ quantity: '200 kg' }, { ...baseTerms, minimumOrderQuantity: null }).minimumOrderStatus, 'MINIMUM_NOT_STATED');
+const gaps = evaluateTerms({ quantity: '200 kg' }, { responseSummary: 'A response' });
+assert.equal(gaps.recordedCount, 0);
+assert.ok(gaps.missingFields.includes('Price amount'));
+assert.ok(gaps.missingFields.includes('Tax treatment'));
+assert.match(requirements, /Recorded terms review/);
+assert.match(requirements, /Requested quantity check:/);
+assert.match(requirements, /not independent verification/);
+assert.match(styles, /market-requirement-response-term-review/);
+
+
 assert.match(requirements, /Saved supplier shortlist/);
 assert.match(requirements, /may be out of date/);
 assert.match(requirements, /private to this device/i);
@@ -552,7 +731,9 @@ assert.match(requirements, /No recipient or contact details are included/);
 const reviewStart = requirements.indexOf('function normalizePrivateSupplierReview');
 const reviewEnd = requirements.indexOf('function normalizeShortlistEntry', reviewStart);
 assert.ok(reviewStart >= 0 && reviewEnd > reviewStart, 'private supplier review normalization must remain testable');
-const reviewContext = {};
+const reviewContext = {
+  normalizeSupplierResponse: value => ({ ...value, revisionHistory: (Array.isArray(value?.revisionHistory) ? value.revisionHistory : []).slice(0, 10) }),
+};
 vm.runInNewContext(
   requirements.slice(reviewStart, reviewEnd).replace(/^export /gm, '') +
     '\nglobalThis.normalizePrivateSupplierReview = normalizePrivateSupplierReview;',
@@ -567,6 +748,19 @@ const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview
   ],
 });
 assert.equal(normalizedInteractionReview.communicationLog.length, 20);
+const normalizedRevisionReview = reviewContext.normalizePrivateSupplierReview({
+  supplierResponses: [{
+    id: 'revision-check',
+    responseSummary: 'Current terms',
+    revisionHistory: Array.from({ length: 12 }, (_, index) => ({
+      responseSummary: 'Previous ' + index,
+      priceAmount: index + 1,
+      supersededAt: '2026-12-24T10:00:00Z',
+    })),
+  }],
+});
+assert.equal(normalizedRevisionReview.supplierResponses[0].revisionHistory.length, 10);
+assert.equal(normalizedRevisionReview.supplierResponses[0].revisionHistory[0].responseSummary, 'Previous 0');
 assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Sent through verified email');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).note, 'Entry 16');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).kind, 'FOLLOW_UP_NOTE');

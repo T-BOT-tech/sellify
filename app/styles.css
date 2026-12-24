@@ -2436,3 +2436,59 @@
   width: 100%;
   max-width: 100%;
 }
+
+
+/* Local-only manually recorded supplier responses and conservative comparison. */
+.market-requirement-response-entry,
+.market-requirement-response-comparison {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0.85rem 0;
+  padding: 0.85rem;
+  border: 1px solid var(--border, #d8dce2);
+  border-radius: 0.65rem;
+  background: var(--surface-muted, #f7f8fa);
+}
+.market-requirement-response-entry article {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border, #d8dce2);
+}
+.market-requirement-response-entry label {
+  display: grid;
+  gap: 0.3rem;
+}
+.market-requirement-response-entry input,
+.market-requirement-response-entry textarea {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.market-requirement-response-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.market-requirement-response-comparison ul { padding-left: 1.2rem; }
+@media (max-width: 480px) {
+  .market-requirement-response-grid { grid-template-columns: 1fr; }
+  .market-requirement-response-entry,
+  .market-requirement-response-comparison { padding: 0.75rem; }
+}
+
+
+.market-requirement-response-term-review {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.45rem;
+  padding: 0.6rem;
+  border-left: 3px solid var(--border, #cbd2dc);
+  background: var(--surface, #fff);
+}
+.market-requirement-response-term-review strong {
+  font-size: 0.92rem;
+}
+.market-requirement-response-term-review small {
+  line-height: 1.4;
+}
