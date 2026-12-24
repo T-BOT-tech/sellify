@@ -15,6 +15,7 @@ let editingDraftId = null;
 let statusMessage = '';
 let supplierBriefPreviewDraftId = null;
 let supplierMessagePreview = { draftId: null, supplierFingerprint: null };
+let supplierResponseConfirmationPreview = { draftId: null, supplierFingerprint: null, responseId: null };
 let supplierDiscoveryRequest = 0;
 let supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
 
@@ -411,6 +412,97 @@ export function buildSupplierSpecificMessageDraft(draft, supplierFingerprint) {
     'Thank you.',
   );
   return { supplierName, subject, body: lines.join('\n') };
+}
+
+
+export function buildSupplierResponseConfirmationMessageDraft(draft, supplierFingerprint, responseId) {
+  if (!draft || typeof draft !== 'object' || !supplierFingerprint || !responseId) return null;
+  const shortlist = Array.isArray(draft.shortlist) ? draft.shortlist.slice(0, MAX_SHORTLIST_SUPPLIERS) : [];
+  const supplier = shortlist.find(item => item?.fingerprint === supplierFingerprint);
+  if (!supplier) return null;
+  const response = normalizePrivateSupplierReview(supplier.privateReview).supplierResponses
+    .find(item => item.id === responseId);
+  if (!response) return null;
+  const supplierName = String(supplier.profile?.displayName || 'Supplier').trim().slice(0, 160);
+  const value = input => String(input ?? '').replace(/\\s+/g, ' ').trim();
+  const subject = 'Please confirm sourcing terms: ' + (value(draft.need) || 'product or service requirement');
+  const terms = [];
+  if (response.priceAmount != null) {
+    const price = [value(response.currency), String(response.priceAmount), value(response.priceUnit) ? '/ ' + value(response.priceUnit) : ''].filter(Boolean).join(' ');
+    terms.push('- Price recorded: ' + price);
+  }
+  if (value(response.quantityBasis)) terms.push('- Quantity / price basis recorded: ' + value(response.quantityBasis));
+  if (response.minimumOrderQuantity != null || value(response.minimumOrderUnit)) {
+    terms.push('- Minimum order recorded: ' + (response.minimumOrderQuantity == null ? 'not stated' : String(response.minimumOrderQuantity)) + (value(response.minimumOrderUnit) ? ' ' + value(response.minimumOrderUnit) : ''));
+  }
+  if (response.leadTimeDays != null) terms.push('- Lead time recorded: ' + String(response.leadTimeDays) + ' days');
+  if (value(response.validUntil)) terms.push('- Validity date recorded: ' + value(response.validUntil));
+  if (value(response.includedCosts)) terms.push('- Included costs recorded: ' + value(response.includedCosts));
+  if (value(response.taxTreatment)) terms.push('- Tax treatment recorded: ' + value(response.taxTreatment));
+  if (value(response.conditions)) terms.push('- Conditions recorded: ' + value(response.conditions));
+  const lines = [
+    'Hello ' + supplierName + ',',
+    '',
+    'We recorded the following terms from an earlier conversation about this sourcing requirement. These are buyer-entered notes and may contain transcription or interpretation errors.',
+    '',
+    'Requirement:',
+    '- Need: ' + (value(draft.need) || 'Not specified'),
+  ];
+  if (value(draft.quantity)) lines.push('- Quantity / scale: ' + value(draft.quantity));
+  if (value(draft.location)) lines.push('- Delivery / service location: ' + value(draft.location));
+  if (value(draft.neededBy)) lines.push('- Needed by: ' + value(draft.neededBy));
+  lines.push('', 'Terms for your confirmation (buyer-entered; not verified):');
+  if (terms.length) lines.push(...terms);
+  else lines.push('- No structured commercial terms were recorded.');
+  lines.push(
+    '',
+    'Please confirm which items are accurate, correct any errors, and identify any missing or changed terms. If appropriate, please issue your own current formal proposal with its validity period and applicable conditions.',
+    '',
+    'This request is for confirmation only. It is not an order, accepted offer, Commerce Quote, availability confirmation or commitment.',
+    '',
+    'Thank you.',
+  );
+  return { supplierName, subject, body: lines.join('\\n') };
+}
+
+export function buildSupplierResponseConfirmationPreviewMarkup(draft, supplierFingerprint, responseId) {
+  const message = buildSupplierResponseConfirmationMessageDraft(draft, supplierFingerprint, responseId);
+  if (!message) return '';
+  return '<section class="market-requirement-message-preview" aria-label="Supplier term confirmation inquiry">' +
+    '<div><strong>Supplier term-confirmation inquiry</strong><small>Prepared for ' + escapeHtml(message.supplierName) + ' only · local draft · not sent</small></div>' +
+    '<div class="market-requirement-message-field"><strong>Subject</strong><pre>' + escapeHtml(message.subject) + '</pre></div>' +
+    '<div class="market-requirement-message-field"><strong>Exact message</strong><pre>' + escapeHtml(message.body) + '</pre></div>' +
+    '<small>Only this supplier and this selected response are included. Private buyer notes, correction history, assessments and other suppliers are excluded. No recipient is inferred and nothing is sent.</small>' +
+    '</section>';
+}
+
+function downloadSupplierResponseConfirmationDraft(draft, supplierFingerprint, responseId) {
+  const message = buildSupplierResponseConfirmationMessageDraft(draft, supplierFingerprint, responseId);
+  if (!message || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
+  const slug = message.supplierName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'supplier';
+  const content = 'Subject: ' + message.subject + '\\n\\n' + message.body;
+  const anchor = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  anchor.href = url;
+  anchor.download = 'sellify-term-confirmation-' + slug + '.txt';
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+function supplierResponseConfirmationPreviewMarkup() {
+  const { draftId, supplierFingerprint, responseId } = supplierResponseConfirmationPreview;
+  if (!draftId || !supplierFingerprint || !responseId) return '';
+  const draft = drafts.find(item => item.id === draftId);
+  if (!draft) return '';
+  return buildSupplierResponseConfirmationPreviewMarkup(draft, supplierFingerprint, responseId) +
+    '<div class="market-requirement-message-preview-actions">' +
+      '<button type="button" data-requirement-action="download-response-confirmation" data-draft-id="' + escapeAttr(draftId) + '" data-supplier-key="' + escapeAttr(supplierFingerprint) + '" data-response-id="' + escapeAttr(responseId) + '">Download confirmation inquiry</button>' +
+      '<button type="button" data-requirement-action="close-response-confirmation-preview">Close preview</button>' +
+    '</div>';
 }
 
 export function buildSupplierSpecificMessagePreviewMarkup(draft, supplierFingerprint) {
@@ -860,6 +952,7 @@ function supplierShortlistMarkup(draft) {
                   ' · ' + escapeHtml(revision.responseSummary) +
                   (revision.priceAmount == null ? '' : ' · ' + escapeHtml(String(revision.priceAmount) + ' ' + revision.currency + (revision.priceUnit ? ' / ' + revision.priceUnit : ''))) +
                   (revision.correctionNote ? ' · Correction: ' + escapeHtml(revision.correctionNote) : '') + '</small></li>').join('') + '</ol></details>' : '') +
+              '<button type="button" data-requirement-action="prepare-response-confirmation" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '">Prepare term-confirmation inquiry</button>' +
               '<button type="button" data-requirement-action="edit-supplier-response" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '"' +
                 (response.revisionHistory?.length >= 10 ? ' disabled' : '') + '>Correct recorded response</button>' +
               '</article>';
@@ -997,6 +1090,7 @@ export function renderMarketplaceRequirementRecovery(query = '', empty = false) 
     draftListMarkup() +
     supplierBriefPreviewMarkup() +
     supplierMessagePreviewMarkup() +
+    supplierResponseConfirmationPreviewMarkup() +
     supplierDiscoveryMarkup() +
     (!loaded ? '<small class="market-requirement-loading">Checking saved drafts on this device…</small>' : '') +
   '</section>';
@@ -1068,6 +1162,39 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
     }
     if (action === 'close-supplier-message-preview') {
       supplierMessagePreview = { draftId: null, supplierFingerprint: null };
+      onChange();
+      return;
+    }
+    if (action === 'prepare-response-confirmation') {
+      const draft = drafts.find(item => item.id === id);
+      const supplierFingerprint = String(button.dataset.supplierKey || '');
+      const responseId = String(button.dataset.responseId || '');
+      if (!draft || !buildSupplierResponseConfirmationMessageDraft(draft, supplierFingerprint, responseId)) return;
+      supplierResponseConfirmationPreview = { draftId: draft.id, supplierFingerprint, responseId };
+      statusMessage = 'Term-confirmation inquiry prepared locally for one supplier. Review the exact text and independently verify any recipient; nothing has been sent.';
+      onChange();
+      return;
+    }
+    if (action === 'close-response-confirmation-preview') {
+      supplierResponseConfirmationPreview = { draftId: null, supplierFingerprint: null, responseId: null };
+      onChange();
+      return;
+    }
+    if (action === 'download-response-confirmation') {
+      const supplierFingerprint = String(button.dataset.supplierKey || '');
+      const responseId = String(button.dataset.responseId || '');
+      const draft = drafts.find(item => item.id === id);
+      if (!draft || supplierResponseConfirmationPreview.draftId !== id ||
+          supplierResponseConfirmationPreview.supplierFingerprint !== supplierFingerprint ||
+          supplierResponseConfirmationPreview.responseId !== responseId) {
+        statusMessage = 'Open the selected supplier response confirmation preview before downloading.';
+        onChange();
+        return;
+      }
+      const downloaded = downloadSupplierResponseConfirmationDraft(draft, supplierFingerprint, responseId);
+      statusMessage = downloaded
+        ? 'Supplier term-confirmation inquiry downloaded locally. It has not been sent and is not a Quote.'
+        : 'The term-confirmation inquiry could not be downloaded in this browser.';
       onChange();
       return;
     }
