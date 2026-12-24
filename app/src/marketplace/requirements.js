@@ -57,9 +57,9 @@ function loadDrafts(onChange) {
 // Compare only literal, published supplier terms. Never convert units or infer
 // geographic coverage from free text; unknown remains unknown.
 export function parseRequirementQuantity(value) {
-  const match = String(value || '').trim().match(/^(\d+(?:[.,]\d+)?)\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
+  const match = String(value || '').trim().match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
   if (!match) return null;
-  const quantity = Number(match[1].replace(',', '.'));
+  const quantity = Number(match[1]);
   if (!Number.isFinite(quantity) || quantity <= 0) return null;
   return { quantity, unit: match[2].toLowerCase() };
 }
@@ -71,10 +71,14 @@ export function evaluatePublicSupplierFit(draft, candidate) {
     const unit = String(item?.unit || '').trim();
     const minimum = item?.minimumOrderQuantity;
     let quantityStatus = 'UNKNOWN';
-    let quantityMessage = requested ? 'Published minimum not available' : 'Add a simple quantity and unit (for example, 200 kg) to compare';
-    if (requested && unit && unit.toLowerCase() !== requested.unit) {
+    let quantityMessage = requested ? 'Published unit or minimum not stated' : 'Add a simple quantity and unit (for example, 200 kg) to compare';
+    if (requested && !unit) {
+      quantityMessage = 'Published unit not stated; comparison unavailable';
+    } else if (requested && unit.toLowerCase() !== requested.unit) {
       quantityMessage = 'Unit differs; no conversion applied';
-    } else if (requested && unit && minimum != null && Number.isFinite(Number(minimum)) && Number(minimum) >= 0) {
+    } else if (requested && minimum == null) {
+      quantityMessage = 'Published minimum not stated';
+    } else if (requested && unit && Number.isFinite(Number(minimum)) && Number(minimum) >= 0) {
       if (requested.quantity >= Number(minimum)) {
         quantityStatus = 'MEETS_PUBLISHED_MINIMUM';
         quantityMessage = 'At or above published minimum';
