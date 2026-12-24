@@ -2476,3 +2476,19 @@
   .market-requirement-response-entry,
   .market-requirement-response-comparison { padding: 0.75rem; }
 }
+
+
+.market-requirement-response-term-review {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.45rem;
+  padding: 0.6rem;
+  border-left: 3px solid var(--border, #cbd2dc);
+  background: var(--surface, #fff);
+}
+.market-requirement-response-term-review strong {
+  font-size: 0.92rem;
+}
+.market-requirement-response-term-review small {
+  line-height: 1.4;
+}
