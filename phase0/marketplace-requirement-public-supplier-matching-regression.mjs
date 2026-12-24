@@ -344,7 +344,7 @@ const comparison = comparisonContext.deriveLocalSupplierResponseComparison({
   ],
 });
 assert.equal(comparison.groups.length, 1, 'different currency or included-cost treatment must not be grouped');
-assert.deepEqual(comparison.groups[0].entries.map(item => item.supplierName), ['Supplier A', 'Supplier B']);
+assert.deepEqual(JSON.parse(JSON.stringify(comparison.groups[0].entries.map(item => item.supplierName))), ['Supplier A', 'Supplier B']);
 assert.equal(comparison.entries.find(item => item.response.id === 'c1').directlyComparable, false);
 assert.equal(comparison.entries.find(item => item.response.id === 'd1').directlyComparable, false);
 const duplicateIdComparison = comparisonContext.deriveLocalSupplierResponseComparison({ shortlist: [
