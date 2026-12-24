@@ -205,6 +205,46 @@ assert.ok(requirements.includes('escapeHtml(name)'));
 assert.ok(requirements.includes('escapeHtml(name)'));
 
 
+
+const decisionStart = requirements.indexOf('export function deriveLocalSupplierDecisionWorkspace');
+const decisionEnd = requirements.indexOf('// Build a buyer-controlled Markdown brief', decisionStart);
+assert.ok(decisionStart >= 0 && decisionEnd > decisionStart, 'local supplier decision workspace must be a pure, testable projection');
+const decisionContext = {
+  MAX_SHORTLIST_SUPPLIERS: 5,
+  normalizePrivateSupplierReview: value => ({
+    status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
+    note: String(value?.note || '').trim().slice(0, 500),
+  }),
+};
+vm.runInNewContext(
+  requirements.slice(decisionStart, decisionEnd).replace(/^export /gm, '') +
+    '\nglobalThis.deriveLocalSupplierDecisionWorkspace = deriveLocalSupplierDecisionWorkspace;',
+  decisionContext,
+);
+const deriveDecision = decisionContext.deriveLocalSupplierDecisionWorkspace;
+const decision = deriveDecision({
+  shortlist: [
+    { ...safeSnapshot, privateReview: { status: 'KEEP', note: 'Private rationale' } },
+    { ...safeSnapshot, fingerprint: 'needs-review', profile: { displayName: 'Supplier needing evidence' }, catalog: [], serviceAreas: [], capabilities: [], privateReview: { status: 'CONSIDERING' } },
+    { ...safeSnapshot, fingerprint: 'rejected', privateReview: { status: 'NOT_SUITABLE' } },
+  ],
+});
+assert.deepEqual(JSON.parse(JSON.stringify(decision.counts)), {
+  total: 3, considering: 1, keep: 1, notSuitable: 1, withEvidenceGaps: 1, reviewComplete: 1,
+});
+assert.equal(decision.rows[0].reviewComplete, true);
+assert.equal(decision.rows[0].notePresent, true);
+assert.ok(decision.rows[1].gaps.length >= 4);
+assert.equal(decision.rows[1].reviewComplete, false);
+assert.equal(decision.rows[2].status, 'NOT_SUITABLE');
+assert.match(requirements, /Decision workspace/);
+assert.match(requirements, /Information to verify:/);
+assert.match(requirements, /not proof that a supplier lacks the capability/i);
+assert.match(requirements, /deriveLocalSupplierDecisionWorkspace\(draft\)/);
+assert.match(styles, /market-requirement-decision-metrics/);
+assert.match(styles, /@media \(max-width: 480px\)/);
+
+
 const briefStart = requirements.indexOf('export function buildLocalSourcingBrief');
 const briefEnd = requirements.indexOf('function downloadLocalSourcingBrief', briefStart);
 assert.ok(briefStart >= 0 && briefEnd > briefStart, 'local sourcing brief builder must be a pure, testable function');
