@@ -615,6 +615,78 @@ export function evaluateLocalSupplierResponseTerms(draft, response) {
   };
 }
 
+
+export function buildLocalSupplierCommercialComparisonReport(draft) {
+  if (!draft || typeof draft !== 'object') return '';
+  const comparison = deriveLocalSupplierResponseComparison(draft);
+  const lines = [
+    '# Sellify — private supplier commercial comparison',
+    '',
+    '> BUYER-PRIVATE LOCAL REPORT — based on buyer-entered response notes saved on this device. Not supplier-authored or independently verified.',
+    '',
+    '## Requirement',
+    '',
+    '- Need: ' + String(draft.need || 'Not specified').replace(/\\s+/g, ' ').trim(),
+    '- Quantity / scale: ' + String(draft.quantity || 'Not specified').replace(/\\s+/g, ' ').trim(),
+    '- Location: ' + String(draft.location || 'Not specified').replace(/\\s+/g, ' ').trim(),
+    '',
+    '## Directly comparable recorded price groups',
+    '',
+  ];
+  if (!comparison.groups.length) lines.push('No group contains at least two responses with a complete matching stated basis.');
+  comparison.groups.forEach((group, index) => {
+    lines.push('### Group ' + (index + 1) + ': ' + group.currency + ' / ' + group.priceUnit);
+    lines.push('');
+    lines.push('- Quantity basis: ' + group.quantityBasis);
+    lines.push('- Included costs (entered): ' + group.includedCosts);
+    lines.push('- Tax treatment (entered): ' + group.taxTreatment);
+    lines.push('- Entries:');
+    group.entries.forEach(entry => lines.push('  - ' + entry.supplierName + ': ' + group.currency + ' ' + entry.amount + ' (recorded ' + (entry.recordedAt || 'time not recorded') + ')'));
+    lines.push('');
+  });
+  lines.push('## Responses not directly comparable', '');
+  const notComparable = comparison.entries.filter(entry => !entry.directlyComparable);
+  if (!notComparable.length) lines.push('None.');
+  notComparable.forEach(entry => {
+    const response = entry.response;
+    const missing = [];
+    if (response.priceAmount == null) missing.push('price amount');
+    if (!response.currency) missing.push('currency');
+    if (!response.priceUnit) missing.push('price unit');
+    if (!response.quantityBasis) missing.push('quantity basis');
+    if (!response.includedCosts) missing.push('included-cost description');
+    if (!response.taxTreatment) missing.push('tax treatment');
+    lines.push('- ' + entry.supplierName + ' — ' + response.responseSummary);
+    lines.push('  - Recorded price: ' + (response.priceAmount == null ? 'not stated' : response.priceAmount + ' ' + (response.currency || 'currency unknown') + (response.priceUnit ? ' / ' + response.priceUnit : '')));
+    lines.push('  - Comparison gaps: ' + (missing.length ? missing.join(', ') : 'No matching second response with the same complete basis'));
+    lines.push('  - Correction versions preserved: ' + (response.revisionHistory?.length || 0));
+  });
+  lines.push('', '## Interpretation limits', '');
+  lines.push('- Comparability is based only on exact entered currency, case-insensitive price unit, quantity basis, included-cost description and tax treatment.');
+  lines.push('- No currency conversion, unit conversion, tax calculation, transport normalization, landed-cost calculation or supplier ranking is performed.');
+  lines.push('- Validity, lead time, minimum quantity and conditions remain buyer-entered terms and are not verified.');
+  lines.push('- Correction history records prior buyer-entered versions; timestamps indicate when notes were recorded in Sellify, not when a supplier made a statement.');
+  lines.push('- This report is not a Commerce Quote, accepted offer, Order, Payment, Procurement award, inventory reservation, booking, fulfillment instruction or commitment.');
+  lines.push('- No supplier is contacted and no information is submitted or sent.');
+  return lines.join('\\n');
+}
+
+function downloadLocalSupplierCommercialComparisonReport(draft) {
+  const content = buildLocalSupplierCommercialComparisonReport(draft);
+  if (!content || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
+  const slug = String(draft.need || 'requirement').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'requirement';
+  const anchor = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+  anchor.href = url;
+  anchor.download = 'sellify-private-commercial-comparison-' + slug + '.md';
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
 function supplierResponseComparisonMarkup(draft) {
   const comparison = deriveLocalSupplierResponseComparison(draft);
   if (!comparison.entries.length) return '';
@@ -628,6 +700,8 @@ function supplierResponseComparisonMarkup(draft) {
     (groups ? '<p>Only prices with the same currency, price unit, quantity basis, included-cost description and tax treatment are grouped below. Values are not normalized totals and are not independently verified.</p><ul>' + groups + '</ul>' :
       '<p>No directly comparable price group yet. Add at least two responses with matching currency, price unit, quantity basis, included-cost description and tax treatment.</p>') +
     '<small>Comparison is descriptive only. It does not rank supplier suitability, verify an offer, calculate landed cost, accept a Quote or create a commitment.</small>' +
+    '<button type="button" data-requirement-action="download-commercial-comparison" data-draft-id="' + escapeAttr(draft.id) + '">Download private commercial comparison</button>' +
+    '<small>The report stays on this device until you choose to share it. Review it carefully; it contains buyer-entered private notes and is not supplier-safe.</small>' +
   '</section>';
 }
 
@@ -984,6 +1058,16 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       statusMessage = downloaded
         ? 'Supplier-specific message draft downloaded locally. It has not been sent.'
         : 'The message draft could not be downloaded in this browser.';
+      onChange();
+      return;
+    }
+    if (action === 'download-commercial-comparison') {
+      const draft = drafts.find(item => item.id === id);
+      if (!draft) return;
+      const downloaded = downloadLocalSupplierCommercialComparisonReport(draft);
+      statusMessage = downloaded
+        ? 'Private commercial comparison downloaded locally. It contains buyer-entered, unverified response notes.'
+        : 'The commercial comparison report could not be downloaded in this browser.';
       onChange();
       return;
     }
