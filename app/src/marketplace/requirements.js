@@ -90,7 +90,8 @@ function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
   const minimum = parseOptionalDecimal(raw?.minimumOrderQuantity, { allowZero: true });
   const lead = parseOptionalDecimal(raw?.leadTimeDays, { allowZero: true });
   const validUntil = String(raw?.validUntil || '').trim();
-  const validDate = !validUntil || (/^\d{4}-\d{2}-\d{2}$/.test(validUntil) && !Number.isNaN(Date.parse(validUntil + 'T00:00:00Z')));
+  const parsedValidUntil = validUntil ? new Date(validUntil + 'T00:00:00Z') : null;
+  const validDate = !validUntil || (/^\d{4}-\d{2}-\d{2}$/.test(validUntil) && !Number.isNaN(parsedValidUntil.getTime()) && parsedValidUntil.toISOString().slice(0, 10) === validUntil);
   return {
     id: String(raw?.id || uid()).slice(0, 80),
     source: 'BUYER_RECORDED_EXTERNAL_REPLY',
@@ -132,11 +133,11 @@ export function deriveLocalSupplierResponseComparison(draft) {
     groups.get(entry.basis).push(entry);
   }
   const comparable = new Set();
-  for (const group of groups.values()) if (group.length > 1) group.forEach(entry => comparable.add(entry.response.id));
+  for (const group of groups.values()) if (group.length > 1) group.forEach(entry => comparable.add(entry));
   return {
     entries: entries.map(entry => ({
       ...entry,
-      directlyComparable: comparable.has(entry.response.id),
+      directlyComparable: comparable.has(entry),
       comparisonCount: entry.basis && groups.has(entry.basis) ? groups.get(entry.basis).length : 1,
     })),
     groups: [...groups.entries()].filter(([, group]) => group.length > 1).map(([basis, group]) => ({
