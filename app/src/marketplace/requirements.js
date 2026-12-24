@@ -705,9 +705,9 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       drafts = next;
-      statusMessage = action === 'add-clarification-question'
-        ? 'Clarification question saved privately. It has not been sent to the supplier.'
-        : 'Private clarification question removed.';
+      statusMessage = action === 'remove-clarification-question'
+        ? 'Private clarification question removed.'
+        : 'Clarification question saved privately. It has not been sent to the supplier.';
       onChange();
       return;
     }
