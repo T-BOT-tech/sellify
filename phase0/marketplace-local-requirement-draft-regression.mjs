@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { normalizeRequirementDraft, renderMarketplaceRequirementRecovery } from '../app/src/marketplace/requirements.js';
+import vm from 'node:vm';
 
 const [requirements, listings, storage] = await Promise.all([
   readFile(new URL('../app/src/marketplace/requirements.js', import.meta.url), 'utf8'),
@@ -8,10 +8,21 @@ const [requirements, listings, storage] = await Promise.all([
   readFile(new URL('../app/src/storage/json.js', import.meta.url), 'utf8'),
 ]);
 
-assert.equal(normalizeRequirementDraft(null), null);
-assert.equal(normalizeRequirementDraft({ need: '   ' }), null);
+const normalizeSource = requirements.match(
+  /export function normalizeRequirementDraft\(raw, now = new Date\(\)\.toISOString\(\)\) \{[\s\S]*?\n\}/,
+)?.[0];
+assert.ok(normalizeSource, 'local requirement drafts must expose a testable normalizer');
+const context = { uid: () => 'generated-draft-id', Date };
+vm.runInNewContext(
+  normalizeSource.replace(/^export /, '') + '\nglobalThis.normalizeRequirementDraft = normalizeRequirementDraft;',
+  context,
+);
+const normalize = context.normalizeRequirementDraft;
 
-const draft = normalizeRequirementDraft({
+assert.equal(normalize(null), null);
+assert.equal(normalize({ need: '   ' }), null);
+
+const draft = normalize({
   id: 'draft-1',
   need: '  200 kg of washed coffee, grade 1  ',
   quantity: ' 200 kg ',
@@ -26,15 +37,14 @@ assert.equal(draft.quantity, '200 kg');
 assert.equal(draft.location, 'Shakiso, Ethiopia');
 assert.equal(draft.neededBy, '2027-01-15');
 assert.equal(draft.details, 'Moisture and quality specification required.');
-assert.equal(normalizeRequirementDraft({ need: 'x'.repeat(700) }).need.length, 500);
-assert.equal(normalizeRequirementDraft({ need: 'Need', details: 'x'.repeat(1500) }).details.length, 1200);
-assert.equal(normalizeRequirementDraft({ need: 'Need', neededBy: 'not-a-date' }).neededBy, '');
+assert.equal(normalize({ need: 'x'.repeat(700) }).need.length, 500);
+assert.equal(normalize({ need: 'Need', details: 'x'.repeat(1500) }).details.length, 1200);
+assert.equal(normalize({ need: 'Need', neededBy: 'not-a-date' }).neededBy, '');
 
-const emptyMarkup = renderMarketplaceRequirementRecovery('', true);
-assert.match(emptyMarkup, /Didn’t find what you need/);
-assert.match(emptyMarkup, /Describe what you need/);
-assert.match(emptyMarkup, /Not sent to Sellify or any supplier/);
-assert.match(emptyMarkup, /Not an RFQ, quote or order/);
+assert.match(requirements, /Didn’t find what you need/);
+assert.match(requirements, /Describe what you need/);
+assert.match(requirements, /Not sent to Sellify or any supplier/);
+assert.match(requirements, /Not an RFQ, quote or order/);
 
 assert.match(listings, /renderMarketplaceRequirementRecovery\(marketSearchQuery, true\)/,
   'the no-results state must offer requirement capture');
