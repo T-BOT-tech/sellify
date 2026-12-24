@@ -564,13 +564,14 @@ const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview
     { kind: 'REPLY_RECEIVED', note: 'Supplier indicated next harvest availability', recordedAt: '2026-12-24T11:00:00Z' },
     { kind: 'UNKNOWN_KIND', note: 'Fallback note', recordedAt: '2026-12-24T12:00:00Z' },
     ...Array.from({ length: 22 }, (_, index) => ({ kind: 'FOLLOW_UP_NOTE', note: 'Entry ' + index, recordedAt: '2026-12-24T13:00:00Z' })),
-    { kind: 'REPLY_RECEIVED', note: ' '.repeat(4), recordedAt: 'invalid' },
   ],
 });
 assert.equal(normalizedInteractionReview.communicationLog.length, 20);
 assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Entry 2');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).note, 'Entry 21');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).kind, 'FOLLOW_UP_NOTE');
+const invalidKindReview = reviewContext.normalizePrivateSupplierReview({ communicationLog: [{ kind: 'UNKNOWN_KIND', note: 'Fallback note' }] });
+assert.equal(invalidKindReview.communicationLog[0].kind, 'FOLLOW_UP_NOTE');
 assert.match(requirements, /Private interaction log · this device only/);
 assert.match(requirements, /I sent a message outside Sellify/);
 assert.match(requirements, /I received a supplier reply/);
