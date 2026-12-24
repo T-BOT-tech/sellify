@@ -42,6 +42,60 @@ function setMarketplaceListings(next) { marketplaceListings = next; }
 
 let marketSearchQuery = '';
 let marketActiveCategory = 'ALL';
+let marketplaceSellerCandidates = [];
+let marketplaceSellerDiscoveryTimer = null;
+let marketplaceSellerDiscoveryRequest = 0;
+
+function renderMarketplaceSellerDiscovery() {
+  if (!marketplaceSellerCandidates.length) return '';
+  return `
+    <section class="market-seller-discovery" aria-label="Marketplace sellers">
+      <div class="market-seller-discovery-heading">
+        <h3>Sellers with Marketplace presence</h3>
+        <small>Organizations with catalog items currently listed on Marketplace</small>
+      </div>
+      <div class="market-seller-discovery-list">
+        ${marketplaceSellerCandidates.map(candidate => {
+          const organization = candidate.organization || {};
+          const name = organization.name || 'Marketplace seller';
+          const count = Number(candidate.marketplacePresence?.listingCount || 0);
+          return `
+            <article class="market-seller-discovery-card">
+              <strong>${escapeHtml(name)}</strong>
+              <span>${count} listed catalog item${count === 1 ? '' : 's'}</span>
+              <small>${escapeHtml([organization.country, organization.currency].filter(Boolean).join(' · '))}</small>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+export async function fetchMarketplaceSellerDiscovery(search = marketSearchQuery) {
+  const requestId = ++marketplaceSellerDiscoveryRequest;
+  const syncBase = config.syncUrl || window.location.origin;
+  const params = new URLSearchParams({
+    providers: 'commerce.marketplace,commerce.organization',
+    limit: '50',
+  });
+  if (String(search || '').trim()) params.set('search', String(search).trim());
+  try {
+    const response = await fetch(`${syncBase.replace(/\/$/, '')}/api/discovery?${params.toString()}`);
+    if (!response.ok) throw new Error(`Discovery request failed: ${response.status}`);
+    const data = await response.json();
+    if (requestId !== marketplaceSellerDiscoveryRequest) return;
+    marketplaceSellerCandidates = (Array.isArray(data.candidates) ? data.candidates : [])
+      .filter(candidate => candidate?.entityType === 'seller_organization')
+      .slice(0, 12);
+    renderMarketplace();
+  } catch (error) {
+    if (requestId !== marketplaceSellerDiscoveryRequest) return;
+    console.warn('[Marketplace] Public seller discovery unavailable:', error);
+    marketplaceSellerCandidates = [];
+    renderMarketplace();
+  }
+}
+
 
 export async function fetchMarketplaceListings() {
   const syncBase = config.syncUrl || window.location.origin;
@@ -75,22 +129,31 @@ export async function fetchMarketplaceListings() {
   } catch (e) {
     console.log('[Marketplace] Offline mode — using cached marketplace listings:', e);
   }
+  void fetchMarketplaceSellerDiscovery(marketSearchQuery);
 }
 
 export function onMarketSearchInput(val) {
   marketSearchQuery = (val || '').trim().toLowerCase();
+  marketplaceSellerDiscoveryRequest += 1; // Invalidate an older in-flight query immediately, before debounce.
   const clearBtn = document.getElementById('clearMarketSearchBtn');
   if (clearBtn) clearBtn.style.display = marketSearchQuery ? 'block' : 'none';
   renderMarketplace();
+  clearTimeout(marketplaceSellerDiscoveryTimer);
+  marketplaceSellerDiscoveryTimer = setTimeout(() => {
+    void fetchMarketplaceSellerDiscovery(marketSearchQuery);
+  }, 250);
 }
 
 export function clearMarketSearch() {
   const input = document.getElementById('marketSearchInput');
   if (input) input.value = '';
   marketSearchQuery = '';
+  marketplaceSellerDiscoveryRequest += 1;
   const clearBtn = document.getElementById('clearMarketSearchBtn');
   if (clearBtn) clearBtn.style.display = 'none';
   renderMarketplace();
+  clearTimeout(marketplaceSellerDiscoveryTimer);
+  void fetchMarketplaceSellerDiscovery('');
 }
 
 // Takes the clicked pill element (not a raw category string) — see the
@@ -144,7 +207,7 @@ export function renderMarketplace() {
       <div class="empty">
         <svg class="icon"><use href="#i-search"/></svg> No items found matching "${escapeHtml(marketSearchQuery || marketActiveCategory)}"<br>
         <small style="opacity:0.7;">Try another search or describe what you need below.</small>
-      </div>` + renderMarketplaceRequirementRecovery(marketSearchQuery, true);
+      </div>` + renderMarketplaceSellerDiscovery() + renderMarketplaceRequirementRecovery(marketSearchQuery, true);
     bindMarketplaceRequirementRecovery(container, renderMarketplace);
     return;
   }
@@ -215,7 +278,7 @@ export function renderMarketplace() {
               : (deliveryRuleChanged ? '<small class="market-quantity-warning">Delivery quantity rules changed. Review the cart selection.</small>' : '')))}
       </div>
     `;
-  }).join('') + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
+  }).join('') + renderMarketplaceSellerDiscovery() + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
 
   bindMarketplaceRequirementRecovery(container, renderMarketplace);
   updateMultiCartBar();
