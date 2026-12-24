@@ -87,7 +87,7 @@ function normalizePrivateSupplierReview(raw) {
     communicationLog: (Array.isArray(raw?.communicationLog) ? raw.communicationLog : []).slice(-20).map(item => ({
       kind: ['SENT_EXTERNALLY', 'REPLY_RECEIVED', 'FOLLOW_UP_NOTE'].includes(String(item?.kind || '')) ? String(item.kind) : 'FOLLOW_UP_NOTE',
       note: String(item?.note || '').trim().slice(0, 1000),
-      occurredAt: String(item?.occurredAt || '').slice(0, 40),
+      recordedAt: String(item?.recordedAt || '').slice(0, 40),
     })).filter(item => item.note),
     shareApprovedQuestions: [...new Set((Array.isArray(raw?.shareApprovedQuestions) ? raw.shareApprovedQuestions : [])
       .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))]
@@ -563,7 +563,7 @@ function supplierShortlistMarkup(draft) {
           '<strong>Private interaction log · this device only</strong>' +
           ((snapshot.privateReview?.communicationLog || []).map(item =>
             '<article><small>' + escapeHtml(item.kind === 'SENT_EXTERNALLY' ? 'Marked sent outside Sellify' : item.kind === 'REPLY_RECEIVED' ? 'Supplier reply recorded' : 'Private follow-up note') +
-            (item.occurredAt ? ' · ' + escapeHtml(new Date(item.occurredAt).toLocaleString()) : '') + '</small><p>' + escapeHtml(item.note) + '</p></article>'
+            (item.recordedAt ? ' · ' + escapeHtml(new Date(item.recordedAt).toLocaleString()) : '') + '</small><p>' + escapeHtml(item.note) + '</p></article>'
           ).join('') || '<small>No interactions recorded yet.</small>') +
           '<label>Record an interaction after it occurs' +
             '<select data-supplier-log-kind data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">' +
@@ -576,7 +576,7 @@ function supplierShortlistMarkup(draft) {
             '<textarea data-supplier-log-note data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="1000" rows="3" placeholder="Record a manually observed event or summarize the reply. Avoid unnecessary personal/contact information."></textarea>' +
           '</label>' +
           '<button type="button" data-requirement-action="record-supplier-interaction" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save interaction privately</button>' +
-          '<small>Sellify does not verify that a message was sent or a reply received. These are buyer-entered notes, not supplier-authored messages or verified delivery records.</small>' +
+          '<small>Sellify does not verify that a message was sent or a reply received. Timestamps are when the buyer recorded the note, not independently verified event times. These are buyer-entered notes, not supplier-authored messages or verified delivery records.</small>' +
         '</section>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
         '<button type="button" data-requirement-action="prepare-supplier-message" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Prepare supplier-specific message</button>' +
@@ -936,18 +936,18 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         onChange();
         return;
       }
-      const occurredAt = new Date().toISOString();
+      const recordedAt = new Date().toISOString();
       const kind = ['SENT_EXTERNALLY', 'REPLY_RECEIVED', 'FOLLOW_UP_NOTE'].includes(String(kindControl?.value || ''))
         ? String(kindControl.value) : 'FOLLOW_UP_NOTE';
       const shortlist = (draft.shortlist || []).map(entry => {
         if (entry.fingerprint !== supplierKey) return entry;
         const review = normalizePrivateSupplierReview(entry.privateReview);
-        review.communicationLog = [...review.communicationLog, { kind, note, occurredAt }].slice(-20);
-        review.updatedAt = occurredAt;
+        review.communicationLog = [...review.communicationLog, { kind, note, recordedAt }].slice(-20);
+        review.updatedAt = recordedAt;
         return { ...entry, privateReview: review };
       });
       const next = drafts.map(item => item.id === draft.id
-        ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: occurredAt }) : item);
+        ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: recordedAt }) : item);
       const saved = await saveJSONAsync(STORAGE_KEY, next);
       if (!saved) {
         statusMessage = 'Could not save this interaction on the device.';
