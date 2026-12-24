@@ -1019,3 +1019,32 @@ assert.equal(buildConfirmation(confirmationDraft, 'unknown-supplier', 'response-
 assert.match(requirements, /prepare-response-confirmation/);
 assert.match(requirements, /download-response-confirmation/);
 assert.match(requirements, /nothing has been sent/);
+
+
+// Buyer-maintained supplier response evidence review remains private and explicitly unverified.
+const evidenceReviewStart = requirements.indexOf('function normalizeSupplierResponseReview');
+const evidenceReviewEnd = requirements.indexOf('function normalizeSupplierResponse(raw', evidenceReviewStart);
+assert.ok(evidenceReviewStart >= 0 && evidenceReviewEnd > evidenceReviewStart,
+  'response evidence review normalizer must be independently testable');
+const evidenceReviewContext = {};
+vm.runInNewContext(
+  requirements.slice(evidenceReviewStart, evidenceReviewEnd) +
+    '\nglobalThis.normalizeSupplierResponseReview = normalizeSupplierResponseReview;',
+  evidenceReviewContext,
+);
+const normalizeEvidenceReview = evidenceReviewContext.normalizeSupplierResponseReview;
+assert.equal(normalizeEvidenceReview({ status: 'BUYER_RECORDED_CONFIRMATION' }).status, 'BUYER_RECORDED_CONFIRMATION');
+assert.equal(normalizeEvidenceReview({ status: 'SUPPLIER_VERIFIED' }).status, 'NOT_REVIEWED',
+  'unknown or overclaiming states must fail closed');
+assert.equal(normalizeEvidenceReview({ status: 'DISPUTED', note: '  check the changed price  ' }).note, 'check the changed price');
+assert.equal(normalizeEvidenceReview({ status: 'OUTDATED' }).status, 'OUTDATED');
+assert.equal(normalizeEvidenceReview({ status: 'CONFIRMATION_REQUESTED', history: Array.from({ length: 12 }, (_, i) => ({
+  status: 'NOT_REVIEWED', note: 'old ' + i, recordedAt: '2026-12-01T00:00:00Z',
+})) }).history.length, 10, 'follow-up history must be bounded');
+assert.match(requirements, /save-response-evidence-review/);
+assert.match(requirements, /Buyer recorded confirmation/);
+assert.match(requirements, /Sellify has not verified the sender/);
+assert.match(requirements, /verificationReview: existing\.verificationReview/,
+  'correcting commercial terms must preserve the separate evidence review');
+assert.match(requirements, /Private response evidence follow-up/);
+assert.match(requirements, /history limit/);
