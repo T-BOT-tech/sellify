@@ -390,7 +390,7 @@ assert.ok(reportStart >= 0 && reportEnd > reportStart, 'private commercial compa
 const reportContext = comparisonContext;
 vm.runInNewContext(
   requirements.slice(reportStart, reportEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.buildLocalSupplierCommercialComparisonReport = buildLocalSupplierCommercialComparisonReport;',
+    '\nglobalThis.buildLocalSupplierCommercialComparisonReport = buildLocalSupplierCommercialComparisonReport;',
   reportContext,
 );
 const commercialReport = reportContext.buildLocalSupplierCommercialComparisonReport({
@@ -410,6 +410,7 @@ const commercialReport = reportContext.buildLocalSupplierCommercialComparisonRep
   ],
 });
 assert.match(commercialReport, /BUYER-PRIVATE LOCAL REPORT/);
+assert.ok(commercialReport.includes('\n## Requirement\n'), 'report sections must be separated by real newlines');
 assert.match(commercialReport, /Supplier A/);
 assert.match(commercialReport, /Supplier B/);
 assert.match(commercialReport, /Correction versions preserved: 1/);
