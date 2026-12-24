@@ -1747,6 +1747,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
             recordedAt: existing.recordedAt,
             updatedAt: recordedAt,
             lastCorrectionNote: String(values.correctionNote || '').trim().slice(0, 240),
+            verificationReview: existing.verificationReview,
             revisionHistory: [...existing.revisionHistory, previousVersion],
           });
         } else {
