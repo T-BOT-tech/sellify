@@ -401,7 +401,7 @@ const commercialReport = reportContext.buildLocalSupplierCommercialComparisonRep
     { fingerprint: 'a', profile: { displayName: 'Supplier A' }, privateReview: { supplierResponses: [{
       id: 'a1', responseSummary: 'Offer summary', priceAmount: 120, currency: 'ETB', priceUnit: 'kg',
       quantityBasis: 'per 1 kg', includedCosts: 'transport included', taxTreatment: 'VAT excluded',
-      recordedAt: '2026-12-24T10:00:00Z', revisionHistory: [{ responseSummary: 'Old price' }],
+      recordedAt: '2026-12-24T10:00:00Z', revisionHistory: [{ responseSummary: 'Old price', priceAmount: 115, currency: 'ETB', priceUnit: 'kg', supersededAt: '2026-12-24T09:00:00Z', correctionNote: 'Buyer corrected transcription' }],
     }] } },
     { fingerprint: 'b', profile: { displayName: 'Supplier B' }, privateReview: { supplierResponses: [{
       id: 'b1', responseSummary: 'Different cost basis', priceAmount: 130, currency: 'ETB', priceUnit: 'kg',
@@ -414,6 +414,9 @@ assert.ok(commercialReport.includes('\n## Requirement\n'), 'report sections must
 assert.match(commercialReport, /Supplier A/);
 assert.match(commercialReport, /Supplier B/);
 assert.match(commercialReport, /Correction versions preserved: 1/);
+assert.match(commercialReport, /Preserved correction history:/);
+assert.match(commercialReport, /Old price — 115 ETB \/ kg — correction note: Buyer corrected transcription/);
+assert.match(commercialReport, /Minimum order: not stated/);
 assert.match(commercialReport, /Comparison gaps: No matching second response/);
 assert.match(commercialReport, /not a Commerce Quote/);
 assert.match(requirements, /download-commercial-comparison/);
