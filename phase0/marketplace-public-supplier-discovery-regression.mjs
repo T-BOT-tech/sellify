@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import {
+  getDatabaseForTests,
+  getOrCreateUserByTelegram,
+  createTenantForUser,
+  setProcurementSupplierParticipation,
+  upsertSupplierNetworkProfile,
+  upsertSupplierNetworkCapability,
+  upsertSupplierNetworkCatalogListing,
+  upsertSupplierNetworkCapacity,
+  discoverPublicSupplierNetwork,
+  discoverSupplierNetwork,
+} from '../backend/lib/store-sqlite.js';
+import { publicSupplierNetworkDiscoveryProvider } from '../backend/lib/discovery/public-supplier-network-provider.js';
+
+const suffix = Date.now().toString(36);
+const db = getDatabaseForTests();
+
+async function makeSupplier(label, visibility = 'PUBLIC', discoverable = true) {
+  const user = await getOrCreateUserByTelegram('public_supplier_' + label + '_' + suffix, 'Public supplier regression');
+  const tenant = await createTenantForUser({
+    userId: user.id,
+    sellerName: label + ' tenant',
+    businessType: 'wholesale',
+    country: 'ET',
+    currency: 'ETB',
+    timezone: 'Africa/Addis_Ababa',
+  });
+  const row = db.prepare('SELECT organization_id FROM tenants WHERE chat_id=?').get(tenant.chatId);
+  const actor = { userId: user.id, role: 'owner', organizationId: row.organization_id, chatId: tenant.chatId };
+  await setProcurementSupplierParticipation(tenant.chatId, { status: 'ACTIVE', discoverable }, actor);
+  await upsertSupplierNetworkProfile(tenant.chatId, {
+    displayName: label,
+    description: 'Published wholesale coffee supplier',
+    businessCategories: ['AGRICULTURE', 'WHOLESALE'],
+    serviceSummary: 'Coffee and agricultural supply',
+    visibility,
+    status: 'PUBLISHED',
+  }, actor);
+  return { tenant, user, organizationId: row.organization_id, actor };
+}
+
+const publicSupplier = await makeSupplier('Public Coffee Supplier ' + suffix, 'PUBLIC', true);
+const networkSupplier = await makeSupplier('Network Only Supplier ' + suffix, 'NETWORK', true);
+const undiscoverableSupplier = await makeSupplier('Unlisted Supplier ' + suffix, 'PUBLIC', false);
+
+const productId = 'public_coffee_' + suffix;
+db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)').run(
+  publicSupplier.tenant.chatId,
+  productId,
+  JSON.stringify({ id: productId, name: 'Washed Coffee Beans', category: 'Coffee' }),
+  25000,
+  0,
+  0,
+  new Date().toISOString(),
+  0,
+  'ETB',
+);
+const capability = await upsertSupplierNetworkCapability(publicSupplier.tenant.chatId, {
+  code: 'COFFEE_WHOLESALE',
+  name: 'Coffee wholesale',
+  category: 'distribution',
+  visibility: 'PUBLIC',
+}, publicSupplier.actor);
+await upsertSupplierNetworkCatalogListing(publicSupplier.tenant.chatId, {
+  productId,
+  description: 'Public coffee supply listing',
+  unit: 'kg',
+  minimumOrderQuantity: 50,
+  indicativePriceMinor: 25000,
+  currency: 'ETB',
+  leadTimeDays: 7,
+  visibility: 'PUBLIC',
+  status: 'ACTIVE',
+}, publicSupplier.actor);
+await upsertSupplierNetworkCapacity(publicSupplier.tenant.chatId, {
+  subjectType: 'PRODUCT',
+  subjectId: productId,
+  quantity: 500,
+  unit: 'kg',
+  periodType: 'RANGE',
+  periodStart: '2026-12-01T00:00:00.000Z',
+  periodEnd: '2026-12-31T23:59:59.999Z',
+  availability: 'AVAILABLE',
+  visibility: 'PUBLIC',
+}, publicSupplier.actor);
+
+// A PUBLIC profile may be discoverable while its NETWORK catalog record is not.
+const hiddenProductId = 'network_private_' + suffix;
+db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)').run(
+  publicSupplier.tenant.chatId,
+  hiddenProductId,
+  JSON.stringify({ id: hiddenProductId, name: 'Confidential Cocoa Contract' }),
+  99999,
+  1,
+  0,
+  new Date().toISOString(),
+  0,
+  'ETB',
+);
+await upsertSupplierNetworkCatalogListing(publicSupplier.tenant.chatId, {
+  productId: hiddenProductId,
+  description: 'Must remain hidden from public discovery',
+  unit: 'kg',
+  visibility: 'NETWORK',
+  status: 'ACTIVE',
+}, publicSupplier.actor);
+
+const rows = await discoverPublicSupplierNetwork({ search: 'Washed Coffee Beans', limit: 20 });
+assert.equal(rows.length, 1, 'public search should match public supplier catalog product names');
+assert.equal(rows[0].organizationId, publicSupplier.organizationId);
+assert.equal(rows[0].profile.visibility, 'PUBLIC');
+assert.equal(rows[0].catalog.some(item => item.productId === productId), true);
+assert.equal(rows[0].catalog.some(item => item.productId === hiddenProductId), false,
+  'NETWORK catalog listings must not leak through a PUBLIC supplier profile');
+assert.equal(rows.some(item => item.organizationId === networkSupplier.organizationId), false,
+  'NETWORK profiles must not be exposed publicly');
+assert.equal(rows.some(item => item.organizationId === undiscoverableSupplier.organizationId), false,
+  'non-discoverable suppliers must not be exposed publicly');
+assert.equal(rows[0].marketplace, null, 'public Supplier Network projection must not inherit Marketplace stock/price projection');
+
+const candidate = publicSupplierNetworkDiscoveryProvider.normalize(rows[0]);
+assert.equal(candidate.source, 'supplier-network.public');
+assert.equal(candidate.sourceAuthority, 'supplier_network');
+assert.equal(candidate.entityType, 'supplier');
+assert.equal(candidate.organization.name, rows[0].profile.displayName);
+assert.equal(candidate.catalog[0].productId, productId);
+assert.equal(candidate.capacitySignals[0].source, 'DECLARED');
+assert.equal(candidate.capacitySignals[0].commitment, false);
+assert.equal(candidate.availability.operationalAvailability, 'UNASSESSED');
+assert.equal(candidate.relationshipActive, false);
+assert.deepEqual(candidate.actions, []);
+assert.equal(JSON.stringify(candidate).includes('supplierSku'), false);
+assert.equal(JSON.stringify(candidate).includes('Confidential Cocoa Contract'), false);
+assert.equal(JSON.stringify(candidate).includes('primaryContactReference'), false);
+
+const before = db.prepare('SELECT COUNT(*) AS n FROM supplier_network_profiles').get().n;
+await publicSupplierNetworkDiscoveryProvider.search({ search: 'Public Coffee Supplier ' + suffix });
+const after = db.prepare('SELECT COUNT(*) AS n FROM supplier_network_profiles').get().n;
+assert.equal(after, before, 'public discovery must remain read-only');
+
+// Existing tenant-scoped discovery still requires buyer tenant context and actor.
+await assert.rejects(
+  () => discoverSupplierNetwork('', { search: 'Public Coffee Supplier ' + suffix }, null),
+  error => error.code === 'TENANT_NOT_FOUND' || error.statusCode === 404 || error.code === 'PROCUREMENT_ACTOR_REQUIRED',
+);
+
+console.log('Marketplace public Supplier Network discovery regression: PASS');

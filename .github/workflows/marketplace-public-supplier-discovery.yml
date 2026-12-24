@@ -1,0 +1,30 @@
+name: Marketplace Public Supplier Discovery
+
+on:
+  pull_request:
+    paths:
+      - "backend/lib/store-sqlite.js"
+      - "backend/lib/discovery/**"
+      - "phase0/marketplace-public-supplier-discovery-regression.mjs"
+      - ".github/workflows/marketplace-public-supplier-discovery.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/lib/store-sqlite.js"
+      - "backend/lib/discovery/**"
+      - "phase0/marketplace-public-supplier-discovery-regression.mjs"
+      - ".github/workflows/marketplace-public-supplier-discovery.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  public-supplier-discovery:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node phase0/marketplace-public-supplier-discovery-regression.mjs
