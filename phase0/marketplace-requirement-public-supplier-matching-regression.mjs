@@ -245,6 +245,7 @@ const decisionContext = {
   normalizePrivateSupplierReview: value => ({
     status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
     note: String(value?.note || '').trim().slice(0, 500),
+    clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
   }),
 };
 vm.runInNewContext(
@@ -284,6 +285,7 @@ const briefContext = {
   normalizePrivateSupplierReview: value => ({
     status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
     note: String(value?.note || '').trim().slice(0, 500),
+    clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
   }),
 };
 vm.runInNewContext(
