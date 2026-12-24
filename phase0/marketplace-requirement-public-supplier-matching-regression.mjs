@@ -353,6 +353,46 @@ const duplicateIdComparison = comparisonContext.deriveLocalSupplierResponseCompa
 ] });
 assert.equal(duplicateIdComparison.entries.every(item => !item.directlyComparable), true, 'duplicate local IDs must not make incompatible prices comparable');
 
+const termsStart = requirements.indexOf('export function evaluateLocalSupplierResponseTerms');
+const termsEnd = requirements.indexOf('function supplierResponseComparisonMarkup', termsStart);
+assert.ok(termsStart >= 0 && termsEnd > termsStart, 'local response term review must be a pure projection');
+const termsContext = {
+  parseRequirementQuantity: value => {
+    const match = String(value || '').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
+    return match ? { quantity: Number(match[1]), unit: match[2].toLowerCase() } : null;
+  },
+};
+vm.runInNewContext(
+  requirements.slice(termsStart, termsEnd).replace(/^export /gm, '') +
+    '\\nglobalThis.evaluateLocalSupplierResponseTerms = evaluateLocalSupplierResponseTerms;',
+  termsContext,
+);
+const evaluateTerms = termsContext.evaluateLocalSupplierResponseTerms;
+const baseTerms = {
+  priceAmount: 125, currency: 'ETB', priceUnit: 'kg', quantityBasis: 'per 1 kg',
+  minimumOrderQuantity: 250, minimumOrderUnit: 'KG', leadTimeDays: 14,
+  validUntil: '2027-01-15', includedCosts: 'Transport included', taxTreatment: 'VAT excluded',
+  conditions: 'Subject to inspection',
+};
+const belowMinimum = evaluateTerms({ quantity: '200 kg' }, baseTerms);
+assert.equal(belowMinimum.minimumOrderStatus, 'BELOW_REPORTED_MINIMUM');
+assert.equal(belowMinimum.recordedCount, 10);
+assert.equal(belowMinimum.missingFields.length, 0);
+const atMinimum = evaluateTerms({ quantity: '250 kg' }, baseTerms);
+assert.equal(atMinimum.minimumOrderStatus, 'AT_OR_ABOVE_REPORTED_MINIMUM');
+assert.equal(evaluateTerms({ quantity: '250 litre' }, baseTerms).minimumOrderStatus, 'UNIT_DIFFERS');
+assert.equal(evaluateTerms({ quantity: 'unclear' }, baseTerms).minimumOrderStatus, 'REQUIREMENT_QUANTITY_UNCLEAR');
+assert.equal(evaluateTerms({ quantity: '200 kg' }, { ...baseTerms, minimumOrderQuantity: null }).minimumOrderStatus, 'MINIMUM_NOT_STATED');
+const gaps = evaluateTerms({ quantity: '200 kg' }, { responseSummary: 'A response' });
+assert.equal(gaps.recordedCount, 0);
+assert.ok(gaps.missingFields.includes('Price amount'));
+assert.ok(gaps.missingFields.includes('Tax treatment'));
+assert.match(requirements, /Recorded terms review/);
+assert.match(requirements, /Requested quantity check:/);
+assert.match(requirements, /not independent verification/);
+assert.match(styles, /market-requirement-response-term-review/);
+
+
 assert.match(requirements, /Saved supplier shortlist/);
 assert.match(requirements, /may be out of date/);
 assert.match(requirements, /private to this device/i);
