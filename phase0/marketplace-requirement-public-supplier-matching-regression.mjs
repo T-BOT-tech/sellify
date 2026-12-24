@@ -991,6 +991,12 @@ const confirmationDraft = {
           receivedOn: '2027-01-14',
           sourceReference: 'PRIVATE SOURCE REF 123',
           lastCorrectionNote: 'PRIVATE CORRECTION NOTE',
+          verificationReview: {
+            status: 'BUYER_RECORDED_CONFIRMATION',
+            note: 'PRIVATE EVIDENCE REVIEW NOTE',
+            recordedAt: '2027-01-14T12:00:00Z',
+            history: [{ status: 'CONFIRMATION_REQUESTED', note: 'PRIVATE EVIDENCE HISTORY', recordedAt: '2027-01-13T12:00:00Z' }],
+          },
           revisionHistory: [{ responseSummary: 'PRIVATE OLD VERSION' }],
         }],
       },
@@ -1013,7 +1019,7 @@ assert.match(confirmationMessage.body, /Transport included/);
 assert.match(confirmationMessage.body, /VAT excluded/);
 assert.match(confirmationMessage.body, /Please confirm which items are accurate, correct any errors/);
 assert.match(confirmationMessage.body, /not an order, accepted offer, Commerce Quote/);
-assert.doesNotMatch(confirmationMessage.body, /PRIVATE BUYER ASSESSMENT|PRIVATE RESPONSE NOTE|PRIVATE SOURCE REF 123|WRITTEN_MESSAGE|2027-01-14|PRIVATE CORRECTION NOTE|PRIVATE OLD VERSION|Other Supplier|999/);
+assert.doesNotMatch(confirmationMessage.body, /PRIVATE BUYER ASSESSMENT|PRIVATE RESPONSE NOTE|PRIVATE SOURCE REF 123|PRIVATE EVIDENCE REVIEW NOTE|PRIVATE EVIDENCE HISTORY|BUYER_RECORDED_CONFIRMATION|WRITTEN_MESSAGE|2027-01-14|PRIVATE CORRECTION NOTE|PRIVATE OLD VERSION|Other Supplier|999/);
 assert.equal(buildConfirmation(confirmationDraft, 'supplier-one', 'missing-response'), null);
 assert.equal(buildConfirmation(confirmationDraft, 'unknown-supplier', 'response-one'), null);
 assert.match(requirements, /prepare-response-confirmation/);
