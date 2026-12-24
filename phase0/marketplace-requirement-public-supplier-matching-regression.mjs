@@ -208,6 +208,37 @@ const questionsDraft = shortlistContext.normalizeRequirementDraft({
 assert.equal(questionsDraft.shortlist[0].privateReview.clarificationQuestions.length, 8);
 assert.equal(questionsDraft.shortlist[0].privateReview.clarificationQuestions[0], 'Can you confirm current harvest period?');
 assert.equal(JSON.stringify(questionsDraft).includes('This ninth question'), false);
+
+const suggestionStart = requirements.indexOf('export function deriveClarificationQuestionSuggestions');
+const suggestionEnd = requirements.indexOf('// Derive a local decision view', suggestionStart);
+assert.ok(suggestionStart >= 0 && suggestionEnd > suggestionStart, 'clarification suggestions must be a pure deterministic helper');
+const suggestionContext = {
+  normalizePrivateSupplierReview: value => ({
+    status: value?.status || 'CONSIDERING',
+    note: String(value?.note || '').slice(0, 500),
+    clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
+  }),
+};
+vm.runInNewContext(
+  requirements.slice(suggestionStart, suggestionEnd).replace(/^export /gm, '') +
+    '\nglobalThis.deriveClarificationQuestionSuggestions = deriveClarificationQuestionSuggestions;',
+  suggestionContext,
+);
+const deriveSuggestions = suggestionContext.deriveClarificationQuestionSuggestions;
+const suggestions = deriveSuggestions(
+  { quantity: '200 kg', location: 'Bishoftu' },
+  { catalog: [], serviceAreas: [], capabilities: [], profile: { businessCategories: [] }, privateReview: { clarificationQuestions: ['Which delivery or service areas can you currently support?'] } },
+);
+assert.ok(suggestions.some(question => /minimum order quantity/i.test(question)));
+assert.ok(suggestions.some(question => /lead time/i.test(question)));
+assert.ok(suggestions.some(question => /Bishoftu/i.test(question)));
+assert.equal(suggestions.includes('Which delivery or service areas can you currently support?'), false,
+  'already saved questions must not be suggested again');
+assert.equal(suggestions.length <= 8, true);
+assert.match(requirements, /add-suggested-clarification-question/);
+assert.match(requirements, /Suggested from information not present in this saved snapshot/);
+assert.match(requirements, /deterministic prompts derived only from absent fields/i);
+assert.match(styles, /market-requirement-clarification-suggestions/);
 assert.match(requirements, /data-supplier-question-input/);
 assert.match(requirements, /add-clarification-question/);
 assert.match(requirements, /remove-clarification-question/);
