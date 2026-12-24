@@ -891,6 +891,26 @@ export function buildPrivateSourcingDecisionDossier(draft) {
     lines.push('');
   });
   if (!interactionCount) lines.push('No interaction history recorded.');
+  lines.push('', '## Private response evidence follow-up', '');
+  let evidenceReviewCount = 0;
+  normalized.shortlist.forEach(snapshot => {
+    const privateReview = normalizePrivateSupplierReview(snapshot.privateReview);
+    privateReview.supplierResponses.forEach(response => {
+      const evidence = normalizeSupplierResponseReview(response.verificationReview);
+      evidenceReviewCount += 1;
+      lines.push('### ' + (value(snapshot.profile?.displayName) || 'Public supplier') + ' — ' + value(response.responseSummary));
+      lines.push('');
+      lines.push('- Buyer-maintained status: ' + evidence.status);
+      lines.push('- Review recorded: ' + (evidence.recordedAt || 'not recorded'));
+      if (evidence.note) lines.push('- Private follow-up note: ' + value(evidence.note));
+      if (evidence.history.length) {
+        lines.push('- Prior follow-up states:');
+        evidence.history.forEach(item => lines.push('  - ' + item.status + ' (' + (item.recordedAt || 'time not recorded') + ')' + (item.note ? ': ' + value(item.note) : '')));
+      }
+      lines.push('');
+    });
+  });
+  if (!evidenceReviewCount) lines.push('No response evidence follow-up reviews recorded.');
   lines.push('', '## Buyer-private sourcing working brief', '');
   lines.push(buildLocalSourcingBrief(normalized, { includePrivateReview: true }));
   lines.push('', '## Buyer-private commercial response comparison', '');
