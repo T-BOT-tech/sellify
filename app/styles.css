@@ -2286,3 +2286,36 @@
 @media (max-width: 480px) {
   .market-requirement-decision-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* Buyer-authored clarification questions remain private and unsent. */
+.market-requirement-clarifications {
+  display: grid; gap: 6px; padding-top: 7px; border-top: 1px solid var(--line);
+}
+.market-requirement-clarifications > strong { font-size: 10px; }
+.market-requirement-clarifications > small { font-size: 9px; opacity: .68; }
+.market-requirement-clarifications ul {
+  display: grid; gap: 5px; margin: 0; padding: 0; list-style: none;
+}
+.market-requirement-clarifications li {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 7px;
+  padding: 6px 7px; border: 1px solid var(--line); border-radius: 7px;
+}
+.market-requirement-clarifications li span { min-width: 0; font-size: 10px; overflow-wrap: anywhere; }
+.market-requirement-clarifications label {
+  display: grid; gap: 4px; font-size: 10px; font-weight: 600;
+}
+.market-requirement-clarifications textarea {
+  width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--surface); color: var(--ink);
+  font: 400 11px var(--sans); resize: vertical;
+}
+.market-requirement-clarifications button {
+  min-height: 29px; padding: 5px 8px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--surface); color: var(--ink);
+  font: 600 9px var(--sans); cursor: pointer; flex-shrink: 0;
+}
+.market-requirement-clarifications button:focus-visible,
+.market-requirement-clarifications textarea:focus-visible {
+  outline: 2px solid var(--teal); outline-offset: 2px;
+}
