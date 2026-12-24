@@ -2198,3 +2198,40 @@
 .market-requirement-fit li { display: grid; gap: 2px; font-size: 10px; }
 .market-requirement-fit li strong { font-size: 10px; }
 .market-requirement-fit li small, .market-requirement-fit-location { font-size: 10px; opacity: .72; }
+
+
+/* Private, device-local Marketplace supplier shortlist and comparison. */
+.market-requirement-supplier-card > button,
+.market-requirement-shortlist-card > button {
+  min-height: 32px; padding: 6px 9px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); color: var(--ink);
+  font: 600 10px var(--sans); cursor: pointer;
+}
+.market-requirement-supplier-card > button:disabled { cursor: default; opacity: .55; }
+.market-requirement-shortlist {
+  display: grid; gap: 8px; margin-top: 12px; padding: 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2, #f5f7f6);
+}
+.market-requirement-shortlist-heading { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.market-requirement-shortlist-heading strong { font-size: 12px; }
+.market-requirement-shortlist-heading small { font-size: 10px; opacity: .68; }
+.market-requirement-shortlist-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px;
+}
+.market-requirement-shortlist-card {
+  display: grid; align-content: start; gap: 6px; min-width: 0; padding: 10px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface);
+}
+.market-requirement-shortlist-card > div:first-child { display: grid; gap: 2px; }
+.market-requirement-shortlist-card strong { font-size: 12px; overflow-wrap: anywhere; }
+.market-requirement-shortlist-card small { font-size: 10px; opacity: .72; overflow-wrap: anywhere; }
+.market-requirement-shortlist-card p { margin: 0; font-size: 11px; line-height: 1.4; }
+.market-requirement-shortlist-card ul { display: grid; gap: 5px; margin: 3px 0 0; padding-left: 16px; }
+.market-requirement-shortlist-card li { display: grid; gap: 2px; }
+.market-requirement-shortlist-card li strong { font-size: 10px; }
+.market-requirement-shortlist-card li small { font-size: 9px; }
+.market-requirement-shortlist-card > button { justify-self: start; margin-top: 3px; }
+@media (max-width: 480px) {
+  .market-requirement-shortlist-heading { align-items: flex-start; flex-direction: column; }
+  .market-requirement-shortlist-grid { grid-template-columns: 1fr; }
+}
