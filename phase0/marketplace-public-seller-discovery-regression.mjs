@@ -39,10 +39,12 @@ const result = await discoverUnified({
 assert.deepEqual(result.providers.map(provider => provider.providerId), [
   'commerce.marketplace',
   'commerce.organization',
+  'supplier-network.public',
 ]);
 assert.equal(result.persisted, false);
 assert.equal(result.actionExecution, false);
 assert.equal(result.providers.some(provider => provider.providerId === 'supplier-network'), false);
+assert.equal(result.providers.some(provider => provider.providerId === 'supplier-network.public'), true);
 assert.ok(result.candidates.some(candidate =>
   candidate.entityType === 'seller_organization' && candidate.organizationId === organizationId
 ), 'the public organization provider must return the discoverable seller');
