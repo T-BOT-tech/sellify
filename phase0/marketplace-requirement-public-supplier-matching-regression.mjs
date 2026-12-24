@@ -384,6 +384,40 @@ const duplicateIdComparison = comparisonContext.deriveLocalSupplierResponseCompa
   { fingerprint: 'same-id-b', profile: { displayName: 'Same ID B' }, privateReview: { supplierResponses: [{ id: 'shared', priceAmount: 10, currency: 'USD', priceUnit: 'kg', quantityBasis: 'per kg', includedCosts: 'included', taxTreatment: 'excluded' }] } },
 ] });
 assert.equal(duplicateIdComparison.entries.every(item => !item.directlyComparable), true, 'duplicate local IDs must not make incompatible prices comparable');
+const reportStart = requirements.indexOf('export function buildLocalSupplierCommercialComparisonReport');
+const reportEnd = requirements.indexOf('function downloadLocalSupplierCommercialComparisonReport', reportStart);
+assert.ok(reportStart >= 0 && reportEnd > reportStart, 'private commercial comparison report must be a pure local projection');
+const reportContext = comparisonContext;
+vm.runInNewContext(
+  requirements.slice(reportStart, reportEnd).replace(/^export /gm, '') +
+    '\\nglobalThis.buildLocalSupplierCommercialComparisonReport = buildLocalSupplierCommercialComparisonReport;',
+  reportContext,
+);
+const commercialReport = reportContext.buildLocalSupplierCommercialComparisonReport({
+  need: 'Washed coffee',
+  quantity: '200 kg',
+  location: 'Bishoftu',
+  shortlist: [
+    { fingerprint: 'a', profile: { displayName: 'Supplier A' }, privateReview: { supplierResponses: [{
+      id: 'a1', responseSummary: 'Offer summary', priceAmount: 120, currency: 'ETB', priceUnit: 'kg',
+      quantityBasis: 'per 1 kg', includedCosts: 'transport included', taxTreatment: 'VAT excluded',
+      recordedAt: '2026-12-24T10:00:00Z', revisionHistory: [{ responseSummary: 'Old price' }],
+    }] } },
+    { fingerprint: 'b', profile: { displayName: 'Supplier B' }, privateReview: { supplierResponses: [{
+      id: 'b1', responseSummary: 'Different cost basis', priceAmount: 130, currency: 'ETB', priceUnit: 'kg',
+      quantityBasis: 'per 1 kg', includedCosts: 'transport excluded', taxTreatment: 'VAT excluded',
+    }] } },
+  ],
+});
+assert.match(commercialReport, /BUYER-PRIVATE LOCAL REPORT/);
+assert.match(commercialReport, /Supplier A/);
+assert.match(commercialReport, /Supplier B/);
+assert.match(commercialReport, /Correction versions preserved: 1/);
+assert.match(commercialReport, /Comparison gaps: No matching second response/);
+assert.match(commercialReport, /not a Commerce Quote/);
+assert.match(requirements, /download-commercial-comparison/);
+assert.match(requirements, /Download private commercial comparison/);
+
 
 const termsStart = requirements.indexOf('export function evaluateLocalSupplierResponseTerms');
 const termsEnd = requirements.indexOf('function supplierResponseComparisonMarkup', termsStart);
