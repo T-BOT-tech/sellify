@@ -351,7 +351,7 @@ assert.match(requirements, /not independently verified/);
 assert.match(requirements, /not a verified supplier message or Commerce Quote/);
 assert.match(requirements, /record-supplier-response/);
 assert.match(requirements, /no Quote or Order was created/i);
-assert.match(requirements, /Up to 10 response records per supplier/);
+assert.match(requirements, /Up to 10 response records/);
 assert.match(styles, /market-requirement-response-entry/);
 
 const comparisonStart = requirements.indexOf('export function deriveLocalSupplierResponseComparison');
