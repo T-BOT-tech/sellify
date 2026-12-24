@@ -378,12 +378,12 @@ vm.runInNewContext(
 const normalizeResponseFields = responseFieldsContext.normalizeSupplierResponseFields;
 const receipt = normalizeResponseFields({
   responseSummary: 'Supplier stated ETB 125 per kg',
-  receivedVia: 'EMAIL',
+  receivedVia: 'WRITTEN_MESSAGE',
   receivedOn: '2027-01-15',
   sourceReference: 'Offer letter REF-42',
 });
 assert.equal(receipt.source, 'BUYER_RECORDED_EXTERNAL_REPLY');
-assert.equal(receipt.receivedVia, 'EMAIL');
+assert.equal(receipt.receivedVia, 'WRITTEN_MESSAGE');
 assert.equal(receipt.receivedOn, '2027-01-15');
 assert.equal(receipt.sourceReference, 'Offer letter REF-42');
 assert.equal(normalizeResponseFields({ responseSummary: 'Legacy response' }).receivedVia, '');
