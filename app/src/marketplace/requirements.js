@@ -84,7 +84,7 @@ function normalizePrivateSupplierReview(raw) {
     note: String(raw?.note || '').trim().slice(0, 500),
     clarificationQuestions: [...new Set((Array.isArray(raw?.clarificationQuestions) ? raw.clarificationQuestions : [])
       .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))].slice(0, 8),
-    communicationLog: (Array.isArray(raw?.communicationLog) ? raw.communicationLog : []).slice(-20).map(item => ({
+    communicationLog: (Array.isArray(raw?.communicationLog) ? raw.communicationLog : []).slice(0, 20).map(item => ({
       kind: ['SENT_EXTERNALLY', 'REPLY_RECEIVED', 'FOLLOW_UP_NOTE'].includes(String(item?.kind || '')) ? String(item.kind) : 'FOLLOW_UP_NOTE',
       note: String(item?.note || '').trim().slice(0, 1000),
       recordedAt: String(item?.recordedAt || '').slice(0, 40),
@@ -560,7 +560,7 @@ function supplierShortlistMarkup(draft) {
           '<small>Questions remain on this device. They are not sent to suppliers.</small>' +
         '</div>' +
         '<section class="market-requirement-interaction-log" aria-label="Private supplier interaction log">' +
-          '<strong>Private interaction log · this device only</strong>' +
+          '<strong>Private interaction log · this device only · up to 20 records</strong>' +
           ((snapshot.privateReview?.communicationLog || []).map(item =>
             '<article><small>' + escapeHtml(item.kind === 'SENT_EXTERNALLY' ? 'Marked sent outside Sellify' : item.kind === 'REPLY_RECEIVED' ? 'Supplier reply recorded' : 'Private follow-up note') +
             (item.recordedAt ? ' · ' + escapeHtml(new Date(item.recordedAt).toLocaleString()) : '') + '</small><p>' + escapeHtml(item.note) + '</p></article>'
@@ -576,7 +576,7 @@ function supplierShortlistMarkup(draft) {
             '<textarea data-supplier-log-note data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="1000" rows="3" placeholder="Record a manually observed event or summarize the reply. Avoid unnecessary personal/contact information."></textarea>' +
           '</label>' +
           '<button type="button" data-requirement-action="record-supplier-interaction" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save interaction privately</button>' +
-          '<small>Sellify does not verify that a message was sent or a reply received. Timestamps are when the buyer recorded the note, not independently verified event times. These are buyer-entered notes, not supplier-authored messages or verified delivery records.</small>' +
+          '<small>The log preserves its first 20 records and will not silently discard older entries. Sellify does not verify that a message was sent or a reply received. Timestamps are when the buyer recorded the note, not independently verified event times. These are buyer-entered notes, not supplier-authored messages or verified delivery records.</small>' +
         '</section>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
         '<button type="button" data-requirement-action="prepare-supplier-message" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Prepare supplier-specific message</button>' +
@@ -942,7 +942,12 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       const shortlist = (draft.shortlist || []).map(entry => {
         if (entry.fingerprint !== supplierKey) return entry;
         const review = normalizePrivateSupplierReview(entry.privateReview);
-        review.communicationLog = [...review.communicationLog, { kind, note, recordedAt }].slice(-20);
+        if (review.communicationLog.length >= 20) {
+          statusMessage = 'This supplier log has reached its 20-record limit. Existing entries are preserved; this version does not automatically discard history.';
+          onChange();
+          return;
+        }
+        review.communicationLog = [...review.communicationLog, { kind, note, recordedAt }];
         review.updatedAt = recordedAt;
         return { ...entry, privateReview: review };
       });
