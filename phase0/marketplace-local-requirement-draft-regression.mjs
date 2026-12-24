@@ -12,7 +12,7 @@ const normalizeSource = requirements.match(
   /export function normalizeRequirementDraft\(raw, now = new Date\(\)\.toISOString\(\)\) \{[\s\S]*?\n\}/,
 )?.[0];
 assert.ok(normalizeSource, 'local requirement drafts must expose a testable normalizer');
-const context = { uid: () => 'generated-draft-id', Date };
+const context = { uid: () => 'generated-draft-id', Date, MAX_SHORTLIST_SUPPLIERS: 5 };
 vm.runInNewContext(
   normalizeSource.replace(/^export /, '') + '\nglobalThis.normalizeRequirementDraft = normalizeRequirementDraft;',
   context,
