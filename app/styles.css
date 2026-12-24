@@ -2319,3 +2319,14 @@
 .market-requirement-clarifications textarea:focus-visible {
   outline: 2px solid var(--teal); outline-offset: 2px;
 }
+
+.market-requirement-clarification-suggestions {
+  display: grid; gap: 5px; padding: 7px;
+  border: 1px dashed var(--line); border-radius: 7px;
+}
+.market-requirement-clarification-suggestions > small {
+  font-size: 9px; opacity: .7;
+}
+.market-requirement-clarification-suggestions button {
+  width: 100%; text-align: left; line-height: 1.4; overflow-wrap: anywhere;
+}
