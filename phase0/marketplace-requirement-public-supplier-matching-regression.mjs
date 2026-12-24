@@ -555,7 +555,7 @@ assert.ok(reviewStart >= 0 && reviewEnd > reviewStart, 'private supplier review 
 const reviewContext = {};
 vm.runInNewContext(
   requirements.slice(reviewStart, reviewEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.normalizePrivateSupplierReview = normalizePrivateSupplierReview;',
+    '\nglobalThis.normalizePrivateSupplierReview = normalizePrivateSupplierReview;',
   reviewContext,
 );
 const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview({
