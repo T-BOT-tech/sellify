@@ -84,6 +84,11 @@ function normalizePrivateSupplierReview(raw) {
     note: String(raw?.note || '').trim().slice(0, 500),
     clarificationQuestions: [...new Set((Array.isArray(raw?.clarificationQuestions) ? raw.clarificationQuestions : [])
       .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))].slice(0, 8),
+    communicationLog: (Array.isArray(raw?.communicationLog) ? raw.communicationLog : []).slice(-20).map(item => ({
+      kind: ['SENT_EXTERNALLY', 'REPLY_RECEIVED', 'FOLLOW_UP_NOTE'].includes(String(item?.kind || '')) ? String(item.kind) : 'FOLLOW_UP_NOTE',
+      note: String(item?.note || '').trim().slice(0, 1000),
+      occurredAt: String(item?.occurredAt || '').slice(0, 40),
+    })).filter(item => item.note),
     shareApprovedQuestions: [...new Set((Array.isArray(raw?.shareApprovedQuestions) ? raw.shareApprovedQuestions : [])
       .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))]
       .filter(question => (Array.isArray(raw?.clarificationQuestions) ? raw.clarificationQuestions : [])
@@ -554,6 +559,25 @@ function supplierShortlistMarkup(draft) {
           '<button type="button" data-requirement-action="add-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save question privately</button>' +
           '<small>Questions remain on this device. They are not sent to suppliers.</small>' +
         '</div>' +
+        '<section class="market-requirement-interaction-log" aria-label="Private supplier interaction log">' +
+          '<strong>Private interaction log · this device only</strong>' +
+          ((snapshot.privateReview?.communicationLog || []).map(item =>
+            '<article><small>' + escapeHtml(item.kind === 'SENT_EXTERNALLY' ? 'Marked sent outside Sellify' : item.kind === 'REPLY_RECEIVED' ? 'Supplier reply recorded' : 'Private follow-up note') +
+            (item.occurredAt ? ' · ' + escapeHtml(new Date(item.occurredAt).toLocaleString()) : '') + '</small><p>' + escapeHtml(item.note) + '</p></article>'
+          ).join('') || '<small>No interactions recorded yet.</small>') +
+          '<label>Record an interaction after it occurs' +
+            '<select data-supplier-log-kind data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">' +
+              '<option value="SENT_EXTERNALLY">I sent a message outside Sellify</option>' +
+              '<option value="REPLY_RECEIVED">I received a supplier reply</option>' +
+              '<option value="FOLLOW_UP_NOTE">Private follow-up note</option>' +
+            '</select>' +
+          '</label>' +
+          '<label>Interaction details (up to 1,000 characters)' +
+            '<textarea data-supplier-log-note data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="1000" rows="3" placeholder="Record a manually observed event or summarize the reply. Avoid unnecessary personal/contact information."></textarea>' +
+          '</label>' +
+          '<button type="button" data-requirement-action="record-supplier-interaction" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save interaction privately</button>' +
+          '<small>Sellify does not verify that a message was sent or a reply received. These are buyer-entered notes, not supplier-authored messages or verified delivery records.</small>' +
+        '</section>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
         '<button type="button" data-requirement-action="prepare-supplier-message" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Prepare supplier-specific message</button>' +
         '<button type="button" data-requirement-action="remove-shortlist" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Remove from shortlist</button>' +
@@ -898,6 +922,44 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         : action === 'toggle-share-clarification-question'
           ? 'Shareable brief selection updated. Nothing has been sent.'
           : 'Clarification question saved privately. It has not been sent to the supplier.';
+      onChange();
+      return;
+    }
+    if (action === 'record-supplier-interaction') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const supplierKey = String(button.dataset.supplierKey || '');
+      const kindControl = [...container.querySelectorAll('[data-supplier-log-kind]')].find(control => control.dataset.supplierKey === supplierKey);
+      const noteControl = [...container.querySelectorAll('[data-supplier-log-note]')].find(control => control.dataset.supplierKey === supplierKey);
+      const note = String(noteControl?.value || '').trim().slice(0, 1000);
+      if (!draft || !supplierKey || !note) {
+        statusMessage = 'Enter interaction details before saving.';
+        onChange();
+        return;
+      }
+      const occurredAt = new Date().toISOString();
+      const kind = ['SENT_EXTERNALLY', 'REPLY_RECEIVED', 'FOLLOW_UP_NOTE'].includes(String(kindControl?.value || ''))
+        ? String(kindControl.value) : 'FOLLOW_UP_NOTE';
+      const shortlist = (draft.shortlist || []).map(entry => {
+        if (entry.fingerprint !== supplierKey) return entry;
+        const review = normalizePrivateSupplierReview(entry.privateReview);
+        review.communicationLog = [...review.communicationLog, { kind, note, occurredAt }].slice(-20);
+        review.updatedAt = occurredAt;
+        return { ...entry, privateReview: review };
+      });
+      const next = drafts.map(item => item.id === draft.id
+        ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: occurredAt }) : item);
+      const saved = await saveJSONAsync(STORAGE_KEY, next);
+      if (!saved) {
+        statusMessage = 'Could not save this interaction on the device.';
+        onChange();
+        return;
+      }
+      drafts = next;
+      statusMessage = kind === 'SENT_EXTERNALLY'
+        ? 'Buyer-recorded external send saved locally. Sellify has not verified delivery.'
+        : kind === 'REPLY_RECEIVED'
+          ? 'Buyer-recorded supplier reply saved locally. It is not a verified supplier message.'
+          : 'Private follow-up note saved locally.';
       onChange();
       return;
     }
