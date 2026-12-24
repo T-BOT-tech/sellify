@@ -250,8 +250,8 @@ assert.match(supplierBrief, /not a quote/i);
 assert.match(requirements, /download-private-brief/);
 assert.match(requirements, /download-supplier-brief/);
 assert.match(requirements, /review buyer-entered details before sharing/i);
-assert.match(requirements, /text\\/markdown;charset=utf-8/);
-assert.match(requirements, /URL\\.createObjectURL/);
+assert.ok(requirements.includes("text/markdown;charset=utf-8"));
+assert.ok(requirements.includes("URL.createObjectURL"));
 
 const discoveryStart = listings.indexOf('export async function discoverPublicSuppliersForRequirement');
 const discoveryEnd = listings.indexOf('export async function fetchMarketplaceListings', discoveryStart);
