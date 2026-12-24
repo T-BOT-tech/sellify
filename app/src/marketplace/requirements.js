@@ -80,6 +80,8 @@ function normalizePrivateSupplierReview(raw) {
   return {
     status,
     note: String(raw?.note || '').trim().slice(0, 500),
+    clarificationQuestions: [...new Set((Array.isArray(raw?.clarificationQuestions) ? raw.clarificationQuestions : [])
+      .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))].slice(0, 8),
     updatedAt: String(raw?.updatedAt || '').slice(0, 40),
   };
 }
@@ -211,6 +213,10 @@ export function buildLocalSourcingBrief(draft, { includePrivateReview = false } 
       const labels = { CONSIDERING: 'Considering', KEEP: 'Keep on shortlist', NOT_SUITABLE: 'Not suitable' };
       lines.push('- BUYER-PRIVATE assessment: ' + labels[review.status]);
       lines.push('- BUYER-PRIVATE note: ' + (value(review.note) || 'No private note'));
+      if (review.clarificationQuestions.length) {
+        lines.push('- BUYER-PRIVATE unsent clarification questions:');
+        review.clarificationQuestions.forEach(question => lines.push('  - ' + value(question)));
+      }
     }
     lines.push('');
   });
@@ -385,6 +391,17 @@ function supplierShortlistMarkup(draft) {
         '<label class="market-requirement-private-review">Private note (up to 500 characters)' +
           '<textarea data-supplier-note data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="500" rows="2" placeholder="Your own comparison notes">' + escapeHtml(snapshot.privateReview?.note || '') + '</textarea>' +
         '</label>' +
+        '<div class="market-requirement-clarifications">' +
+          '<strong>Private clarification questions (unsent)</strong>' +
+          '<ul>' + (snapshot.privateReview?.clarificationQuestions || []).map((question, index) =>
+            '<li><span>' + escapeHtml(question) + '</span><button type="button" data-requirement-action="remove-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-question-index="' + index + '" aria-label="Remove clarification question">Remove</button></li>'
+          ).join('') + '</ul>' +
+          '<label>Add a question for your own review' +
+            '<textarea data-supplier-question-input data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="240" rows="2" placeholder="e.g. Can you confirm the current harvest period and quality specifications?"></textarea>' +
+          '</label>' +
+          '<button type="button" data-requirement-action="add-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save question privately</button>' +
+          '<small>Questions remain on this device. They are not sent to suppliers.</small>' +
+        '</div>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
         '<button type="button" data-requirement-action="remove-shortlist" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Remove from shortlist</button>' +
       '</article>';
@@ -618,6 +635,46 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       }
       drafts = next;
       statusMessage = 'Public supplier snapshot saved privately on this device.';
+      onChange();
+      return;
+    }
+    if (action === 'add-clarification-question' || action === 'remove-clarification-question') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const supplierKey = String(button.dataset.supplierKey || '');
+      if (!draft || !supplierKey) return;
+      const shortlist = (draft.shortlist || []).map(entry => {
+        if (entry.fingerprint !== supplierKey) return entry;
+        const review = normalizePrivateSupplierReview(entry.privateReview);
+        if (action === 'add-clarification-question') {
+          const input = [...container.querySelectorAll('[data-supplier-question-input]')]
+            .find(control => control.dataset.supplierKey === supplierKey);
+          const question = String(input?.value || '').trim().slice(0, 240);
+          if (!question) return entry;
+          if (review.clarificationQuestions.length >= 8) {
+            statusMessage = 'You can save up to eight private clarification questions per supplier.';
+            return entry;
+          }
+          if (!review.clarificationQuestions.includes(question)) review.clarificationQuestions.push(question);
+        } else {
+          const index = Number(button.dataset.questionIndex);
+          if (Number.isInteger(index) && index >= 0) review.clarificationQuestions.splice(index, 1);
+        }
+        review.updatedAt = new Date().toISOString();
+        return { ...entry, privateReview: review };
+      });
+      const next = drafts.map(item => item.id === draft.id
+        ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: new Date().toISOString() })
+        : item);
+      const saved = await saveJSONAsync(STORAGE_KEY, next);
+      if (!saved) {
+        statusMessage = 'Could not save your private clarification question on this device.';
+        onChange();
+        return;
+      }
+      drafts = next;
+      statusMessage = action === 'add-clarification-question'
+        ? 'Clarification question saved privately. It has not been sent to the supplier.'
+        : 'Private clarification question removed.';
       onChange();
       return;
     }

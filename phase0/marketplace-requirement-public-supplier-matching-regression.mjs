@@ -183,6 +183,37 @@ const reviewedDraft = shortlistContext.normalizeRequirementDraft({
 });
 assert.equal(reviewedDraft.shortlist[0].privateReview.status, 'KEEP');
 assert.equal(reviewedDraft.shortlist[0].privateReview.note.length <= 500, true);
+const questionsDraft = shortlistContext.normalizeRequirementDraft({
+  id: 'draft-private-questions',
+  need: 'Coffee',
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: {
+      status: 'KEEP',
+      note: 'Internal review',
+      clarificationQuestions: [
+        'Can you confirm current harvest period?',
+        'What quality grading documentation is available?',
+        'Can you share current packaging options?',
+        'What is the typical lead time?',
+        'Can you confirm minimum order quantity?',
+        'Which delivery areas are served?',
+        'Can samples be arranged?',
+        'Are export documents available?',
+        'This ninth question must be capped.',
+      ],
+    },
+  }],
+});
+assert.equal(questionsDraft.shortlist[0].privateReview.clarificationQuestions.length, 8);
+assert.equal(questionsDraft.shortlist[0].privateReview.clarificationQuestions[0], 'Can you confirm current harvest period?');
+assert.equal(JSON.stringify(questionsDraft).includes('This ninth question'), false);
+assert.match(requirements, /data-supplier-question-input/);
+assert.match(requirements, /add-clarification-question/);
+assert.match(requirements, /remove-clarification-question/);
+assert.match(requirements, /not been sent to the supplier/i);
+assert.match(requirements, /Questions remain on this device/);
+assert.match(styles, /market-requirement-clarifications/);
 assert.equal(JSON.stringify(reviewedDraft).includes('must-not-persist'), false);
 assert.match(requirements, /data-supplier-review/);
 assert.match(requirements, /data-supplier-note/);
@@ -214,6 +245,7 @@ const decisionContext = {
   normalizePrivateSupplierReview: value => ({
     status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
     note: String(value?.note || '').trim().slice(0, 500),
+    clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
   }),
 };
 vm.runInNewContext(
@@ -253,6 +285,7 @@ const briefContext = {
   normalizePrivateSupplierReview: value => ({
     status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
     note: String(value?.note || '').trim().slice(0, 500),
+    clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
   }),
 };
 vm.runInNewContext(
@@ -280,6 +313,31 @@ const supplierBrief = buildBrief(briefDraft, { includePrivateReview: false });
 assert.match(privateBrief, /BUYER-PRIVATE WORKING COPY/);
 assert.match(privateBrief, /BUYER-PRIVATE assessment: Keep on shortlist/);
 assert.match(privateBrief, /Private note: compare harvest timing/);
+const questionsBrief = buildBrief({
+  ...briefDraft,
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: {
+      status: 'KEEP',
+      note: 'Do not share this note',
+      clarificationQuestions: ['Can you confirm current quality certificates?'],
+    },
+  }],
+}, { includePrivateReview: true });
+const safeQuestionsBrief = buildBrief({
+  ...briefDraft,
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: {
+      status: 'KEEP',
+      note: 'Do not share this note',
+      clarificationQuestions: ['Can you confirm current quality certificates?'],
+    },
+  }],
+}, { includePrivateReview: false });
+assert.match(questionsBrief, /BUYER-PRIVATE unsent clarification questions/);
+assert.match(questionsBrief, /Can you confirm current quality certificates/);
+assert.doesNotMatch(safeQuestionsBrief, /quality certificates|Do not share this note|BUYER-PRIVATE/);
 assert.match(supplierBrief, /SUPPLIER-SHAREABLE DRAFT/);
 assert.doesNotMatch(supplierBrief, /BUYER-PRIVATE|Keep on shortlist|compare harvest timing/,
   'supplier-safe brief must not disclose private assessments or notes');
