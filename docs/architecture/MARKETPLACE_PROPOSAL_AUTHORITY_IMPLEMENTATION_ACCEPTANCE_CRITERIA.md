@@ -24,7 +24,8 @@ No authentication/OIDC/provider, identity-linking, buyer identity recovery, runt
 4. The ordinary `changeMembershipRole(...)` manager restrictions do not govern either contextual-role command.
 5. `backend/lib/authorization.js` currently grants `marketplace_seller_admin` and `marketplace_seller_staff` Marketplace order view/update permissions only. It does not currently grant `marketplace_proposals:submit`.
 6. `authenticateSessionToken(...)` joins the current membership and queries active `membership_roles` rows while authenticating the token. Role revocation is reflected on the next authenticated request; it does not retroactively mutate an already-running request context.
-7. `backend/server.js` resolves a tenant-scoped session in `requireSession`; this is not a tenantless/public connected-seller command path.
+7. The HTTP handlers for contextual-role assignment and revocation in `backend/server.js` both require the existing `membership:role:manage` authorization, then delegate to the corresponding store command. This is a general membership-management gate, not a seller-admin-specific owner-only restriction. The proposed seller-admin owner-only rule must also be enforced in the store command so alternate/internal callers cannot bypass it.
+8. `backend/server.js` resolves a tenant-scoped session in `requireSession`; this is not a tenantless/public connected-seller command path.
 
 These facts are source observations, not policy approvals.
 
