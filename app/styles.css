@@ -2095,3 +2095,37 @@
     .market-requirement-fields { grid-template-columns: 1fr; }
     .market-requirement-intro > button { width: 100%; }
   }
+
+
+  .market-seller-discovery {
+    margin: 14px 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-2, #f5f7f6);
+  }
+  .market-seller-discovery-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .market-seller-discovery-heading h3 { margin: 0; font-size: 13px; }
+  .market-seller-discovery-heading small { font-size: 10px; opacity: .68; text-align: right; }
+  .market-seller-discovery-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 7px; }
+  .market-seller-discovery-card {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .market-seller-discovery-card strong { font-size: 12px; overflow-wrap: anywhere; }
+  .market-seller-discovery-card span { font-size: 10px; color: var(--teal); }
+  .market-seller-discovery-card small { font-size: 10px; opacity: .65; }
+  .market-seller-discovery-card:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+  @media (max-width: 480px) {
+    .market-seller-discovery-heading { align-items: flex-start; flex-direction: column; }
+    .market-seller-discovery-heading small { text-align: left; }
+    .market-seller-discovery-list { grid-template-columns: 1fr; }
+  }
