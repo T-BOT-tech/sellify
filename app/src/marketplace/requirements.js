@@ -99,7 +99,7 @@ export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
   const need = String(raw.need || '').trim().slice(0, 500);
   if (!need) return null;
   const shortlist = (Array.isArray(raw.shortlist) ? raw.shortlist : [])
-    .map(item => normalizePublicSupplierSnapshot({ source: 'supplier-network.public', entityType: 'supplier', ...item }, item?.savedAt || now))
+    .map(item => normalizeShortlistEntry(item, item?.savedAt || now))
     .filter(Boolean)
     .slice(0, MAX_SHORTLIST_SUPPLIERS);
   return {
