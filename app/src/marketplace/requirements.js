@@ -96,7 +96,7 @@ function normalizeSupplierResponseFields(raw, now = new Date().toISOString()) {
   return {
     id: String(raw?.id || uid()).slice(0, 80),
     source: 'BUYER_RECORDED_EXTERNAL_REPLY',
-    receivedVia: ['IN_PERSON', 'PHONE', 'EMAIL', 'MESSAGING', 'DOCUMENT', 'OTHER'].includes(String(raw?.receivedVia || '')) ? String(raw.receivedVia) : '',
+    receivedVia: ['IN_PERSON', 'PHONE', 'WRITTEN_MESSAGE', 'MESSAGING', 'DOCUMENT', 'OTHER'].includes(String(raw?.receivedVia || '')) ? String(raw.receivedVia) : '',
     receivedOn: (() => { const value = String(raw?.receivedOn || '').trim(); const parsed = value ? new Date(value + 'T00:00:00Z') : null; return !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value) ? value : ''; })(),
     sourceReference: String(raw?.sourceReference || '').trim().slice(0, 120),
     responseSummary: String(raw?.responseSummary || '').trim().slice(0, 500),
@@ -935,7 +935,7 @@ function supplierShortlistMarkup(draft) {
             const comparable = deriveLocalSupplierResponseComparison(draft).entries.find(entry => entry.supplierFingerprint === snapshot.fingerprint && entry.response.id === response.id);
             return '<article><strong>' + escapeHtml(response.responseSummary) + '</strong>' +
               '<small>First recorded ' + escapeHtml(new Date(response.recordedAt).toLocaleString()) + ' · buyer-entered · not verified' +
-                (response.receivedVia ? ' · channel: ' + escapeHtml(({ IN_PERSON: 'In person', PHONE: 'Phone', EMAIL: 'Email', MESSAGING: 'Messaging', DOCUMENT: 'Document', OTHER: 'Other' })[response.receivedVia]) : '') +
+                (response.receivedVia ? ' · channel: ' + escapeHtml(({ IN_PERSON: 'In person', PHONE: 'Phone', WRITTEN_MESSAGE: 'Written message', MESSAGING: 'Messaging', DOCUMENT: 'Document', OTHER: 'Other' })[response.receivedVia]) : '') +
                 (response.receivedOn ? ' · received date (buyer-entered): ' + escapeHtml(response.receivedOn) : '') +
                 (response.sourceReference ? ' · reference (private): ' + escapeHtml(response.sourceReference) : '') +
                 (response.updatedAt ? ' · corrected ' + escapeHtml(new Date(response.updatedAt).toLocaleString()) : '') + '</small>' +
@@ -967,7 +967,7 @@ function supplierShortlistMarkup(draft) {
               '</article>';
           }).join('') || '<small>No supplier responses recorded.</small>') +
           '<div class="market-requirement-response-grid">' +
-            '<label>How received (buyer-entered)<select data-supplier-response-field="receivedVia" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '"><option value="">Not recorded</option><option value="IN_PERSON">In person</option><option value="PHONE">Phone</option><option value="EMAIL">Email</option><option value="MESSAGING">Messaging</option><option value="DOCUMENT">Document</option><option value="OTHER">Other</option></select></label>' +
+            '<label>How received (buyer-entered)<select data-supplier-response-field="receivedVia" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '"><option value="">Not recorded</option><option value="IN_PERSON">In person</option><option value="PHONE">Phone</option><option value="WRITTEN_MESSAGE">Written message</option><option value="MESSAGING">Messaging</option><option value="DOCUMENT">Document</option><option value="OTHER">Other</option></select></label>' +
             '<label>Date received (as recorded)<input data-supplier-response-field="receivedOn" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" type="date"></label>' +
             '<label>Private source reference (up to 120 characters)<input data-supplier-response-field="sourceReference" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="120" placeholder="e.g. proposal ref / document title"></label>' +
           '</div>' +
