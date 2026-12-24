@@ -2330,3 +2330,45 @@
 .market-requirement-clarification-suggestions button {
   width: 100%; text-align: left; line-height: 1.4; overflow-wrap: anywhere;
 }
+
+
+/* Local supplier-safe brief review: exact content preview, never a send action. */
+.market-requirement-brief-preview {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--border, #d8dce2);
+  border-radius: 0.75rem;
+  background: var(--surface, #fff);
+}
+.market-requirement-brief-preview > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.market-requirement-brief-preview-summary,
+.market-requirement-brief-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.market-requirement-brief-preview-summary span {
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--border, #d8dce2);
+  border-radius: 999px;
+  font-size: 0.82rem;
+}
+.market-requirement-brief-preview-content {
+  max-height: 28rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.85rem;
+  border-radius: 0.5rem;
+  background: var(--surface-muted, #f5f6f8);
+  font: 0.85rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+@media (max-width: 480px) {
+  .market-requirement-brief-preview { padding: 0.75rem; }
+  .market-requirement-brief-preview-content { max-height: 22rem; }
+}
