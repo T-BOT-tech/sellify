@@ -224,14 +224,14 @@ function supplierDiscoveryMarkup() {
   const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
   if (!draft) return '';
   if (supplierDiscoveryState.status === 'loading') {
-    return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>Finding public suppliers…</strong><small>Searching published public profiles only.</small></section>';
+    return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>Finding public suppliers…</strong><small>Searching published public profiles only.</small></section>' + supplierShortlistMarkup(draft);
   }
   if (supplierDiscoveryState.status === 'error') {
-    return '<section class="market-requirement-supplier-results" role="status"><strong>Supplier discovery is temporarily unavailable.</strong><small>' + escapeHtml(supplierDiscoveryState.message || 'Try again later.') + '</small></section>';
+    return '<section class="market-requirement-supplier-results" role="status"><strong>Supplier discovery is temporarily unavailable.</strong><small>' + escapeHtml(supplierDiscoveryState.message || 'Try again later.') + '</small></section>' + supplierShortlistMarkup(draft);
   }
   const candidates = supplierDiscoveryState.candidates || [];
   if (!candidates.length) {
-    return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>No public supplier matches found.</strong><small>Try refining the requirement description. Only explicitly public supplier information is searched.</small></section>';
+    return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>No public supplier matches found.</strong><small>Try refining the requirement description. Only explicitly public supplier information is searched.</small></section>' + supplierShortlistMarkup(draft);
   }
   return '<section class="market-requirement-supplier-results" aria-label="Public suppliers matching saved requirement">' +
     '<div><strong>Public suppliers matching: ' + escapeHtml(draft.need) + '</strong><small>' + candidates.length + ' result' + (candidates.length === 1 ? '' : 's') + '</small></div>' +
