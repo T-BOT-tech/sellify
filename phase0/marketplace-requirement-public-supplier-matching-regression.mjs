@@ -32,8 +32,20 @@ await upsertSupplierNetworkProfile(tenant.chatId, {
   visibility: 'PUBLIC',
   status: 'PUBLISHED',
 }, actor);
+const productId = 'sesame-oil-' + suffix;
+db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)').run(
+  tenant.chatId,
+  productId,
+  JSON.stringify({ id: productId, name: 'Bulk Sesame Oil', category: 'Agriculture' }),
+  0,
+  0,
+  0,
+  new Date().toISOString(),
+  0,
+  'ETB',
+);
 await upsertSupplierNetworkCatalogListing(tenant.chatId, {
-  productId: 'sesame-oil-' + suffix,
+  productId,
   description: 'Public sesame oil supply listing',
   unit: 'litre',
   minimumOrderQuantity: 100,
