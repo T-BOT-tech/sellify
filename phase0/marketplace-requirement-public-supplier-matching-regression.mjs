@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { discoverUnified } from '../backend/lib/discovery/index.js';
+import {
+  getDatabaseForTests,
+  getOrCreateUserByTelegram,
+  createTenantForUser,
+  setProcurementSupplierParticipation,
+  upsertSupplierNetworkProfile,
+  upsertSupplierNetworkCatalogListing,
+} from '../backend/lib/store-sqlite.js';
+
+const suffix = Date.now().toString(36);
+const user = await getOrCreateUserByTelegram('requirement_supplier_match_' + suffix, 'Requirement supplier match regression');
+const tenant = await createTenantForUser({
+  userId: user.id,
+  sellerName: 'Public Sesame Supplier ' + suffix,
+  businessType: 'wholesale',
+  country: 'ET',
+  currency: 'ETB',
+  timezone: 'Africa/Addis_Ababa',
+});
+const db = getDatabaseForTests();
+const organizationId = db.prepare('SELECT organization_id FROM tenants WHERE chat_id=?').get(tenant.chatId).organization_id;
+const actor = { userId: user.id, role: 'owner', organizationId, chatId: tenant.chatId };
+await setProcurementSupplierParticipation(tenant.chatId, { status: 'ACTIVE', discoverable: true }, actor);
+await upsertSupplierNetworkProfile(tenant.chatId, {
+  displayName: 'Public Sesame Supplier ' + suffix,
+  description: 'Publicly published sesame oil supplier',
+  businessCategories: ['AGRICULTURE', 'WHOLESALE'],
+  serviceSummary: 'Bulk sesame oil supply',
+  visibility: 'PUBLIC',
+  status: 'PUBLISHED',
+}, actor);
+await upsertSupplierNetworkCatalogListing(tenant.chatId, {
+  productId: 'sesame-oil-' + suffix,
+  description: 'Public sesame oil supply listing',
+  unit: 'litre',
+  minimumOrderQuantity: 100,
+  currency: 'ETB',
+  leadTimeDays: 10,
+  visibility: 'PUBLIC',
+  status: 'ACTIVE',
+}, actor);
+
+const result = await discoverUnified({
+  providerIds: ['commerce.marketplace', 'commerce.organization', 'supplier-network.public'],
+  intent: { search: 'sesame oil', limit: 30 },
+});
+const supplier = result.candidates.find(candidate =>
+  candidate.entityType === 'supplier' &&
+  candidate.source === 'supplier-network.public' &&
+  candidate.organizationId === organizationId
+);
+assert.ok(supplier, 'requirement text should be searchable through the existing public supplier provider');
+assert.equal(result.persisted, false);
+assert.equal(result.actionExecution, false);
+assert.deepEqual(supplier.actions, []);
+assert.equal(supplier.availability.operationalAvailability, 'UNASSESSED');
+assert.equal(supplier.availability.commitment, false);
+
+const [requirements, listings, styles, server] = await Promise.all([
+  readFile(new URL('../app/src/marketplace/requirements.js', import.meta.url), 'utf8'),
+  readFile(new URL('../app/src/marketplace/listings.js', import.meta.url), 'utf8'),
+  readFile(new URL('../app/styles.css', import.meta.url), 'utf8'),
+  readFile(new URL('../backend/server.js', import.meta.url), 'utf8'),
+]);
+assert.match(requirements, /data-requirement-action="find-suppliers"/);
+assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
+assert.match(requirements, /supplierDiscoveryRequest/);
+assert.match(requirements, /Matching uses the requirement description/);
+assert.match(requirements, /Not a quote, availability check or supply commitment/);
+assert.match(requirements, /escapeHtml\(name\)/);
+assert.match(requirements, /escapeHtml\(profile\.description\)/);
+assert.match(requirements, /escapeHtml\(signals\.join/);
+
+const discoveryStart = listings.indexOf('export async function discoverPublicSuppliersForRequirement');
+const discoveryEnd = listings.indexOf('export async function fetchMarketplaceListings', discoveryStart);
+assert.ok(discoveryStart >= 0 && discoveryEnd > discoveryStart);
+const discoverySource = listings.slice(discoveryStart, discoveryEnd);
+assert.match(discoverySource, /providers: 'commerce\.marketplace,commerce\.organization,supplier-network\.public'/);
+assert.match(discoverySource, /search: need/);
+assert.match(discoverySource, /candidate\?\.source === 'supplier-network\.public'/);
+assert.doesNotMatch(discoverySource, /method\s*:\s*['"]POST['"]/,
+  'requirement matching must remain a read-only GET');
+assert.equal((listings.match(/bindMarketplaceRequirementRecovery\(container, renderMarketplace, discoverPublicSuppliersForRequirement\)/g) || []).length, 2,
+  'both empty and populated Marketplace states must wire the same discovery adapter');
+assert.match(server, /async function handleUnifiedDiscovery/);
+assert.match(server, /discoverUnified\(\{ intent: input, providerIds: requestedProviders \}\)/);
+assert.match(styles, /\.market-requirement-supplier-card/);
+
+console.log('Marketplace requirement-to-public-supplier discovery regression: PASS');
