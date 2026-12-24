@@ -317,7 +317,7 @@ assert.match(requirements, /same stated basis/);
 assert.match(requirements, /not independently verified/);
 assert.match(requirements, /not a verified supplier message or Commerce Quote/);
 assert.match(requirements, /record-supplier-response/);
-assert.match(requirements, /No Quote or Order was created/);
+assert.match(requirements, /no Quote or Order was created/i);
 assert.match(requirements, /Up to 10 records per supplier/);
 assert.match(styles, /market-requirement-response-entry/);
 
