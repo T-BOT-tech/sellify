@@ -466,6 +466,90 @@ assert.match(requirements, /Open and review the supplier-safe preview before dow
 assert.match(requirements, /Download reviewed supplier-safe brief/);
 assert.match(requirements, /No supplier contact, invitation, message or submission occurs/);
 
+const messageStart = requirements.indexOf('export function buildSupplierSpecificMessageDraft');
+const messageEnd = requirements.indexOf('export function buildSupplierSpecificMessagePreviewMarkup', messageStart);
+assert.ok(messageStart >= 0 && messageEnd > messageStart, 'supplier-specific message draft builder must be a pure, testable helper');
+const messageContext = {
+  MAX_SHORTLIST_SUPPLIERS: 5,
+  normalizePrivateSupplierReview: value => ({
+    status: value?.status || 'CONSIDERING',
+    note: String(value?.note || '').slice(0, 500),
+    clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
+    shareApprovedQuestions: Array.isArray(value?.shareApprovedQuestions)
+      ? value.shareApprovedQuestions.filter(question => (value?.clarificationQuestions || []).includes(question)).slice(0, 8) : [],
+  }),
+};
+vm.runInNewContext(
+  requirements.slice(messageStart, messageEnd).replace(/^export /gm, '') +
+    '\nglobalThis.buildSupplierSpecificMessageDraft = buildSupplierSpecificMessageDraft;',
+  messageContext,
+);
+const buildMessage = messageContext.buildSupplierSpecificMessageDraft;
+const messageDraft = {
+  need: 'Washed coffee',
+  quantity: '200 kg',
+  location: 'Bishoftu',
+  neededBy: '2027-02-01',
+  details: 'Grade 1; moisture below 12%',
+  shortlist: [
+    {
+      fingerprint: 'supplier-one',
+      profile: { displayName: 'Supplier One' },
+      privateReview: {
+        note: 'PRIVATE SUPPLIER ONE NOTE',
+        status: 'KEEP',
+        clarificationQuestions: ['Approved question?', 'Do not disclose this unapproved question?'],
+        shareApprovedQuestions: ['Approved question?'],
+      },
+    },
+    {
+      fingerprint: 'supplier-two',
+      profile: { displayName: 'Competitor Supplier Two' },
+      privateReview: { note: 'OTHER SUPPLIER PRIVATE NOTE' },
+    },
+  ],
+};
+const supplierOneMessage = buildMessage(messageDraft, 'supplier-one');
+assert.equal(supplierOneMessage.supplierName, 'Supplier One');
+assert.match(supplierOneMessage.subject, /Washed coffee/);
+assert.match(supplierOneMessage.body, /200 kg/);
+assert.match(supplierOneMessage.body, /Bishoftu/);
+assert.match(supplierOneMessage.body, /Approved question\?/);
+assert.doesNotMatch(supplierOneMessage.body, /unapproved question|PRIVATE SUPPLIER|Competitor Supplier|OTHER SUPPLIER/);
+assert.match(supplierOneMessage.body, /not an order/i);
+assert.equal(buildMessage(messageDraft, 'missing-supplier'), null);
+const messagePreviewStart = requirements.indexOf('export function buildSupplierSpecificMessagePreviewMarkup');
+const messagePreviewEnd = requirements.indexOf('function downloadSupplierMessageDraft', messagePreviewStart);
+assert.ok(messagePreviewStart >= 0 && messagePreviewEnd > messagePreviewStart);
+const messagePreviewContext = {
+  buildSupplierSpecificMessageDraft: buildMessage,
+  escapeHtml: value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+};
+vm.runInNewContext(
+  requirements.slice(messagePreviewStart, messagePreviewEnd).replace(/^export /gm, '') +
+    '\nglobalThis.buildSupplierSpecificMessagePreviewMarkup = buildSupplierSpecificMessagePreviewMarkup;',
+  messagePreviewContext,
+);
+const safeMessagePreview = messagePreviewContext.buildSupplierSpecificMessagePreviewMarkup(messageDraft, 'supplier-one');
+assert.match(safeMessagePreview, /Prepared for Supplier One only/);
+assert.match(safeMessagePreview, /No recipient or contact details are included/);
+assert.match(safeMessagePreview, /independently verified/);
+assert.doesNotMatch(safeMessagePreview, /Competitor Supplier Two|PRIVATE SUPPLIER ONE NOTE|OTHER SUPPLIER PRIVATE NOTE|unapproved question/);
+const unsafeMessageDraft = {
+  ...messageDraft,
+  details: '<script>alert(1)</script>',
+  shortlist: [{ fingerprint: 'unsafe', profile: { displayName: '<img src=x>' }, privateReview: {} }],
+};
+const escapedMessagePreview = messagePreviewContext.buildSupplierSpecificMessagePreviewMarkup(unsafeMessageDraft, 'unsafe');
+assert.match(escapedMessagePreview, /&lt;img src=x&gt;/);
+assert.match(escapedMessagePreview, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+assert.match(requirements, /prepare-supplier-message/);
+assert.match(requirements, /Download message draft/);
+assert.match(requirements, /Open the supplier-specific message preview before downloading/);
+assert.match(requirements, /Supplier-specific message draft prepared locally/);
+assert.match(requirements, /No recipient or contact details are included/);
+
+
 assert.match(supplierBrief, /SUPPLIER-SHAREABLE DRAFT/);
 assert.doesNotMatch(supplierBrief, /BUYER-PRIVATE|Keep on shortlist|compare harvest timing/,
   'supplier-safe brief must not disclose private assessments or notes');

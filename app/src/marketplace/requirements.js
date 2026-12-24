@@ -14,6 +14,7 @@ let composerOpen = false;
 let editingDraftId = null;
 let statusMessage = '';
 let supplierBriefPreviewDraftId = null;
+let supplierMessagePreview = { draftId: null, supplierFingerprint: null };
 let supplierDiscoveryRequest = 0;
 let supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
 
@@ -279,6 +280,84 @@ export function buildSupplierBriefPreviewMarkup(draft) {
     '</section>';
 }
 
+
+export function buildSupplierSpecificMessageDraft(draft, supplierFingerprint) {
+  if (!draft || typeof draft !== 'object') return null;
+  const shortlist = Array.isArray(draft.shortlist) ? draft.shortlist.slice(0, MAX_SHORTLIST_SUPPLIERS) : [];
+  const supplier = shortlist.find(item => item?.fingerprint === supplierFingerprint);
+  if (!supplier) return null;
+  const profile = supplier.profile || {};
+  const supplierName = String(profile.displayName || 'Supplier').trim().slice(0, 160);
+  const value = input => String(input || '').replace(/\s+/g, ' ').trim();
+  const subject = 'Sourcing inquiry: ' + (value(draft.need) || 'product or service requirement');
+  const lines = [
+    'Hello ' + supplierName + ',',
+    '',
+    'We are exploring sourcing options for the following requirement and would like to understand whether it may fit your current offering.',
+    '',
+    'Requirement:',
+    '- Need: ' + (value(draft.need) || 'Not specified'),
+  ];
+  if (value(draft.quantity)) lines.push('- Quantity / scale: ' + value(draft.quantity));
+  if (value(draft.location)) lines.push('- Delivery / service location: ' + value(draft.location));
+  if (value(draft.neededBy)) lines.push('- Needed by: ' + value(draft.neededBy));
+  if (value(draft.details)) lines.push('- Additional details: ' + value(draft.details));
+  const approved = normalizePrivateSupplierReview(supplier.privateReview).shareApprovedQuestions;
+  if (approved.length) {
+    lines.push('', 'Questions for your review:');
+    approved.forEach(question => lines.push('- ' + value(question)));
+  }
+  lines.push(
+    '',
+    'If this requirement may be suitable, please share the relevant current product or service details, indicative terms, lead time and any constraints for us to review.',
+    '',
+    'This is an inquiry only, not an order, accepted offer, availability confirmation or commitment.',
+    '',
+    'Thank you.',
+  );
+  return { supplierName, subject, body: lines.join('\n') };
+}
+
+export function buildSupplierSpecificMessagePreviewMarkup(draft, supplierFingerprint) {
+  const message = buildSupplierSpecificMessageDraft(draft, supplierFingerprint);
+  if (!message) return '';
+  return '<section class="market-requirement-message-preview" aria-label="Supplier-specific message draft">' +
+    '<div><strong>Supplier-specific communication draft</strong><small>Prepared for ' + escapeHtml(message.supplierName) + ' only · local draft · not sent</small></div>' +
+    '<div class="market-requirement-message-field"><strong>Subject</strong><pre>' + escapeHtml(message.subject) + '</pre></div>' +
+    '<div class="market-requirement-message-field"><strong>Message</strong><pre>' + escapeHtml(message.body) + '</pre></div>' +
+    '<small>No recipient or contact details are included. Use a supplier contact channel you have independently verified and are authorized to use. This draft contains no information about other shortlisted suppliers or your private assessment.</small>' +
+    '</section>';
+}
+
+function downloadSupplierMessageDraft(draft, supplierFingerprint) {
+  const message = buildSupplierSpecificMessageDraft(draft, supplierFingerprint);
+  if (!message || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
+  const slug = message.supplierName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'supplier';
+  const content = 'Subject: ' + message.subject + '\n\n' + message.body;
+  const anchor = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  anchor.href = url;
+  anchor.download = 'sellify-message-draft-' + slug + '.txt';
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+function supplierMessagePreviewMarkup() {
+  const { draftId, supplierFingerprint } = supplierMessagePreview;
+  if (!draftId || !supplierFingerprint) return '';
+  const draft = drafts.find(item => item.id === draftId);
+  if (!draft || !(draft.shortlist || []).some(item => item.fingerprint === supplierFingerprint)) return '';
+  return buildSupplierSpecificMessagePreviewMarkup(draft, supplierFingerprint) +
+    '<div class="market-requirement-message-preview-actions">' +
+      '<button type="button" data-requirement-action="download-supplier-message" data-draft-id="' + escapeAttr(draftId) + '" data-supplier-key="' + escapeAttr(supplierFingerprint) + '">Download message draft</button>' +
+      '<button type="button" data-requirement-action="close-supplier-message-preview">Close message preview</button>' +
+    '</div>';
+}
+
 function supplierBriefPreviewMarkup() {
   if (!supplierBriefPreviewDraftId) return '';
   const draft = drafts.find(item => item.id === supplierBriefPreviewDraftId);
@@ -476,6 +555,7 @@ function supplierShortlistMarkup(draft) {
           '<small>Questions remain on this device. They are not sent to suppliers.</small>' +
         '</div>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
+        '<button type="button" data-requirement-action="prepare-supplier-message" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Prepare supplier-specific message</button>' +
         '<button type="button" data-requirement-action="remove-shortlist" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Remove from shortlist</button>' +
       '</article>';
     }).join('') +
@@ -587,6 +667,7 @@ export function renderMarketplaceRequirementRecovery(query = '', empty = false) 
     '</form>' +
     draftListMarkup() +
     supplierBriefPreviewMarkup() +
+    supplierMessagePreviewMarkup() +
     supplierDiscoveryMarkup() +
     (!loaded ? '<small class="market-requirement-loading">Checking saved drafts on this device…</small>' : '') +
   '</section>';
@@ -644,6 +725,35 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
     }
     if (action === 'close-supplier-brief-preview') {
       supplierBriefPreviewDraftId = null;
+      onChange();
+      return;
+    }
+    if (action === 'prepare-supplier-message') {
+      const draft = drafts.find(item => item.id === id);
+      const supplierFingerprint = String(button.dataset.supplierKey || '');
+      if (!draft || !supplierFingerprint || !(draft.shortlist || []).some(item => item.fingerprint === supplierFingerprint)) return;
+      supplierMessagePreview = { draftId: draft.id, supplierFingerprint };
+      statusMessage = 'Supplier-specific message draft prepared locally. Verify the recipient independently; nothing has been sent.';
+      onChange();
+      return;
+    }
+    if (action === 'close-supplier-message-preview') {
+      supplierMessagePreview = { draftId: null, supplierFingerprint: null };
+      onChange();
+      return;
+    }
+    if (action === 'download-supplier-message') {
+      const supplierFingerprint = String(button.dataset.supplierKey || '');
+      const draft = drafts.find(item => item.id === id);
+      if (!draft || supplierMessagePreview.draftId !== id || supplierMessagePreview.supplierFingerprint !== supplierFingerprint) {
+        statusMessage = 'Open the supplier-specific message preview before downloading.';
+        onChange();
+        return;
+      }
+      const downloaded = downloadSupplierMessageDraft(draft, supplierFingerprint);
+      statusMessage = downloaded
+        ? 'Supplier-specific message draft downloaded locally. It has not been sent.'
+        : 'The message draft could not be downloaded in this browser.';
       onChange();
       return;
     }
@@ -804,6 +914,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       drafts = next;
+      if (supplierMessagePreview.draftId === draft.id && supplierMessagePreview.supplierFingerprint === supplierKey) supplierMessagePreview = { draftId: null, supplierFingerprint: null };
       statusMessage = 'Supplier removed from this device’s shortlist.';
       onChange();
       return;
@@ -817,6 +928,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       drafts = next;
+      if (supplierMessagePreview.draftId === id) supplierMessagePreview = { draftId: null, supplierFingerprint: null };
       if (supplierDiscoveryState.draftId === id) {
         supplierDiscoveryRequest += 1;
         supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
