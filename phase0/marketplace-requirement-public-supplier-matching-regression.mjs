@@ -560,11 +560,11 @@ vm.runInNewContext(
 );
 const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview({
   communicationLog: [
-    { kind: 'SENT_EXTERNALLY', note: 'Sent through verified email', occurredAt: '2026-12-24T10:00:00Z' },
-    { kind: 'REPLY_RECEIVED', note: 'Supplier indicated next harvest availability', occurredAt: '2026-12-24T11:00:00Z' },
-    { kind: 'UNKNOWN_KIND', note: 'Fallback note', occurredAt: '2026-12-24T12:00:00Z' },
-    ...Array.from({ length: 22 }, (_, index) => ({ kind: 'FOLLOW_UP_NOTE', note: 'Entry ' + index, occurredAt: '2026-12-24T13:00:00Z' })),
-    { kind: 'REPLY_RECEIVED', note: ' '.repeat(4), occurredAt: 'invalid' },
+    { kind: 'SENT_EXTERNALLY', note: 'Sent through verified email', recordedAt: '2026-12-24T10:00:00Z' },
+    { kind: 'REPLY_RECEIVED', note: 'Supplier indicated next harvest availability', recordedAt: '2026-12-24T11:00:00Z' },
+    { kind: 'UNKNOWN_KIND', note: 'Fallback note', recordedAt: '2026-12-24T12:00:00Z' },
+    ...Array.from({ length: 22 }, (_, index) => ({ kind: 'FOLLOW_UP_NOTE', note: 'Entry ' + index, recordedAt: '2026-12-24T13:00:00Z' })),
+    { kind: 'REPLY_RECEIVED', note: ' '.repeat(4), recordedAt: 'invalid' },
   ],
 });
 assert.equal(normalizedInteractionReview.communicationLog.length, 20);
