@@ -70,8 +70,11 @@ const fetchStart = listings.indexOf('export async function fetchMarketplaceSelle
 const fetchEnd = listings.indexOf('export async function fetchMarketplaceListings', fetchStart);
 assert.ok(fetchStart >= 0 && fetchEnd > fetchStart);
 const fetchSource = listings.slice(fetchStart, fetchEnd);
-assert.match(fetchSource, /providers: 'commerce\.marketplace,commerce\.organization'/);
-assert.doesNotMatch(fetchSource, /supplier-network/);
+assert.match(fetchSource, /providers: 'commerce\.marketplace,commerce\.organization,supplier-network\.public'/);
+assert.match(fetchSource, /candidate\?\.source === 'supplier-network\.public'/);
+assert.match(listings, /renderMarketplacePublicSuppliers\(\)/);
+assert.match(listings, /escapeHtml\(profile\.description\)/);
+assert.match(listings, /Not a quote, stock confirmation or supply commitment/);
 assert.match(fetchSource, /requestId !== marketplaceSellerDiscoveryRequest/,
   'out-of-order responses must not replace newer search results');
 assert.match(listings, /marketplaceSellerDiscoveryRequest \+= 1/,
