@@ -327,7 +327,7 @@ const comparisonEnd = requirements.indexOf('function supplierResponseComparisonM
 assert.ok(comparisonStart >= 0 && comparisonEnd > comparisonStart, 'response comparison must be a pure projection');
 const comparisonContext = {
   MAX_SHORTLIST_SUPPLIERS: 5,
-  normalizeSupplierResponse: value => value,
+  normalizeSupplierResponse: value => ({ ...value, responseSummary: value.responseSummary || 'Recorded response' }),
   normalizePrivateSupplierReview: value => ({ supplierResponses: Array.isArray(value?.supplierResponses) ? value.supplierResponses : [] }),
 };
 vm.runInNewContext(
