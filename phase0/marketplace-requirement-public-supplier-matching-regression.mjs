@@ -312,6 +312,7 @@ assert.equal(normalizedResponse.minimumOrderQuantity, 200);
 assert.equal(normalizedResponse.leadTimeDays, 14);
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', priceAmount: '1,2' }).priceAmount, null);
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', validUntil: 'not-a-date' }).validUntil, '');
+assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', validUntil: '2027-02-31' }).validUntil, '', 'calendar-invalid dates must be rejected');
 assert.match(requirements, /Response comparison · buyer-entered records/);
 assert.match(requirements, /same stated basis/);
 assert.match(requirements, /not independently verified/);
@@ -345,6 +346,11 @@ assert.equal(comparison.groups.length, 1, 'different currency or included-cost t
 assert.deepEqual(comparison.groups[0].entries.map(item => item.supplierName), ['Supplier A', 'Supplier B']);
 assert.equal(comparison.entries.find(item => item.response.id === 'c1').directlyComparable, false);
 assert.equal(comparison.entries.find(item => item.response.id === 'd1').directlyComparable, false);
+const duplicateIdComparison = comparisonContext.deriveLocalSupplierResponseComparison({ shortlist: [
+  { fingerprint: 'same-id-a', profile: { displayName: 'Same ID A' }, privateReview: { supplierResponses: [{ id: 'shared', priceAmount: 10, currency: 'ETB', priceUnit: 'kg', quantityBasis: 'per kg', includedCosts: 'included', taxTreatment: 'excluded' }] } },
+  { fingerprint: 'same-id-b', profile: { displayName: 'Same ID B' }, privateReview: { supplierResponses: [{ id: 'shared', priceAmount: 10, currency: 'USD', priceUnit: 'kg', quantityBasis: 'per kg', includedCosts: 'included', taxTreatment: 'excluded' }] } },
+] });
+assert.equal(duplicateIdComparison.entries.every(item => !item.directlyComparable), true, 'duplicate local IDs must not make incompatible prices comparable');
 
 assert.match(requirements, /Saved supplier shortlist/);
 assert.match(requirements, /may be out of date/);
