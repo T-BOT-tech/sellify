@@ -6,6 +6,7 @@ import { uid, escapeHtml, escapeAttr } from '../utils/index.js';
 
 const STORAGE_KEY = 'ledger_marketplace_requirement_drafts_v1';
 const MAX_DRAFTS = 50;
+const MAX_SHORTLIST_SUPPLIERS = 5;
 let drafts = [];
 let loaded = false;
 let loadPromise = null;
@@ -15,10 +16,72 @@ let statusMessage = '';
 let supplierDiscoveryRequest = 0;
 let supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
 
+// Persist only a buyer-safe snapshot of fields explicitly exposed by the
+// public Supplier Network projection. Never persist organization IDs, source
+// IDs, contact references, relationship data, or private evidence.
+export function normalizePublicSupplierSnapshot(candidate, now = new Date().toISOString()) {
+  if (!candidate || candidate.source !== 'supplier-network.public' || candidate.entityType !== 'supplier') return null;
+  const rawProfile = candidate.profile || {};
+  const displayName = String(rawProfile.displayName || candidate.organization?.name || 'Public supplier').trim().slice(0, 160);
+  const businessCategories = [...new Set((Array.isArray(rawProfile.businessCategories) ? rawProfile.businessCategories : [])
+    .map(value => String(value || '').trim().slice(0, 80)).filter(Boolean))].slice(0, 8);
+  const catalog = (Array.isArray(candidate.catalog) ? candidate.catalog : []).slice(0, 8).map(item => ({
+    productName: String(item?.productName || 'Published catalog item').trim().slice(0, 160),
+    unit: String(item?.unit || '').trim().slice(0, 40) || null,
+    minimumOrderQuantity: item?.minimumOrderQuantity != null && Number.isFinite(Number(item.minimumOrderQuantity)) && Number(item.minimumOrderQuantity) >= 0
+      ? Number(item.minimumOrderQuantity) : null,
+    currency: String(item?.currency || '').trim().toUpperCase().slice(0, 3) || null,
+    leadTimeDays: item?.leadTimeDays != null && Number.isFinite(Number(item.leadTimeDays)) && Number(item.leadTimeDays) >= 0
+      ? Number(item.leadTimeDays) : null,
+  }));
+  const capabilities = (Array.isArray(candidate.capabilities) ? candidate.capabilities : []).slice(0, 8).map(item => ({
+    name: String(item?.name || '').trim().slice(0, 120),
+    category: String(item?.category || '').trim().slice(0, 80) || null,
+  })).filter(item => item.name);
+  const serviceAreas = (Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas : []).slice(0, 8).map(item => ({
+    displayName: String(item?.displayName || '').trim().slice(0, 120) || null,
+    geoCode: String(item?.geoCode || '').trim().slice(0, 80) || null,
+    countryCode: String(item?.countryCode || '').trim().toUpperCase().slice(0, 3) || null,
+  })).filter(item => item.displayName || item.geoCode || item.countryCode);
+  const description = String(rawProfile.description || '').trim().slice(0, 600);
+  const serviceSummary = String(rawProfile.serviceSummary || '').trim().slice(0, 300);
+  const fingerprintParts = [
+    displayName.toLowerCase(),
+    ...businessCategories.map(value => value.toLowerCase()).sort(),
+    ...catalog.map(item => item.productName.toLowerCase()).sort(),
+    ...serviceAreas.map(item => [item.displayName, item.geoCode, item.countryCode].filter(Boolean).join(':').toLowerCase()).sort(),
+  ];
+  const fingerprint = fingerprintParts.join('|').slice(0, 900);
+  if (!fingerprint) return null;
+  return {
+    fingerprint,
+    savedAt: String(candidate.savedAt || now).slice(0, 40),
+    profile: { displayName, description, businessCategories, serviceSummary },
+    catalog,
+    capabilities,
+    serviceAreas,
+  };
+}
+
+export function addPublicSupplierToShortlist(draft, candidate, now = new Date().toISOString()) {
+  const snapshot = normalizePublicSupplierSnapshot(candidate, now);
+  if (!snapshot) return { status: 'invalid', shortlist: Array.isArray(draft?.shortlist) ? draft.shortlist : [] };
+  const shortlist = (Array.isArray(draft?.shortlist) ? draft.shortlist : [])
+    .map(item => normalizePublicSupplierSnapshot({ source: 'supplier-network.public', entityType: 'supplier', ...item }, item?.savedAt || now))
+    .filter(Boolean);
+  if (shortlist.some(item => item.fingerprint === snapshot.fingerprint)) return { status: 'duplicate', shortlist };
+  if (shortlist.length >= MAX_SHORTLIST_SUPPLIERS) return { status: 'full', shortlist };
+  return { status: 'added', shortlist: [...shortlist, snapshot] };
+}
+
 export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const need = String(raw.need || '').trim().slice(0, 500);
   if (!need) return null;
+  const shortlist = (Array.isArray(raw.shortlist) ? raw.shortlist : [])
+    .map(item => normalizePublicSupplierSnapshot({ source: 'supplier-network.public', entityType: 'supplier', ...item }, item?.savedAt || now))
+    .filter(Boolean)
+    .slice(0, MAX_SHORTLIST_SUPPLIERS);
   return {
     id: String(raw.id || uid()).slice(0, 80),
     need,
@@ -26,6 +89,7 @@ export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
     location: String(raw.location || '').trim().slice(0, 160),
     neededBy: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.neededBy || '')) ? String(raw.neededBy) : '',
     details: String(raw.details || '').trim().slice(0, 1200),
+    shortlist,
     createdAt: String(raw.createdAt || now).slice(0, 40),
     updatedAt: String(raw.updatedAt || now).slice(0, 40),
   };
@@ -121,6 +185,40 @@ export function evaluatePublicSupplierFit(draft, candidate) {
   };
 }
 
+function supplierShortlistMarkup(draft) {
+  const shortlist = Array.isArray(draft?.shortlist) ? draft.shortlist : [];
+  if (!shortlist.length) return '';
+  return '<section class="market-requirement-shortlist" aria-label="Private supplier shortlist">' +
+    '<div class="market-requirement-shortlist-heading"><strong>Saved supplier shortlist</strong><small>' + shortlist.length + ' of ' + MAX_SHORTLIST_SUPPLIERS + ' · private to this device</small></div>' +
+    '<div class="market-requirement-shortlist-grid">' +
+    shortlist.map(snapshot => {
+      const profile = snapshot.profile || {};
+      const products = (Array.isArray(snapshot.catalog) ? snapshot.catalog : []).map(item => {
+        const terms = [
+          item.minimumOrderQuantity == null ? 'Minimum not stated' : 'Minimum ' + item.minimumOrderQuantity + (item.unit ? ' ' + item.unit : ''),
+          item.currency ? 'Currency ' + item.currency : '',
+          item.leadTimeDays == null ? 'Lead time not stated' : item.leadTimeDays + ' days lead time',
+        ].filter(Boolean).join(' · ');
+        return '<li><strong>' + escapeHtml(item.productName) + '</strong><small>' + escapeHtml(terms) + '</small></li>';
+      }).join('');
+      const capabilities = (Array.isArray(snapshot.capabilities) ? snapshot.capabilities : []).map(item => item.name).filter(Boolean);
+      const areas = (Array.isArray(snapshot.serviceAreas) ? snapshot.serviceAreas : [])
+        .map(item => item.displayName || item.geoCode || item.countryCode).filter(Boolean);
+      return '<article class="market-requirement-shortlist-card">' +
+        '<div><strong>' + escapeHtml(profile.displayName || 'Public supplier') + '</strong><small>Saved snapshot · may be out of date</small></div>' +
+        (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
+        (products ? '<div><small>Published catalog terms</small><ul>' + products + '</ul></div>' : '<small>No public catalog terms saved</small>') +
+        (capabilities.length ? '<small>Capabilities: ' + escapeHtml(capabilities.join(' · ')) + '</small>' : '') +
+        (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
+        '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
+        '<button type="button" data-requirement-action="remove-shortlist" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Remove from shortlist</button>' +
+      '</article>';
+    }).join('') +
+    '</div>' +
+    '<small class="market-requirement-supplier-note">Comparison is based on saved public profile snapshots, not current availability, verified coverage, a quote or a commitment. Run supplier discovery again to refresh public information.</small>' +
+  '</section>';
+}
+
 function supplierDiscoveryMarkup() {
   if (!supplierDiscoveryState.draftId) return '';
   const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
@@ -159,11 +257,14 @@ function supplierDiscoveryMarkup() {
           (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
           '<small class="market-requirement-fit-location">' + escapeHtml(fit.location.message) + '</small>' +
           '<small class="market-requirement-supplier-note">Public profile only. This is not a quote, availability check or supply commitment.</small>' +
+          '<button type="button" data-requirement-action="save-supplier" data-supplier-index="' + candidates.indexOf(candidate) + '"' +
+            (draft.shortlist?.some(item => item.fingerprint === normalizePublicSupplierSnapshot(candidate)?.fingerprint) ? ' disabled' : '') + '>' +
+            (draft.shortlist?.some(item => item.fingerprint === normalizePublicSupplierSnapshot(candidate)?.fingerprint) ? 'Saved locally' : 'Save to shortlist') + '</button>' +
         '</article>';
       }).join('') +
     '</div>' +
     '<small class="market-requirement-supplier-note">Supplier terms are compared only when published values and exact units are available. No unit conversion, geographic inference, availability check or commitment is made.</small>' +
-  '</section>';
+  '</section>' + supplierShortlistMarkup(draft);
 }
 
 function draftListMarkup() {
@@ -294,6 +395,56 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
           message: 'Your local draft is unchanged. Please retry when discovery is available.',
         };
       }
+      onChange();
+      return;
+    }
+    if (action === 'save-supplier') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const candidateIndex = Number(button.dataset.supplierIndex);
+      const candidate = Number.isInteger(candidateIndex) ? supplierDiscoveryState.candidates?.[candidateIndex] : null;
+      if (!draft || !candidate) return;
+      const result = addPublicSupplierToShortlist(draft, candidate);
+      if (result.status === 'duplicate') {
+        statusMessage = 'This public supplier is already saved for this requirement.';
+        onChange();
+        return;
+      }
+      if (result.status === 'full') {
+        statusMessage = 'This requirement shortlist is full. Remove a saved supplier before adding another.';
+        onChange();
+        return;
+      }
+      if (result.status !== 'added') {
+        statusMessage = 'This supplier result cannot be saved as a public profile snapshot.';
+        onChange();
+        return;
+      }
+      const next = drafts.map(item => item.id === draft.id ? normalizeRequirementDraft({ ...item, shortlist: result.shortlist, updatedAt: new Date().toISOString() }) : item);
+      const saved = await saveJSONAsync(STORAGE_KEY, next);
+      if (!saved) {
+        statusMessage = 'Could not save the shortlist on this device. Check available storage and try again.';
+        onChange();
+        return;
+      }
+      drafts = next;
+      statusMessage = 'Public supplier snapshot saved privately on this device.';
+      onChange();
+      return;
+    }
+    if (action === 'remove-shortlist') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const supplierKey = String(button.dataset.supplierKey || '');
+      if (!draft || !supplierKey) return;
+      const shortlist = (draft.shortlist || []).filter(item => item.fingerprint !== supplierKey);
+      const next = drafts.map(item => item.id === draft.id ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: new Date().toISOString() }) : item);
+      const saved = await saveJSONAsync(STORAGE_KEY, next);
+      if (!saved) {
+        statusMessage = 'Could not update the shortlist. Check available device storage and try again.';
+        onChange();
+        return;
+      }
+      drafts = next;
+      statusMessage = 'Supplier removed from this device’s shortlist.';
       onChange();
       return;
     }
