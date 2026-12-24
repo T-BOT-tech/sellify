@@ -115,6 +115,92 @@ export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
   };
 }
 
+
+// Build a buyer-controlled Markdown brief from the local requirement and the
+// explicitly public supplier snapshots. Private review fields are included
+// only in the separately requested buyer-working copy.
+export function buildLocalSourcingBrief(draft, { includePrivateReview = false } = {}) {
+  if (!draft || typeof draft !== 'object') return '';
+  const value = input => String(input || '').replace(/[\\r\\n\\t]+/g, ' ').trim();
+  const lines = [
+    '# Sellify sourcing brief',
+    '',
+    includePrivateReview ? '> BUYER-PRIVATE WORKING COPY — contains private assessments and notes.' : '> SUPPLIER-SHAREABLE DRAFT — excludes buyer-private assessments and notes. Review buyer-entered details before sharing.',
+    '',
+    '## Requirement',
+    '',
+    '- Need: ' + (value(draft.need) || 'Not specified'),
+    '- Quantity / scale: ' + (value(draft.quantity) || 'Not specified'),
+    '- Delivery / service location: ' + (value(draft.location) || 'Not specified'),
+    '- Needed by: ' + (value(draft.neededBy) || 'Not specified'),
+    '- Additional details: ' + (value(draft.details) || 'None supplied'),
+    '',
+    '## Public supplier shortlist',
+    '',
+  ];
+  const shortlist = Array.isArray(draft.shortlist) ? draft.shortlist.slice(0, MAX_SHORTLIST_SUPPLIERS) : [];
+  if (!shortlist.length) lines.push('No suppliers have been saved to this shortlist.');
+  shortlist.forEach((snapshot, index) => {
+    const profile = snapshot?.profile || {};
+    lines.push('### ' + (index + 1) + '. ' + (value(profile.displayName) || 'Public supplier'));
+    lines.push('');
+    lines.push('- Snapshot saved: ' + (value(snapshot.savedAt) || 'Unknown'));
+    lines.push('- Snapshot status: May be out of date; recheck the current public profile and terms.');
+    if (value(profile.description)) lines.push('- Public description: ' + value(profile.description));
+    if (profile.businessCategories?.length) lines.push('- Public categories: ' + profile.businessCategories.map(value).filter(Boolean).join(', '));
+    if (value(profile.serviceSummary)) lines.push('- Public service summary: ' + value(profile.serviceSummary));
+    const areas = (Array.isArray(snapshot.serviceAreas) ? snapshot.serviceAreas : [])
+      .map(area => value(area.displayName || area.geoCode || area.countryCode)).filter(Boolean);
+    if (areas.length) lines.push('- Published service areas: ' + areas.join(', '));
+    const capabilities = (Array.isArray(snapshot.capabilities) ? snapshot.capabilities : [])
+      .map(item => value(item.name)).filter(Boolean);
+    if (capabilities.length) lines.push('- Public capabilities: ' + capabilities.join(', '));
+    const catalog = Array.isArray(snapshot.catalog) ? snapshot.catalog : [];
+    if (catalog.length) {
+      lines.push('- Published catalog terms:');
+      catalog.forEach(item => {
+        const terms = [
+          item.minimumOrderQuantity == null ? 'minimum not stated' : 'minimum ' + item.minimumOrderQuantity + (item.unit ? ' ' + value(item.unit) : ''),
+          item.currency ? 'currency ' + value(item.currency) : '',
+          item.leadTimeDays == null ? 'lead time not stated' : item.leadTimeDays + ' days lead time',
+        ].filter(Boolean);
+        lines.push('  - ' + (value(item.productName) || 'Published item') + ': ' + terms.join('; '));
+      });
+    } else {
+      lines.push('- Published catalog terms: None saved.');
+    }
+    if (includePrivateReview) {
+      const review = normalizePrivateSupplierReview(snapshot.privateReview);
+      const labels = { CONSIDERING: 'Considering', KEEP: 'Keep on shortlist', NOT_SUITABLE: 'Not suitable' };
+      lines.push('- BUYER-PRIVATE assessment: ' + labels[review.status]);
+      lines.push('- BUYER-PRIVATE note: ' + (value(review.note) || 'No private note'));
+    }
+    lines.push('');
+  });
+  lines.push('## Important limitations', '');
+  lines.push('- Supplier information is a saved public-profile snapshot and may be stale.');
+  lines.push('- Published catalog terms and service-area labels are not independently verified here.');
+  lines.push('- This brief is not a quote, accepted offer, availability confirmation, capacity commitment, order, payment or fulfillment instruction.');
+  lines.push('- No supplier has been contacted and no requirement, invitation or RFQ has been submitted.');
+  return lines.join('\\n');
+}
+
+function downloadLocalSourcingBrief(draft, includePrivateReview) {
+  const content = buildLocalSourcingBrief(draft, { includePrivateReview });
+  if (!content || typeof document === 'undefined' || typeof Blob === 'undefined' || !URL?.createObjectURL) return false;
+  const slug = String(draft.need || 'requirement').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'requirement';
+  const anchor = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+  anchor.href = url;
+  anchor.download = 'sellify-' + (includePrivateReview ? 'private-review-' : 'supplier-brief-') + slug + '.md';
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
 function loadDrafts(onChange) {
   if (loadPromise) return loadPromise;
   loadPromise = loadJSONAsync(STORAGE_KEY, [])
@@ -309,6 +395,8 @@ function draftListMarkup() {
         '<small>Updated ' + escapeHtml(new Date(draft.updatedAt).toLocaleString()) + '</small></div>' +
         '<div class="market-requirement-draft-actions">' +
           '<button type="button" data-requirement-action="find-suppliers" data-draft-id="' + escapeAttr(draft.id) + '">Find public suppliers</button>' +
+          '<button type="button" data-requirement-action="download-private-brief" data-draft-id="' + escapeAttr(draft.id) + '">Download private review brief</button>' +
+          '<button type="button" data-requirement-action="download-supplier-brief" data-draft-id="' + escapeAttr(draft.id) + '">Download supplier-safe brief</button>' +
           '<button type="button" data-requirement-action="resume" data-draft-id="' + escapeAttr(draft.id) + '">Edit</button>' +
           '<button type="button" data-requirement-action="delete" data-draft-id="' + escapeAttr(draft.id) + '">Delete</button>' +
         '</div>' +
@@ -396,6 +484,19 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       for (const field of ['need', 'quantity', 'location', 'neededBy', 'details']) {
         form.elements.namedItem(field).value = draft[field] || '';
       }
+      return;
+    }
+    if (action === 'download-private-brief' || action === 'download-supplier-brief') {
+      const draft = drafts.find(item => item.id === id);
+      if (!draft) return;
+      const includePrivateReview = action === 'download-private-brief';
+      const downloaded = downloadLocalSourcingBrief(draft, includePrivateReview);
+      statusMessage = downloaded
+        ? (includePrivateReview
+          ? 'Private working brief downloaded. Keep this file private; it contains your assessments and notes.'
+          : 'Supplier-safe brief downloaded. It excludes private assessments and notes; review buyer-entered details before sharing.')
+        : 'The brief could not be downloaded in this browser.';
+      onChange();
       return;
     }
     if (action === 'find-suppliers') {
