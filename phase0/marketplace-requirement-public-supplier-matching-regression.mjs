@@ -81,7 +81,7 @@ assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Matching uses the requirement description/);
-assert.match(requirements, /Not a quote, availability check or supply commitment/);
+assert.match(requirements, /not a quote, availability check or supply commitment/i);
 assert.match(requirements, /escapeHtml\(name\)/);
 assert.match(requirements, /escapeHtml\(profile\.description\)/);
 assert.match(requirements, /escapeHtml\(signals\.join/);
