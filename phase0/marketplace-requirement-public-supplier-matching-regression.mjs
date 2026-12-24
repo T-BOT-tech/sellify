@@ -823,7 +823,7 @@ const confirmationContext = {
 };
 vm.runInNewContext(
   requirements.slice(confirmationStart, confirmationEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.buildSupplierResponseConfirmationMessageDraft = buildSupplierResponseConfirmationMessageDraft;',
+    '\nglobalThis.buildSupplierResponseConfirmationMessageDraft = buildSupplierResponseConfirmationMessageDraft;',
   confirmationContext,
 );
 const buildConfirmation = confirmationContext.buildSupplierResponseConfirmationMessageDraft;
@@ -868,7 +868,7 @@ const confirmationMessage = buildConfirmation(confirmationDraft, 'supplier-one',
 assert.equal(confirmationMessage.supplierName, 'Supplier One');
 assert.match(confirmationMessage.subject, /Washed coffee/);
 assert.match(confirmationMessage.body, /200 kg/);
-assert.match(confirmationMessage.body, /125 ETB \\/ kg/);
+assert.ok(confirmationMessage.body.includes('- Price recorded: ETB 125 / kg'));
 assert.match(confirmationMessage.body, /250 kg/);
 assert.match(confirmationMessage.body, /14 days/);
 assert.match(confirmationMessage.body, /Transport included/);
