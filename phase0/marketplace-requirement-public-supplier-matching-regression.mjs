@@ -358,13 +358,13 @@ const termsEnd = requirements.indexOf('function supplierResponseComparisonMarkup
 assert.ok(termsStart >= 0 && termsEnd > termsStart, 'local response term review must be a pure projection');
 const termsContext = {
   parseRequirementQuantity: value => {
-    const match = String(value || '').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
+    const match = String(value || '').trim().match(/^(\d+(?:\.\d+)?)\\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
     return match ? { quantity: Number(match[1]), unit: match[2].toLowerCase() } : null;
   },
 };
 vm.runInNewContext(
   requirements.slice(termsStart, termsEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.evaluateLocalSupplierResponseTerms = evaluateLocalSupplierResponseTerms;',
+    '\nglobalThis.evaluateLocalSupplierResponseTerms = evaluateLocalSupplierResponseTerms;',
   termsContext,
 );
 const evaluateTerms = termsContext.evaluateLocalSupplierResponseTerms;
