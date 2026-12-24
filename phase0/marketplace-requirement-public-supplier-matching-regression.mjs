@@ -229,11 +229,17 @@ const suggestions = deriveSuggestions(
   { quantity: '200 kg', location: 'Bishoftu' },
   { catalog: [], serviceAreas: [], capabilities: [], profile: { businessCategories: [] }, privateReview: { clarificationQuestions: ['Which delivery or service areas can you currently support?'] } },
 );
-assert.ok(suggestions.some(question => /minimum order quantity/i.test(question)));
-assert.ok(suggestions.some(question => /lead time/i.test(question)));
+assert.ok(suggestions.some(question => /product or service items/i.test(question)));
 assert.ok(suggestions.some(question => /Bishoftu/i.test(question)));
 assert.equal(suggestions.includes('Which delivery or service areas can you currently support?'), false,
   'already saved questions must not be suggested again');
+const partialTermsSuggestions = deriveSuggestions(
+  { quantity: '200 kg' },
+  { catalog: [{ productName: 'Coffee', unit: null, minimumOrderQuantity: null, leadTimeDays: null }] },
+);
+assert.ok(partialTermsSuggestions.some(question => /unit of measure/i.test(question)));
+assert.ok(partialTermsSuggestions.some(question => /minimum order quantity/i.test(question)));
+assert.ok(partialTermsSuggestions.some(question => /lead time/i.test(question)));
 assert.equal(suggestions.length <= 8, true);
 assert.match(requirements, /add-suggested-clarification-question/);
 assert.match(requirements, /Suggested from information not present in this saved snapshot/);
