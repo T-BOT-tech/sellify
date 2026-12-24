@@ -158,6 +158,8 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
     const id = button.dataset.draftId;
 
     if (action === 'open') {
+      supplierDiscoveryRequest += 1;
+      supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
       composerOpen = true;
       editingDraftId = null;
       statusMessage = '';
@@ -165,12 +167,14 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       return;
     }
     if (action === 'close') {
+      supplierDiscoveryRequest += 1;
       composerOpen = false;
       editingDraftId = null;
       onChange();
       return;
     }
     if (action === 'resume') {
+      supplierDiscoveryRequest += 1;
       const draft = drafts.find(item => item.id === id);
       if (!draft) return;
       composerOpen = true;
