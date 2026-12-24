@@ -82,6 +82,10 @@ function normalizePrivateSupplierReview(raw) {
     note: String(raw?.note || '').trim().slice(0, 500),
     clarificationQuestions: [...new Set((Array.isArray(raw?.clarificationQuestions) ? raw.clarificationQuestions : [])
       .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))].slice(0, 8),
+    shareApprovedQuestions: [...new Set((Array.isArray(raw?.shareApprovedQuestions) ? raw.shareApprovedQuestions : [])
+      .map(question => String(question || '').trim().slice(0, 240)).filter(Boolean))]
+      .filter(question => (Array.isArray(raw?.clarificationQuestions) ? raw.clarificationQuestions : [])
+        .some(existing => String(existing || '').trim().slice(0, 240) === question)).slice(0, 8),
     updatedAt: String(raw?.updatedAt || '').slice(0, 40),
   };
 }
@@ -227,6 +231,11 @@ export function buildLocalSourcingBrief(draft, { includePrivateReview = false } 
       });
     } else {
       lines.push('- Published catalog terms: None saved.');
+    }
+    const approvedQuestions = normalizePrivateSupplierReview(snapshot.privateReview).shareApprovedQuestions;
+    if (!includePrivateReview && approvedQuestions.length) {
+      lines.push('- Buyer-selected questions for supplier review (included in this draft only; not sent):');
+      approvedQuestions.forEach(question => lines.push('  - ' + value(question)));
     }
     if (includePrivateReview) {
       const review = normalizePrivateSupplierReview(snapshot.privateReview);
@@ -419,9 +428,14 @@ function supplierShortlistMarkup(draft) {
                 '<button type="button" data-requirement-action="add-suggested-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-suggestion-index="' + index + '">+ ' + escapeHtml(question) + '</button>'
               ).join('') + '</div>'
             : '') +
-          '<ul>' + (snapshot.privateReview?.clarificationQuestions || []).map((question, index) =>
-            '<li><span>' + escapeHtml(question) + '</span><button type="button" data-requirement-action="remove-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-question-index="' + index + '" aria-label="Remove clarification question">Remove</button></li>'
-          ).join('') + '</ul>' +
+          '<ul>' + (snapshot.privateReview?.clarificationQuestions || []).map((question, index) => {
+            const approved = (snapshot.privateReview?.shareApprovedQuestions || []).includes(question);
+            return '<li><span>' + escapeHtml(question) + '</span>' +
+              '<button type="button" data-requirement-action="toggle-share-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-question-index="' + index + '">' +
+              (approved ? 'Remove from shareable brief' : 'Include in shareable brief') + '</button>' +
+              '<button type="button" data-requirement-action="remove-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-question-index="' + index + '" aria-label="Remove clarification question">Remove</button></li>';
+          }).join('') + '</ul>' +
+          '<small>Only questions explicitly included above appear in the supplier-shareable download. This does not send anything.</small>' +
           '<label>Add a question for your own review' +
             '<textarea data-supplier-question-input data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="240" rows="2" placeholder="e.g. Can you confirm the current harvest period and quality specifications?"></textarea>' +
           '</label>' +
@@ -664,7 +678,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       onChange();
       return;
     }
-    if (action === 'add-clarification-question' || action === 'add-suggested-clarification-question' || action === 'remove-clarification-question') {
+    if (action === 'add-clarification-question' || action === 'add-suggested-clarification-question' || action === 'remove-clarification-question' || action === 'toggle-share-clarification-question') {
       const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
       const supplierKey = String(button.dataset.supplierKey || '');
       if (!draft || !supplierKey) return;
@@ -690,7 +704,19 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
           if (!review.clarificationQuestions.includes(question)) review.clarificationQuestions.push(question);
         } else {
           const index = Number(button.dataset.questionIndex);
-          if (Number.isInteger(index) && index >= 0) review.clarificationQuestions.splice(index, 1);
+          if (Number.isInteger(index) && index >= 0 && index < review.clarificationQuestions.length) {
+            const question = review.clarificationQuestions[index];
+            if (action === 'toggle-share-clarification-question') {
+              if (review.shareApprovedQuestions.includes(question)) {
+                review.shareApprovedQuestions = review.shareApprovedQuestions.filter(value => value !== question);
+              } else if (review.shareApprovedQuestions.length < 8) {
+                review.shareApprovedQuestions.push(question);
+              }
+            } else {
+              review.clarificationQuestions.splice(index, 1);
+              review.shareApprovedQuestions = review.shareApprovedQuestions.filter(value => value !== question);
+            }
+          }
         }
         review.updatedAt = new Date().toISOString();
         return { ...entry, privateReview: review };
@@ -707,7 +733,9 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       drafts = next;
       statusMessage = action === 'remove-clarification-question'
         ? 'Private clarification question removed.'
-        : 'Clarification question saved privately. It has not been sent to the supplier.';
+        : action === 'toggle-share-clarification-question'
+          ? 'Shareable brief selection updated. Nothing has been sent.'
+          : 'Clarification question saved privately. It has not been sent to the supplier.';
       onChange();
       return;
     }
