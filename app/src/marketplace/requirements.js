@@ -13,6 +13,7 @@ let loadPromise = null;
 let composerOpen = false;
 let editingDraftId = null;
 let statusMessage = '';
+let supplierBriefPreviewDraftId = null;
 let supplierDiscoveryRequest = 0;
 let supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
 
@@ -255,6 +256,38 @@ export function buildLocalSourcingBrief(draft, { includePrivateReview = false } 
   lines.push('- This brief is not a quote, accepted offer, availability confirmation, capacity commitment, order, payment or fulfillment instruction.');
   lines.push('- No supplier has been contacted and no requirement, invitation or RFQ has been submitted.');
   return lines.join('\n');
+}
+
+
+export function buildSupplierBriefPreviewMarkup(draft) {
+  if (!draft || typeof draft !== 'object') return '';
+  const content = buildLocalSourcingBrief(draft, { includePrivateReview: false });
+  const shortlist = Array.isArray(draft.shortlist) ? draft.shortlist.slice(0, MAX_SHORTLIST_SUPPLIERS) : [];
+  const approvedQuestionCount = shortlist.reduce((total, snapshot) =>
+    total + normalizePrivateSupplierReview(snapshot?.privateReview).shareApprovedQuestions.length, 0);
+  return '<section class="market-requirement-brief-preview" aria-label="Supplier-safe brief preview">' +
+    '<div><strong>Review supplier-safe brief</strong><small>Exact Markdown content prepared for the local download · not sent</small></div>' +
+    '<div class="market-requirement-brief-preview-summary">' +
+      '<span>' + approvedQuestionCount + ' buyer-approved question' + (approvedQuestionCount === 1 ? '' : 's') + ' included</span>' +
+      '<span>Private assessments excluded</span>' +
+      '<span>Private notes excluded</span>' +
+      '<span>Unapproved questions excluded</span>' +
+    '</div>' +
+    '<p>Check buyer-entered requirement details and the saved public supplier snapshots. Remove any question approval or edit the requirement before downloading if needed.</p>' +
+    '<pre class="market-requirement-brief-preview-content">' + escapeHtml(content) + '</pre>' +
+    '<small>This is a document preview only. No supplier contact, invitation, message or submission occurs.</small>' +
+    '</section>';
+}
+
+function supplierBriefPreviewMarkup() {
+  if (!supplierBriefPreviewDraftId) return '';
+  const draft = drafts.find(item => item.id === supplierBriefPreviewDraftId);
+  if (!draft) return '';
+  return buildSupplierBriefPreviewMarkup(draft) +
+    '<div class="market-requirement-brief-preview-actions">' +
+      '<button type="button" data-requirement-action="download-supplier-brief" data-draft-id="' + escapeAttr(draft.id) + '">Download reviewed supplier-safe brief</button>' +
+      '<button type="button" data-requirement-action="close-supplier-brief-preview">Close preview</button>' +
+    '</div>';
 }
 
 function downloadLocalSourcingBrief(draft, includePrivateReview) {
@@ -510,7 +543,7 @@ function draftListMarkup() {
         '<div class="market-requirement-draft-actions">' +
           '<button type="button" data-requirement-action="find-suppliers" data-draft-id="' + escapeAttr(draft.id) + '">Find public suppliers</button>' +
           '<button type="button" data-requirement-action="download-private-brief" data-draft-id="' + escapeAttr(draft.id) + '">Download private review brief</button>' +
-          '<button type="button" data-requirement-action="download-supplier-brief" data-draft-id="' + escapeAttr(draft.id) + '">Download supplier-safe brief</button>' +
+          '<button type="button" data-requirement-action="preview-supplier-brief" data-draft-id="' + escapeAttr(draft.id) + '">Preview supplier-safe brief</button>' +
           '<button type="button" data-requirement-action="resume" data-draft-id="' + escapeAttr(draft.id) + '">Edit</button>' +
           '<button type="button" data-requirement-action="delete" data-draft-id="' + escapeAttr(draft.id) + '">Delete</button>' +
         '</div>' +
@@ -553,6 +586,7 @@ export function renderMarketplaceRequirementRecovery(query = '', empty = false) 
       '<small class="market-requirement-disclaimer">Private to this browser’s local storage. Not sent to Sellify or any supplier. Not an RFQ, quote or order.</small>' +
     '</form>' +
     draftListMarkup() +
+    supplierBriefPreviewMarkup() +
     supplierDiscoveryMarkup() +
     (!loaded ? '<small class="market-requirement-loading">Checking saved drafts on this device…</small>' : '') +
   '</section>';
@@ -600,9 +634,27 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       }
       return;
     }
+    if (action === 'preview-supplier-brief') {
+      const draft = drafts.find(item => item.id === id);
+      if (!draft) return;
+      supplierBriefPreviewDraftId = draft.id;
+      statusMessage = 'Supplier-safe preview opened. Review the exact content before downloading; nothing has been sent.';
+      onChange();
+      return;
+    }
+    if (action === 'close-supplier-brief-preview') {
+      supplierBriefPreviewDraftId = null;
+      onChange();
+      return;
+    }
     if (action === 'download-private-brief' || action === 'download-supplier-brief') {
       const draft = drafts.find(item => item.id === id);
       if (!draft) return;
+      if (action === 'download-supplier-brief' && supplierBriefPreviewDraftId !== id) {
+        statusMessage = 'Open and review the supplier-safe preview before downloading.';
+        onChange();
+        return;
+      }
       const includePrivateReview = action === 'download-private-brief';
       const downloaded = downloadLocalSourcingBrief(draft, includePrivateReview);
       statusMessage = downloaded
