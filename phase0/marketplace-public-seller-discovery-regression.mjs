@@ -33,7 +33,7 @@ db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_
 );
 
 const result = await discoverUnified({
-  providerIds: ['commerce.marketplace', 'commerce.organization'],
+  providerIds: ['commerce.marketplace', 'commerce.organization', 'supplier-network.public'],
   intent: { search: 'Public Seller ' + suffix, limit: 20 },
 });
 assert.deepEqual(result.providers.map(provider => provider.providerId), [
