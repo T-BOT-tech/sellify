@@ -25,7 +25,13 @@ assert.match(store, /scopeId/);
 assert.match(store, /membership\.contextual_role\.assigned/);
 assert.match(store, /existing\?\.status === 'active'/);
 assert.match(store, /changed: false/);
-assert.match(store, /ON CONFLICT\(membership_id, role_id, scope_type, scope_id\)/);
+assert.match(store, /if \(existing\) \{[\s\S]{0,500}UPDATE membership_roles[\s\S]{0,500}SET status = 'active', source = 'PACK_ROLE_ASSIGNMENT', revoked_at = NULL/);
+assert.match(store, /INSERT INTO membership_roles/);
+assert.doesNotMatch(
+  store.slice(store.indexOf('export async function assignMembershipContextualRole'), store.indexOf('export async function revokeMembershipContextualRole')),
+  /ON CONFLICT\(membership_id, role_id, scope_type, scope_id\)/,
+  'organization-scoped contextual-role reactivation must not rely on a NULL-bearing UNIQUE conflict target',
+);
 assert.match(store, /changed: true/);
 assert.match(store, /contextual_roles_json/);
 assert.match(store, /contextualRoles: parseJSON/);

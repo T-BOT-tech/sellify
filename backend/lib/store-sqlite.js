@@ -16079,58 +16079,83 @@ export async function assignMembershipContextualRole({
     });
   }
 
-  const actor = db.prepare(`SELECT * FROM memberships WHERE user_id = ? AND chat_id = ? AND status = 'active'`)
-    .get(String(actorUserId), String(chatId));
-  if (!actor || !['owner', 'manager'].includes(actor.role)) {
-    throw Object.assign(new Error('Owner or manager permission required'), { statusCode: 403 });
-  }
-  const target = db.prepare(`SELECT * FROM memberships WHERE id = ? AND chat_id = ? AND status = 'active'`)
-    .get(String(membershipId), String(chatId));
-  if (!target) throw Object.assign(new Error('Membership not found'), { statusCode: 404 });
-  if (normalizedRole === 'service_provider' && target.role !== 'staff') {
-    throw Object.assign(new Error('Service Providers must use a staff membership'), {
-      statusCode: 409, code: 'SERVICE_PROVIDER_MEMBERSHIP_ROLE_INVALID',
+  // Keep the authorization snapshot, idempotency check, mutation and audit
+  // append in one write transaction. In particular, an audit failure must
+  // never leave a contextual privilege change committed without its evidence.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const actor = db.prepare(`SELECT * FROM memberships WHERE user_id = ? AND chat_id = ? AND status = 'active'`)
+      .get(String(actorUserId), String(chatId));
+    if (!actor || !['owner', 'manager'].includes(actor.role)) {
+      throw Object.assign(new Error('Owner or manager permission required'), { statusCode: 403 });
+    }
+    const target = db.prepare(`SELECT * FROM memberships WHERE id = ? AND chat_id = ? AND status = 'active'`)
+      .get(String(membershipId), String(chatId));
+    if (!target) throw Object.assign(new Error('Membership not found'), { statusCode: 404 });
+    if (normalizedRole === 'service_provider' && target.role !== 'staff') {
+      throw Object.assign(new Error('Service Providers must use a staff membership'), {
+        statusCode: 409, code: 'SERVICE_PROVIDER_MEMBERSHIP_ROLE_INVALID',
+      });
+    }
+
+    const existing = db.prepare(`
+      SELECT *
+        FROM membership_roles
+       WHERE membership_id = ?
+         AND role_id = ?
+         AND scope_type = ?
+         AND ((scope_id IS NULL AND ? IS NULL) OR scope_id = ?)
+       LIMIT 1
+    `).get(target.id, normalizedRole, normalizedScopeType, normalizedScopeId, normalizedScopeId);
+
+    if (existing?.status === 'active') {
+      db.exec('COMMIT');
+      return {
+        id: existing.id, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
+        role: normalizedRole, status: 'active', scopeType: normalizedScopeType, scopeId: normalizedScopeId,
+        changed: false,
+      };
+    }
+
+    const id = existing?.id || crypto.randomUUID();
+    const createdAt = nowIso();
+    if (existing) {
+      // SQLite UNIQUE indexes treat NULL scope_id values as distinct. Update
+      // the canonical row directly instead of relying on the composite UPSERT
+      // conflict target for organization-scoped roles.
+      const reactivated = db.prepare(`
+        UPDATE membership_roles
+           SET status = 'active', source = 'PACK_ROLE_ASSIGNMENT', revoked_at = NULL
+         WHERE id = ? AND membership_id = ?
+      `).run(id, target.id);
+      if (Number(reactivated.changes || 0) !== 1) {
+        throw Object.assign(new Error('Contextual role assignment changed during reactivation'), {
+          statusCode: 409, code: 'CONTEXTUAL_ROLE_ASSIGNMENT_CONFLICT',
+        });
+      }
+    } else {
+      db.prepare(`
+        INSERT INTO membership_roles
+          (id, membership_id, role_id, status, scope_type, scope_id, source, created_at, revoked_at)
+        VALUES (?, ?, ?, 'active', ?, ?, 'PACK_ROLE_ASSIGNMENT', ?, NULL)
+      `).run(id, target.id, normalizedRole, normalizedScopeType, normalizedScopeId, createdAt);
+    }
+
+    audit(String(chatId), 'membership.contextual_role.assigned', 'membership_role', id, {
+      membershipId: target.id, userId: target.user_id, role: normalizedRole,
+      scopeType: normalizedScopeType, scopeId: normalizedScopeId,
+      changedByUserId: String(actorUserId),
     });
-  }
-
-  const existing = db.prepare(`
-    SELECT *
-      FROM membership_roles
-     WHERE membership_id = ?
-       AND role_id = ?
-       AND scope_type = ?
-       AND ((scope_id IS NULL AND ? IS NULL) OR scope_id = ?)
-     LIMIT 1
-  `).get(target.id, normalizedRole, normalizedScopeType, normalizedScopeId, normalizedScopeId);
-
-  if (existing?.status === 'active') {
+    db.exec('COMMIT');
     return {
-      id: existing.id, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
+      id, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
       role: normalizedRole, status: 'active', scopeType: normalizedScopeType, scopeId: normalizedScopeId,
-      changed: false,
+      changed: true,
     };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
-
-  const id = existing?.id || crypto.randomUUID();
-  const createdAt = nowIso();
-  db.prepare(`
-    INSERT INTO membership_roles
-      (id, membership_id, role_id, status, scope_type, scope_id, source, created_at, revoked_at)
-    VALUES (?, ?, ?, 'active', ?, ?, 'PACK_ROLE_ASSIGNMENT', ?, NULL)
-    ON CONFLICT(membership_id, role_id, scope_type, scope_id)
-    DO UPDATE SET status = 'active', source = 'PACK_ROLE_ASSIGNMENT', revoked_at = NULL
-  `).run(id, target.id, normalizedRole, normalizedScopeType, normalizedScopeId, createdAt);
-
-  audit(String(chatId), 'membership.contextual_role.assigned', 'membership_role', id, {
-    membershipId: target.id, userId: target.user_id, role: normalizedRole,
-    scopeType: normalizedScopeType, scopeId: normalizedScopeId,
-    changedByUserId: String(actorUserId),
-  });
-  return {
-    id, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
-    role: normalizedRole, status: 'active', scopeType: normalizedScopeType, scopeId: normalizedScopeId,
-    changed: true,
-  };
 }
 
 export async function revokeMembershipContextualRole({ actorUserId, chatId, membershipId, role, scopeType = 'ORGANIZATION', scopeId = null }) {
@@ -16146,52 +16171,61 @@ export async function revokeMembershipContextualRole({ actorUserId, chatId, memb
     throw Object.assign(new Error('scopeId is required for non-organization role scope'), { statusCode: 400 });
   }
 
-  const actor = db.prepare(`SELECT * FROM memberships WHERE user_id = ? AND chat_id = ? AND status = 'active'`)
-    .get(String(actorUserId), String(chatId));
-  if (!actor || !['owner', 'manager'].includes(actor.role)) {
-    throw Object.assign(new Error('Owner or manager permission required'), { statusCode: 403 });
-  }
-  const target = db.prepare(`SELECT * FROM memberships WHERE id = ? AND chat_id = ? AND status = 'active'`)
-    .get(String(membershipId), String(chatId));
-  if (!target) throw Object.assign(new Error('Membership not found'), { statusCode: 404 });
+  // Re-read actor and target under the same write lock as the state transition.
+  // The audit row is part of this transaction, not a best-effort follow-up.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const actor = db.prepare(`SELECT * FROM memberships WHERE user_id = ? AND chat_id = ? AND status = 'active'`)
+      .get(String(actorUserId), String(chatId));
+    if (!actor || !['owner', 'manager'].includes(actor.role)) {
+      throw Object.assign(new Error('Owner or manager permission required'), { statusCode: 403 });
+    }
+    const target = db.prepare(`SELECT * FROM memberships WHERE id = ? AND chat_id = ? AND status = 'active'`)
+      .get(String(membershipId), String(chatId));
+    if (!target) throw Object.assign(new Error('Membership not found'), { statusCode: 404 });
 
-  const assignment = db.prepare(`
-    SELECT *
-      FROM membership_roles
-     WHERE membership_id = ?
-       AND role_id = ?
-       AND scope_type = ?
-       AND ((scope_id IS NULL AND ? IS NULL) OR scope_id = ?)
-       AND status = 'active'
-     LIMIT 1
-  `).get(target.id, normalizedRole, normalizedScopeType, normalizedScopeId, normalizedScopeId);
+    const assignment = db.prepare(`
+      SELECT *
+        FROM membership_roles
+       WHERE membership_id = ?
+         AND role_id = ?
+         AND scope_type = ?
+         AND ((scope_id IS NULL AND ? IS NULL) OR scope_id = ?)
+         AND status = 'active'
+       LIMIT 1
+    `).get(target.id, normalizedRole, normalizedScopeType, normalizedScopeId, normalizedScopeId);
 
-  if (!assignment) {
+    if (!assignment) {
+      db.exec('COMMIT');
+      return {
+        id: null, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
+        role: normalizedRole, status: 'revoked', scopeType: normalizedScopeType, scopeId: normalizedScopeId,
+        revoked: false,
+      };
+    }
+
+    const revokedAt = nowIso();
+    db.prepare(`
+      UPDATE membership_roles
+         SET status = 'revoked', revoked_at = ?
+       WHERE id = ? AND membership_id = ? AND status = 'active'
+    `).run(revokedAt, assignment.id, target.id);
+
+    audit(String(chatId), 'membership.contextual_role.revoked', 'membership_role', assignment.id, {
+      membershipId: target.id, userId: target.user_id, role: normalizedRole,
+      scopeType: normalizedScopeType, scopeId: normalizedScopeId,
+      changedByUserId: String(actorUserId),
+    });
+    db.exec('COMMIT');
     return {
-      id: null, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
+      id: assignment.id, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
       role: normalizedRole, status: 'revoked', scopeType: normalizedScopeType, scopeId: normalizedScopeId,
-      revoked: false,
+      revoked: true,
     };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
-
-  const revokedAt = nowIso();
-  db.prepare(`
-    UPDATE membership_roles
-       SET status = 'revoked', revoked_at = ?
-     WHERE id = ? AND membership_id = ? AND status = 'active'
-  `).run(revokedAt, assignment.id, target.id);
-
-  audit(String(chatId), 'membership.contextual_role.revoked', 'membership_role', assignment.id, {
-    membershipId: target.id, userId: target.user_id, role: normalizedRole,
-    scopeType: normalizedScopeType, scopeId: normalizedScopeId,
-    changedByUserId: String(actorUserId),
-  });
-
-  return {
-    id: assignment.id, membershipId: target.id, userId: target.user_id, chatId: String(chatId),
-    role: normalizedRole, status: 'revoked', scopeType: normalizedScopeType, scopeId: normalizedScopeId,
-    revoked: true,
-  };
 }
 
 export async function changeMembershipRole({ actorUserId, chatId, membershipId, role }) {
