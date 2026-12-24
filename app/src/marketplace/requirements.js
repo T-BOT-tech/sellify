@@ -12,6 +12,8 @@ let loadPromise = null;
 let composerOpen = false;
 let editingDraftId = null;
 let statusMessage = '';
+let supplierDiscoveryRequest = 0;
+let supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
 
 export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -51,6 +53,43 @@ function loadDrafts(onChange) {
   return loadPromise;
 }
 
+function supplierDiscoveryMarkup() {
+  if (!supplierDiscoveryState.draftId) return '';
+  const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+  if (!draft) return '';
+  if (supplierDiscoveryState.status === 'loading') {
+    return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>Finding public suppliers…</strong><small>Searching published public profiles only.</small></section>';
+  }
+  if (supplierDiscoveryState.status === 'error') {
+    return '<section class="market-requirement-supplier-results" role="status"><strong>Supplier discovery is temporarily unavailable.</strong><small>' + escapeHtml(supplierDiscoveryState.message || 'Try again later.') + '</small></section>';
+  }
+  const candidates = supplierDiscoveryState.candidates || [];
+  if (!candidates.length) {
+    return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>No public supplier matches found.</strong><small>Try refining the requirement description. Only explicitly public supplier information is searched.</small></section>';
+  }
+  return '<section class="market-requirement-supplier-results" aria-label="Public suppliers matching saved requirement">' +
+    '<div><strong>Public suppliers matching this requirement</strong><small>' + candidates.length + ' result' + (candidates.length === 1 ? '' : 's') + '</small></div>' +
+    '<div class="market-requirement-supplier-list">' +
+      candidates.slice(0, 8).map(candidate => {
+        const profile = candidate.profile || {};
+        const name = profile.displayName || candidate.organization?.name || 'Public supplier';
+        const products = Array.isArray(candidate.catalog) ? candidate.catalog.map(item => item.productName).filter(Boolean).slice(0, 4) : [];
+        const capabilities = Array.isArray(candidate.capabilities) ? candidate.capabilities.map(item => item.name).filter(Boolean).slice(0, 4) : [];
+        const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.map(item => item.displayName || item.geoCode || item.countryCode).filter(Boolean).slice(0, 3) : [];
+        const signals = [...new Set([...products, ...capabilities])];
+        return '<article class="market-requirement-supplier-card">' +
+          '<strong>' + escapeHtml(name) + '</strong>' +
+          (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
+          (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' : '') +
+          (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
+          '<small class="market-requirement-supplier-note">Public profile only. This is not a quote, availability check or supply commitment.</small>' +
+        '</article>';
+      }).join('') +
+    '</div>' +
+    '<small class="market-requirement-supplier-note">Matching uses the requirement description. Quantity, location and needed-by details remain buyer context and are not verified filters or commitments.</small>' +
+  '</section>';
+}
+
 function draftListMarkup() {
   if (!drafts.length) return '';
   return '<div class="market-requirement-drafts"><h4>Saved on this device</h4>' +
@@ -60,6 +99,7 @@ function draftListMarkup() {
         (draft.location ? '<small>' + escapeHtml(draft.location) + '</small>' : '') +
         '<small>Updated ' + escapeHtml(new Date(draft.updatedAt).toLocaleString()) + '</small></div>' +
         '<div class="market-requirement-draft-actions">' +
+          '<button type="button" data-requirement-action="find-suppliers" data-draft-id="' + escapeAttr(draft.id) + '">Find public suppliers</button>' +
           '<button type="button" data-requirement-action="resume" data-draft-id="' + escapeAttr(draft.id) + '">Edit</button>' +
           '<button type="button" data-requirement-action="delete" data-draft-id="' + escapeAttr(draft.id) + '">Delete</button>' +
         '</div>' +
@@ -102,11 +142,12 @@ export function renderMarketplaceRequirementRecovery(query = '', empty = false) 
       '<small class="market-requirement-disclaimer">Private to this browser’s local storage. Not sent to Sellify or any supplier. Not an RFQ, quote or order.</small>' +
     '</form>' +
     draftListMarkup() +
+    supplierDiscoveryMarkup() +
     (!loaded ? '<small class="market-requirement-loading">Checking saved drafts on this device…</small>' : '') +
   '</section>';
 }
 
-export function bindMarketplaceRequirementRecovery(container, onChange) {
+export function bindMarketplaceRequirementRecovery(container, onChange, onDiscoverPublicSuppliers) {
   if (!container || container.dataset.requirementRecoveryBound === 'true') return;
   container.dataset.requirementRecoveryBound = 'true';
 
@@ -143,6 +184,38 @@ export function bindMarketplaceRequirementRecovery(container, onChange) {
       }
       return;
     }
+    if (action === 'find-suppliers') {
+      const draft = drafts.find(item => item.id === id);
+      if (!draft) return;
+      if (typeof onDiscoverPublicSuppliers !== 'function') {
+        supplierDiscoveryState = { draftId: id, status: 'error', candidates: [], message: 'Discovery is not available in this view.' };
+        onChange();
+        return;
+      }
+      const requestId = ++supplierDiscoveryRequest;
+      supplierDiscoveryState = { draftId: id, status: 'loading', candidates: [] };
+      onChange();
+      try {
+        const candidates = await onDiscoverPublicSuppliers(draft);
+        if (requestId !== supplierDiscoveryRequest) return;
+        supplierDiscoveryState = {
+          draftId: id,
+          status: 'success',
+          candidates: Array.isArray(candidates) ? candidates : [],
+        };
+      } catch (error) {
+        if (requestId !== supplierDiscoveryRequest) return;
+        console.warn('[Marketplace] Requirement supplier discovery unavailable:', error);
+        supplierDiscoveryState = {
+          draftId: id,
+          status: 'error',
+          candidates: [],
+          message: 'Your local draft is unchanged. Please retry when discovery is available.',
+        };
+      }
+      onChange();
+      return;
+    }
     if (action === 'delete') {
       const next = drafts.filter(item => item.id !== id);
       const saved = await saveJSONAsync(STORAGE_KEY, next);
@@ -152,6 +225,10 @@ export function bindMarketplaceRequirementRecovery(container, onChange) {
         return;
       }
       drafts = next;
+      if (supplierDiscoveryState.draftId === id) {
+        supplierDiscoveryRequest += 1;
+        supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
+      }
       statusMessage = 'Draft deleted from this device.';
       onChange();
     }
