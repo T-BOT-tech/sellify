@@ -57,7 +57,7 @@ function loadDrafts(onChange) {
 // Compare only literal, published supplier terms. Never convert units or infer
 // geographic coverage from free text; unknown remains unknown.
 export function parseRequirementQuantity(value) {
-  const match = String(value || '').trim().match(/^(\\d+(?:[.,]\\d+)?)\\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
+  const match = String(value || '').trim().match(/^(\d+(?:[.,]\d+)?)\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
   if (!match) return null;
   const quantity = Number(match[1].replace(',', '.'));
   if (!Number.isFinite(quantity) || quantity <= 0) return null;
@@ -94,10 +94,10 @@ export function evaluatePublicSupplierFit(draft, candidate) {
 
   const location = String(draft?.location || '').trim();
   const areas = Array.isArray(candidate?.serviceAreas) ? candidate.serviceAreas : [];
-  const normalizedLocation = location.toLocaleLowerCase();
+  const normalizedLocation = location.toLowerCase();
   const exactAreaLabels = areas.map(area => [
     area?.displayName, area?.geoCode, area?.countryCode,
-  ].filter(Boolean).map(value => String(value).trim().toLocaleLowerCase()))
+  ].filter(Boolean).map(value => String(value).trim().toLowerCase()))
     .flat();
   const locationStatus = location && exactAreaLabels.includes(normalizedLocation)
     ? 'EXACT_PUBLIC_LABEL'
