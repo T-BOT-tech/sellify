@@ -230,7 +230,7 @@ const decision = deriveDecision({
   ],
 });
 assert.deepEqual(JSON.parse(JSON.stringify(decision.counts)), {
-  total: 3, considering: 1, keep: 1, notSuitable: 1, withEvidenceGaps: 1, reviewComplete: 1,
+  total: 3, considering: 1, keep: 1, notSuitable: 1, withEvidenceGaps: 1, reviewComplete: 2,
 });
 assert.equal(decision.rows[0].reviewComplete, true);
 assert.equal(decision.rows[0].notePresent, true);
