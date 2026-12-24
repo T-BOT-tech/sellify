@@ -27,6 +27,8 @@ No authentication/OIDC/provider, identity-linking, buyer identity recovery, runt
 7. The HTTP handlers for contextual-role assignment and revocation in `backend/server.js` both require the existing `membership:role:manage` authorization, then delegate to the corresponding store command. This is a general membership-management gate, not a seller-admin-specific owner-only restriction. The proposed seller-admin owner-only rule must also be enforced in the store command so alternate/internal callers cannot bypass it.
 8. `backend/server.js` resolves a tenant-scoped session in `requireSession`; this is not a tenantless/public connected-seller command path.
 
+**Existing implementation leverage:** the same store file already uses explicit `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK` blocks around state mutation plus audit in other domains, including Pack lifecycle, Telegram storefront configuration, and Supplier Network records. The contextual-role commands can follow this established local pattern; no new transaction framework is required.
+
 These facts are source observations, not policy approvals.
 
 ## 3. Policy decisions that must be explicitly approved
