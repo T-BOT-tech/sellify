@@ -1,0 +1,38 @@
+name: Marketplace Requirement Public Supplier Matching
+
+on:
+  pull_request:
+    paths:
+      - "app/src/marketplace/requirements.js"
+      - "app/src/marketplace/listings.js"
+      - "app/styles.css"
+      - "backend/lib/discovery/**"
+      - "backend/lib/store-sqlite.js"
+      - "backend/server.js"
+      - "phase0/marketplace-requirement-public-supplier-matching-regression.mjs"
+      - ".github/workflows/marketplace-requirement-public-supplier-matching.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "app/src/marketplace/requirements.js"
+      - "app/src/marketplace/listings.js"
+      - "app/styles.css"
+      - "backend/lib/discovery/**"
+      - "backend/lib/store-sqlite.js"
+      - "backend/server.js"
+      - "phase0/marketplace-requirement-public-supplier-matching-regression.mjs"
+      - ".github/workflows/marketplace-requirement-public-supplier-matching.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  requirement-public-supplier-matching:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node phase0/marketplace-requirement-public-supplier-matching-regression.mjs
