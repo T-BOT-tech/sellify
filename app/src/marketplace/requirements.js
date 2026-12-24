@@ -121,7 +121,7 @@ export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
 // only in the separately requested buyer-working copy.
 export function buildLocalSourcingBrief(draft, { includePrivateReview = false } = {}) {
   if (!draft || typeof draft !== 'object') return '';
-  const value = input => String(input || '').replace(/[\\r\\n\\t]+/g, ' ').trim();
+  const value = input => String(input || '').replace(/\s+/g, ' ').trim();
   const lines = [
     '# Sellify sourcing brief',
     '',
@@ -182,12 +182,12 @@ export function buildLocalSourcingBrief(draft, { includePrivateReview = false } 
   lines.push('- Published catalog terms and service-area labels are not independently verified here.');
   lines.push('- This brief is not a quote, accepted offer, availability confirmation, capacity commitment, order, payment or fulfillment instruction.');
   lines.push('- No supplier has been contacted and no requirement, invitation or RFQ has been submitted.');
-  return lines.join('\\n');
+  return lines.join('\n');
 }
 
 function downloadLocalSourcingBrief(draft, includePrivateReview) {
   const content = buildLocalSourcingBrief(draft, { includePrivateReview });
-  if (!content || typeof document === 'undefined' || typeof Blob === 'undefined' || !URL?.createObjectURL) return false;
+  if (!content || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
   const slug = String(draft.need || 'requirement').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'requirement';
   const anchor = document.createElement('a');
   const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
