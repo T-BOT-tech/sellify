@@ -68,7 +68,7 @@ function supplierDiscoveryMarkup() {
     return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>No public supplier matches found.</strong><small>Try refining the requirement description. Only explicitly public supplier information is searched.</small></section>';
   }
   return '<section class="market-requirement-supplier-results" aria-label="Public suppliers matching saved requirement">' +
-    '<div><strong>Public suppliers matching this requirement</strong><small>' + candidates.length + ' result' + (candidates.length === 1 ? '' : 's') + '</small></div>' +
+    '<div><strong>Public suppliers matching: ' + escapeHtml(draft.need) + '</strong><small>' + candidates.length + ' result' + (candidates.length === 1 ? '' : 's') + '</small></div>' +
     '<div class="market-requirement-supplier-list">' +
       candidates.slice(0, 8).map(candidate => {
         const profile = candidate.profile || {};
@@ -175,6 +175,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
     }
     if (action === 'resume') {
       supplierDiscoveryRequest += 1;
+      supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
       const draft = drafts.find(item => item.id === id);
       if (!draft) return;
       composerOpen = true;
