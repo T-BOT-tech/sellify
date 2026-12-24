@@ -567,12 +567,14 @@ const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview
   ],
 });
 assert.equal(normalizedInteractionReview.communicationLog.length, 20);
-assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Entry 2');
-assert.equal(normalizedInteractionReview.communicationLog.at(-1).note, 'Entry 21');
+assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Sent through verified email');
+assert.equal(normalizedInteractionReview.communicationLog.at(-1).note, 'Entry 16');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).kind, 'FOLLOW_UP_NOTE');
 const invalidKindReview = reviewContext.normalizePrivateSupplierReview({ communicationLog: [{ kind: 'UNKNOWN_KIND', note: 'Fallback note' }] });
 assert.equal(invalidKindReview.communicationLog[0].kind, 'FOLLOW_UP_NOTE');
-assert.match(requirements, /Private interaction log · this device only/);
+assert.match(requirements, /Private interaction log · this device only · up to 20 records/);
+assert.match(requirements, /will not silently discard older entries/);
+assert.match(requirements, /reached its 20-record limit/);
 assert.match(requirements, /I sent a message outside Sellify/);
 assert.match(requirements, /I received a supplier reply/);
 assert.match(requirements, /Sellify does not verify that a message was sent or a reply received/);
