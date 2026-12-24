@@ -543,6 +543,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
     const now = new Date().toISOString();
     const existing = drafts.find(item => item.id === editingDraftId);
     const draft = normalizeRequirementDraft({
+      ...(existing || {}),
       ...values,
       id: existing?.id || uid(),
       createdAt: existing?.createdAt || now,
