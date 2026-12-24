@@ -646,7 +646,8 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         if (entry.fingerprint !== supplierKey) return entry;
         const review = normalizePrivateSupplierReview(entry.privateReview);
         if (action === 'add-clarification-question') {
-          const input = container.querySelector('[data-supplier-question-input][data-supplier-key="' + CSS.escape(supplierKey) + '"]');
+          const input = [...container.querySelectorAll('[data-supplier-question-input]')]
+            .find(control => control.dataset.supplierKey === supplierKey);
           const question = String(input?.value || '').trim().slice(0, 240);
           if (!question) return entry;
           if (review.clarificationQuestions.length >= 8) {
