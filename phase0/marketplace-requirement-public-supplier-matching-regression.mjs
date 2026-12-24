@@ -120,7 +120,7 @@ assert.ok(shortlistStart >= 0 && shortlistEnd > shortlistStart, 'public supplier
 const shortlistContext = { Date, MAX_SHORTLIST_SUPPLIERS: 5, uid: () => 'test-draft-id' };
 vm.runInNewContext(
   requirements.slice(shortlistStart, shortlistEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.normalizePublicSupplierSnapshot = normalizePublicSupplierSnapshot; globalThis.addPublicSupplierToShortlist = addPublicSupplierToShortlist; globalThis.normalizeRequirementDraft = normalizeRequirementDraft;',
+    '\nglobalThis.normalizePublicSupplierSnapshot = normalizePublicSupplierSnapshot; globalThis.addPublicSupplierToShortlist = addPublicSupplierToShortlist; globalThis.normalizeRequirementDraft = normalizeRequirementDraft;',
   shortlistContext,
 );
 const normalizeSnapshot = shortlistContext.normalizePublicSupplierSnapshot;
@@ -156,10 +156,10 @@ assert.equal(firstSave.shortlist.length, 1);
 const duplicateSave = addToShortlist({ shortlist: firstSave.shortlist }, publicCandidate, '2026-12-24T12:01:00.000Z');
 assert.equal(duplicateSave.status, 'duplicate', 'saving the same public supplier twice must be idempotent');
 assert.equal(duplicateSave.shortlist.length, 1);
-const fullShortlist = Array.from({ length: 5 }, (_, index) => ({
-  ...safeSnapshot,
-  fingerprint: safeSnapshot.fingerprint + '|distinct-' + index,
-}));
+const fullShortlist = Array.from({ length: 5 }, (_, index) => normalizeSnapshot({
+  ...publicCandidate,
+  profile: { ...publicCandidate.profile, displayName: 'Supplier ' + index },
+}, '2026-12-24T12:00:00.000Z'));
 const cappedSave = addToShortlist({ shortlist: fullShortlist }, {
   ...publicCandidate,
   profile: { ...publicCandidate.profile, displayName: 'Another Supplier' },
@@ -178,7 +178,7 @@ assert.match(requirements, /supplierShortlistMarkup\\(draft\\)/);
 assert.match(requirements, /saveJSONAsync\\(STORAGE_KEY, next\\)/);
 assert.match(requirements, /Saved supplier shortlist/);
 assert.match(requirements, /may be out of date/);
-assert.match(requirements, /Private to this device/);
+assert.match(requirements, /private to this device/i);
 assert.match(requirements, /escapeHtml\\(name\\)/);
 assert.match(requirements, /escapeHtml\(profile\.description\)/);
 assert.match(requirements, /escapeHtml\(signals\.join/);
