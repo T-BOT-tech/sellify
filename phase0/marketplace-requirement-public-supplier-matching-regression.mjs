@@ -352,6 +352,47 @@ assert.match(requirements, /not a verified supplier message or Commerce Quote/);
 assert.match(requirements, /record-supplier-response/);
 assert.match(requirements, /no Quote or Order was created/i);
 assert.match(requirements, /Up to 10 response records/);
+assert.match(requirements, /How received \(buyer-entered\)/);
+assert.match(requirements, /Date received \(as recorded\)/);
+assert.match(requirements, /Private source reference/);
+assert.match(requirements, /do not verify sender identity, authenticity, delivery or terms/i);
+assert.match(requirements, /Receipt channel \(buyer-entered\)/);
+assert.match(requirements, /Receipt date \(buyer-entered\)/);
+assert.match(requirements, /Private source reference:/);
+const responseFieldsStart = requirements.indexOf('function normalizeSupplierResponseFields');
+const responseFieldsEnd = requirements.indexOf('function normalizeSupplierResponseRevision', responseFieldsStart);
+assert.ok(responseFieldsStart >= 0 && responseFieldsEnd > responseFieldsStart, 'supplier response provenance normalization must be testable');
+const responseFieldsContext = {
+  uid: () => 'generated-response-id',
+  parseOptionalDecimal: (value, options = {}) => {
+    if (value == null || String(value).trim() === '') return { valid: true, value: null };
+    const number = Number(value);
+    return { valid: Number.isFinite(number) && (options.allowZero ? number >= 0 : number > 0), value: number };
+  },
+};
+vm.runInNewContext(
+  requirements.slice(responseFieldsStart, responseFieldsEnd) +
+    '\\nglobalThis.normalizeSupplierResponseFields = normalizeSupplierResponseFields;',
+  responseFieldsContext,
+);
+const normalizeResponseFields = responseFieldsContext.normalizeSupplierResponseFields;
+const receipt = normalizeResponseFields({
+  responseSummary: 'Supplier stated ETB 125 per kg',
+  receivedVia: 'EMAIL',
+  receivedOn: '2027-01-15',
+  sourceReference: 'Offer letter REF-42',
+});
+assert.equal(receipt.source, 'BUYER_RECORDED_EXTERNAL_REPLY');
+assert.equal(receipt.receivedVia, 'EMAIL');
+assert.equal(receipt.receivedOn, '2027-01-15');
+assert.equal(receipt.sourceReference, 'Offer letter REF-42');
+assert.equal(normalizeResponseFields({ responseSummary: 'Legacy response' }).receivedVia, '');
+assert.equal(normalizeResponseFields({ responseSummary: 'Invalid channel', receivedVia: 'WHATSAPP_SECRET' }).receivedVia, '');
+assert.equal(normalizeResponseFields({ responseSummary: 'Invalid date', receivedOn: '2027-02-31' }).receivedOn, '');
+assert.equal(normalizeResponseFields({ responseSummary: 'Bad date', receivedOn: 'not-a-date' }).receivedOn, '');
+assert.equal(normalizeResponseFields({ responseSummary: 'Long ref', sourceReference: 'x'.repeat(150) }).sourceReference.length, 120);
+assert.equal(normalizeResponseFields({ responseSummary: 'Private ref', sourceReference: 'PRIVATE-CONTACT-DETAIL' }).sourceReference, 'PRIVATE-CONTACT-DETAIL');
+
 assert.match(styles, /market-requirement-response-entry/);
 
 const comparisonStart = requirements.indexOf('export function deriveLocalSupplierResponseComparison');
