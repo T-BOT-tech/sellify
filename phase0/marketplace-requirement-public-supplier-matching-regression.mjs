@@ -418,6 +418,54 @@ assert.doesNotMatch(approvedShareBrief, /typical delivery lead time|Never share 
 assert.match(requirements, /toggle-share-clarification-question/);
 assert.match(requirements, /Include in shareable brief/);
 assert.match(requirements, /This does not send anything/);
+
+const previewStart = requirements.indexOf('export function buildSupplierBriefPreviewMarkup');
+const previewEnd = requirements.indexOf('function supplierBriefPreviewMarkup', previewStart);
+assert.ok(previewStart >= 0 && previewEnd > previewStart, 'supplier-safe preview builder must be a pure, testable helper');
+const previewContext = {
+  MAX_SHORTLIST_SUPPLIERS: 5,
+  normalizePrivateSupplierReview: value => ({
+    status: value?.status || 'CONSIDERING',
+    note: String(value?.note || '').slice(0, 500),
+    clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
+    shareApprovedQuestions: Array.isArray(value?.shareApprovedQuestions)
+      ? value.shareApprovedQuestions.filter(question => (value?.clarificationQuestions || []).includes(question)).slice(0, 8) : [],
+  }),
+  buildLocalSourcingBrief: buildBrief,
+  escapeHtml: value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+};
+vm.runInNewContext(
+  requirements.slice(previewStart, previewEnd).replace(/^export /gm, '') +
+    '\\nglobalThis.buildSupplierBriefPreviewMarkup = buildSupplierBriefPreviewMarkup;',
+  previewContext,
+);
+const previewMarkup = previewContext.buildSupplierBriefPreviewMarkup({
+  ...briefDraft,
+  details: '<img src=x onerror=alert(1)>',
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: {
+      status: 'KEEP',
+      note: 'PRIVATE NOTE MUST NOT APPEAR',
+      clarificationQuestions: ['Approved question?', 'Unapproved question?'],
+      shareApprovedQuestions: ['Approved question?'],
+    },
+  }],
+});
+assert.match(previewMarkup, /Review supplier-safe brief/);
+assert.match(previewMarkup, /1 buyer-approved question included/);
+assert.match(previewMarkup, /Approved question\?/);
+assert.doesNotMatch(previewMarkup, /Unapproved question\?|PRIVATE NOTE MUST NOT APPEAR|Keep on shortlist/);
+assert.match(previewMarkup, /Private assessments excluded/);
+assert.match(previewMarkup, /Private notes excluded/);
+assert.match(previewMarkup, /Unapproved questions excluded/);
+assert.match(previewMarkup, /&lt;img src=x onerror=alert\(1\)&gt;/, 'preview must HTML-escape buyer-entered content');
+assert.match(previewMarkup, /not sent/);
+assert.match(requirements, /preview-supplier-brief/);
+assert.match(requirements, /Open and review the supplier-safe preview before downloading/);
+assert.match(requirements, /Download reviewed supplier-safe brief/);
+assert.match(requirements, /No supplier contact, invitation, message or submission occurs/);
+
 assert.match(supplierBrief, /SUPPLIER-SHAREABLE DRAFT/);
 assert.doesNotMatch(supplierBrief, /BUYER-PRIVATE|Keep on shortlist|compare harvest timing/,
   'supplier-safe brief must not disclose private assessments or notes');
