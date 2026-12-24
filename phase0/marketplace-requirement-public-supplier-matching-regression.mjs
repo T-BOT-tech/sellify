@@ -206,6 +206,24 @@ const questionsDraft = shortlistContext.normalizeRequirementDraft({
   }],
 });
 assert.equal(questionsDraft.shortlist[0].privateReview.clarificationQuestions.length, 8);
+const approvalDraft = shortlistContext.normalizeRequirementDraft({
+  id: 'draft-approved-questions',
+  need: 'Coffee',
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: {
+      status: 'KEEP',
+      note: 'Never share this internal note',
+      clarificationQuestions: ['Can you confirm current quality certificates?', 'What is your typical delivery lead time?'],
+      shareApprovedQuestions: ['Can you confirm current quality certificates?', 'A question not in the private list'],
+    },
+  }],
+});
+assert.deepEqual(
+  JSON.parse(JSON.stringify(approvalDraft.shortlist[0].privateReview.shareApprovedQuestions)),
+  ['Can you confirm current quality certificates?'],
+  'only existing buyer-authored questions may be approved for sharing',
+);
 assert.equal(questionsDraft.shortlist[0].privateReview.clarificationQuestions[0], 'Can you confirm current harvest period?');
 assert.equal(JSON.stringify(questionsDraft).includes('This ninth question'), false);
 
@@ -217,6 +235,7 @@ const suggestionContext = {
     status: value?.status || 'CONSIDERING',
     note: String(value?.note || '').slice(0, 500),
     clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
+    shareApprovedQuestions: Array.isArray(value?.shareApprovedQuestions) ? value.shareApprovedQuestions.filter(question => (value?.clarificationQuestions || []).includes(question)).slice(0, 8) : [],
   }),
 };
 vm.runInNewContext(
@@ -283,6 +302,7 @@ const decisionContext = {
     status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
     note: String(value?.note || '').trim().slice(0, 500),
     clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
+    shareApprovedQuestions: Array.isArray(value?.shareApprovedQuestions) ? value.shareApprovedQuestions.filter(question => (value?.clarificationQuestions || []).includes(question)).slice(0, 8) : [],
   }),
 };
 vm.runInNewContext(
@@ -323,6 +343,7 @@ const briefContext = {
     status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
     note: String(value?.note || '').trim().slice(0, 500),
     clarificationQuestions: Array.isArray(value?.clarificationQuestions) ? value.clarificationQuestions.slice(0, 8) : [],
+    shareApprovedQuestions: Array.isArray(value?.shareApprovedQuestions) ? value.shareApprovedQuestions.filter(question => (value?.clarificationQuestions || []).includes(question)).slice(0, 8) : [],
   }),
 };
 vm.runInNewContext(
@@ -375,6 +396,28 @@ const safeQuestionsBrief = buildBrief({
 assert.match(questionsBrief, /BUYER-PRIVATE unsent clarification questions/);
 assert.match(questionsBrief, /Can you confirm current quality certificates/);
 assert.doesNotMatch(safeQuestionsBrief, /quality certificates|Do not share this note|BUYER-PRIVATE/);
+const approvedShareBrief = buildBrief({
+  ...briefDraft,
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: {
+      status: 'KEEP',
+      note: 'Never share this internal note',
+      clarificationQuestions: [
+        'Can you confirm current quality certificates?',
+        'What is your typical delivery lead time?',
+      ],
+      shareApprovedQuestions: ['Can you confirm current quality certificates?'],
+    },
+  }],
+}, { includePrivateReview: false });
+assert.match(approvedShareBrief, /Buyer-selected questions for supplier review/);
+assert.match(approvedShareBrief, /Can you confirm current quality certificates/);
+assert.doesNotMatch(approvedShareBrief, /typical delivery lead time|Never share this internal note|BUYER-PRIVATE|Keep on shortlist/,
+  'supplier-shareable draft may include only explicitly approved questions, never private notes or unapproved questions');
+assert.match(requirements, /toggle-share-clarification-question/);
+assert.match(requirements, /Include in shareable brief/);
+assert.match(requirements, /This does not send anything/);
 assert.match(supplierBrief, /SUPPLIER-SHAREABLE DRAFT/);
 assert.doesNotMatch(supplierBrief, /BUYER-PRIVATE|Keep on shortlist|compare harvest timing/,
   'supplier-safe brief must not disclose private assessments or notes');
