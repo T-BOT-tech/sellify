@@ -94,7 +94,7 @@ Under the proposed default, `marketplace_seller_admin` must use `scope_type = OR
 
 ### AC-S8 — atomic audit
 
-Where the store's transaction boundary supports atomic mutation and audit, an audit failure must roll back the role mutation. Tests must verify actual transaction behavior rather than merely asserting that an audit helper was called.
+Implementation must introduce or reuse an explicit SQLite transaction around the role mutation and its audit insert. The current source does not provide this guarantee. If the audit insert fails, the role mutation must roll back; if the role mutation fails, no success audit may remain. Tests must inject or simulate audit failure and verify the persisted role row and audit ledger both remain unchanged. Do not claim this is already atomic.
 
 ## 5. Authorization acceptance criteria
 
