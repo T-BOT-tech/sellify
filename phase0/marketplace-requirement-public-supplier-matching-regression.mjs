@@ -311,6 +311,7 @@ assert.equal(normalizedResponse.source, 'BUYER_RECORDED_EXTERNAL_REPLY');
 assert.equal(normalizedResponse.minimumOrderQuantity, 200);
 assert.equal(normalizedResponse.leadTimeDays, 14);
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', priceAmount: '1,2' }).priceAmount, null);
+assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', minimumOrderQuantity: '0' }).minimumOrderQuantity, null, 'zero minimum quantities must be left unstated rather than treated as a valid MOQ');
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', validUntil: 'not-a-date' }).validUntil, '');
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', validUntil: '2027-02-31' }).validUntil, '', 'calendar-invalid dates must be rejected');
 assert.match(requirements, /Response comparison · buyer-entered records/);
