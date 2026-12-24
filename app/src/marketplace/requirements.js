@@ -97,7 +97,7 @@ function normalizeSupplierResponseFields(raw, now = new Date().toISOString()) {
     id: String(raw?.id || uid()).slice(0, 80),
     source: 'BUYER_RECORDED_EXTERNAL_REPLY',
     receivedVia: ['IN_PERSON', 'PHONE', 'EMAIL', 'MESSAGING', 'DOCUMENT', 'OTHER'].includes(String(raw?.receivedVia || '')) ? String(raw.receivedVia) : '',
-    receivedOn: (() => { const value = String(raw?.receivedOn || '').trim(); const parsed = value ? new Date(value + 'T00:00:00Z') : null; return !value || (/^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value) ? value : ''; })(),
+    receivedOn: (() => { const value = String(raw?.receivedOn || '').trim(); const parsed = value ? new Date(value + 'T00:00:00Z') : null; return !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value) ? value : ''; })(),
     sourceReference: String(raw?.sourceReference || '').trim().slice(0, 120),
     responseSummary: String(raw?.responseSummary || '').trim().slice(0, 500),
     priceAmount: price.valid ? price.value : null,
