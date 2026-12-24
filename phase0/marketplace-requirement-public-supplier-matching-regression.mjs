@@ -374,12 +374,12 @@ const baseTerms = {
   validUntil: '2027-01-15', includedCosts: 'Transport included', taxTreatment: 'VAT excluded',
   conditions: 'Subject to inspection',
 };
-const belowMinimum = evaluateTerms({ quantity: '200 kg' }, baseTerms);
-assert.equal(belowMinimum.minimumOrderStatus, 'BELOW_REPORTED_MINIMUM');
-assert.equal(belowMinimum.recordedCount, 10);
-assert.equal(belowMinimum.missingFields.length, 0);
-const atMinimum = evaluateTerms({ quantity: '250 kg' }, baseTerms);
-assert.equal(atMinimum.minimumOrderStatus, 'AT_OR_ABOVE_REPORTED_MINIMUM');
+const belowMinimumTermReview = evaluateTerms({ quantity: '200 kg' }, baseTerms);
+assert.equal(belowMinimumTermReview.minimumOrderStatus, 'BELOW_REPORTED_MINIMUM');
+assert.equal(belowMinimumTermReview.recordedCount, 10);
+assert.equal(belowMinimumTermReview.missingFields.length, 0);
+const atMinimumTermReview = evaluateTerms({ quantity: '250 kg' }, baseTerms);
+assert.equal(atMinimumTermReview.minimumOrderStatus, 'AT_OR_ABOVE_REPORTED_MINIMUM');
 assert.equal(evaluateTerms({ quantity: '250 litre' }, baseTerms).minimumOrderStatus, 'UNIT_DIFFERS');
 assert.equal(evaluateTerms({ quantity: 'unclear' }, baseTerms).minimumOrderStatus, 'REQUIREMENT_QUANTITY_UNCLEAR');
 assert.equal(evaluateTerms({ quantity: '200 kg' }, { ...baseTerms, minimumOrderQuantity: null }).minimumOrderStatus, 'MINIMUM_NOT_STATED');
