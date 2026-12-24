@@ -96,6 +96,7 @@ const parseQuantity = fitContext.parseRequirementQuantity;
 const evaluateFit = fitContext.evaluatePublicSupplierFit;
 assert.deepEqual(JSON.parse(JSON.stringify(parseQuantity('200 kg'))), { quantity: 200, unit: 'kg' });
 assert.equal(parseQuantity('two bags'), null);
+assert.equal(parseQuantity('1,000 kg'), null, 'ambiguous thousands separators must not be interpreted as decimal quantities');
 const matchingCatalog = [{ productName: 'Sesame oil', unit: 'kg', minimumOrderQuantity: 100 }];
 const meetsMinimum = evaluateFit(
   { quantity: '200 kg', location: 'Bishoftu' },
