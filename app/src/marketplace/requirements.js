@@ -80,7 +80,7 @@ export function addPublicSupplierToShortlist(draft, candidate, now = new Date().
 function parseOptionalDecimal(value, { allowZero = false } = {}) {
   const text = String(value ?? '').trim();
   if (!text) return { valid: true, value: null };
-  if (!/^\\d+(?:\\.\\d+)?$/.test(text)) return { valid: false, value: null };
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return { valid: false, value: null };
   const number = Number(text);
   if (!Number.isFinite(number) || (allowZero ? number < 0 : number <= 0)) return { valid: false, value: null };
   return { valid: true, value: number };
@@ -90,7 +90,7 @@ function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
   const minimum = parseOptionalDecimal(raw?.minimumOrderQuantity, { allowZero: true });
   const lead = parseOptionalDecimal(raw?.leadTimeDays, { allowZero: true });
   const validUntil = String(raw?.validUntil || '').trim();
-  const validDate = !validUntil || (/^\\d{4}-\\d{2}-\\d{2}$/.test(validUntil) && !Number.isNaN(Date.parse(validUntil + 'T00:00:00Z')));
+  const validDate = !validUntil || (/^\d{4}-\d{2}-\d{2}$/.test(validUntil) && !Number.isNaN(Date.parse(validUntil + 'T00:00:00Z')));
   return {
     id: String(raw?.id || uid()).slice(0, 80),
     source: 'BUYER_RECORDED_EXTERNAL_REPLY',
@@ -1119,7 +1119,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         onChange();
         return;
       }
-      if (String(values.validUntil || '').trim() && !/^\\d{4}-\\d{2}-\\d{2}$/.test(String(values.validUntil).trim())) {
+      if (String(values.validUntil || '').trim() && !/^\d{4}-\d{2}-\d{2}$/.test(String(values.validUntil).trim())) {
         statusMessage = 'Enter a valid response validity date or leave it blank.';
         onChange();
         return;
