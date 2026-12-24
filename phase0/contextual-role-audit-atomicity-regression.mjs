@@ -32,6 +32,9 @@ try {
   const countAudit = action => Number(db.prepare(
     'SELECT COUNT(*) AS count FROM audit_events WHERE chat_id = ? AND action = ?',
   ).get(tenant.chatId, action).count);
+  const latestAuditHash = () => db.prepare(
+    'SELECT event_hash FROM audit_events WHERE organization_id = ? AND event_hash IS NOT NULL ORDER BY id DESC LIMIT 1',
+  ).get(tenant.tenant.organizationId)?.event_hash || null;
   const assignmentRow = () => db.prepare(`
     SELECT id, status, revoked_at
       FROM membership_roles
@@ -50,6 +53,7 @@ try {
     END;
   `);
   const assignedAuditBefore = countAudit('membership.contextual_role.assigned');
+  const assignmentHashBefore = latestAuditHash();
   await assert.rejects(
     store.assignMembershipContextualRole({
       actorUserId: manager.id,
@@ -64,6 +68,8 @@ try {
     'failed assignment audit must roll back the membership_roles insert');
   assert.equal(countAudit('membership.contextual_role.assigned'), assignedAuditBefore,
     'failed assignment must not append an audit event');
+  assert.equal(latestAuditHash(), assignmentHashBefore,
+    'failed assignment must not advance the organization audit hash chain');
   db.exec('DROP TRIGGER fail_contextual_role_assignment_audit');
 
   const assigned = await store.assignMembershipContextualRole({
@@ -97,6 +103,7 @@ try {
     END;
   `);
   const revokedAuditBefore = countAudit('membership.contextual_role.revoked');
+  const revocationHashBefore = latestAuditHash();
   await assert.rejects(
     store.revokeMembershipContextualRole({
       actorUserId: manager.id,
@@ -113,6 +120,8 @@ try {
     'failed revocation audit must roll back revoked_at');
   assert.equal(countAudit('membership.contextual_role.revoked'), revokedAuditBefore,
     'failed revocation must not append an audit event');
+  assert.equal(latestAuditHash(), revocationHashBefore,
+    'failed revocation must not advance the organization audit hash chain');
   db.exec('DROP TRIGGER fail_contextual_role_revocation_audit');
 
   const revoked = await store.revokeMembershipContextualRole({
@@ -136,6 +145,50 @@ try {
     'repeated revocation remains an idempotent no-op');
   assert.equal(countAudit('membership.contextual_role.revoked'), revokedAuditBefore + 1,
     'idempotent revocation must not append a duplicate audit event');
+
+  // Reactivating an existing revoked row is an UPDATE through the UPSERT
+  // path. Its status and revoked_at must also roll back if audit append fails.
+  const revokedRow = assignmentRow();
+  const reactivationAuditBefore = countAudit('membership.contextual_role.assigned');
+  const reactivationHashBefore = latestAuditHash();
+  db.exec(`
+    CREATE TRIGGER fail_contextual_role_reactivation_audit
+    BEFORE INSERT ON audit_events
+    WHEN NEW.action = 'membership.contextual_role.assigned'
+    BEGIN
+      SELECT RAISE(ABORT, 'forced contextual role reactivation audit failure');
+    END;
+  `);
+  await assert.rejects(
+    store.assignMembershipContextualRole({
+      actorUserId: manager.id,
+      chatId: tenant.chatId,
+      membershipId,
+      role: roleId,
+    }),
+    error => String(error?.message || '').includes('forced contextual role reactivation audit failure'),
+    'an audit failure must roll back reactivation of a revoked role',
+  );
+  assert.equal(assignmentRow()?.id, revokedRow.id);
+  assert.equal(assignmentRow()?.status, 'revoked');
+  assert.equal(assignmentRow()?.revoked_at, revokedRow.revoked_at);
+  assert.equal(countAudit('membership.contextual_role.assigned'), reactivationAuditBefore);
+  assert.equal(latestAuditHash(), reactivationHashBefore,
+    'failed reactivation must not advance the organization audit hash chain');
+  db.exec('DROP TRIGGER fail_contextual_role_reactivation_audit');
+
+  const reactivated = await store.assignMembershipContextualRole({
+    actorUserId: manager.id,
+    chatId: tenant.chatId,
+    membershipId,
+    role: roleId,
+  });
+  assert.equal(reactivated.id, revokedRow.id,
+    'reactivation must preserve the canonical membership_roles row');
+  assert.equal(reactivated.changed, true);
+  assert.equal(assignmentRow()?.status, 'active');
+  assert.equal(assignmentRow()?.revoked_at, null);
+  assert.equal(countAudit('membership.contextual_role.assigned'), reactivationAuditBefore + 1);
 
   console.log('Contextual role assignment audit rollback: PASS');
   console.log('Contextual role revocation audit rollback: PASS');
