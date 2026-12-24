@@ -291,7 +291,7 @@ assert.ok(responseHelperStart >= 0 && responseHelperEnd > responseHelperStart, '
 const responseContext = { uid: () => 'response-id' };
 vm.runInNewContext(
   requirements.slice(responseHelperStart, responseHelperEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.parseOptionalDecimal = parseOptionalDecimal; globalThis.normalizeSupplierResponse = normalizeSupplierResponse;',
+    '\nglobalThis.parseOptionalDecimal = parseOptionalDecimal; globalThis.normalizeSupplierResponse = normalizeSupplierResponse;',
   responseContext,
 );
 assert.equal(responseContext.parseOptionalDecimal('1,000').valid, false, 'ambiguous thousands separators must be rejected');
@@ -330,7 +330,7 @@ const comparisonContext = {
 };
 vm.runInNewContext(
   requirements.slice(comparisonStart, comparisonEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.deriveLocalSupplierResponseComparison = deriveLocalSupplierResponseComparison;',
+    '\nglobalThis.deriveLocalSupplierResponseComparison = deriveLocalSupplierResponseComparison;',
   comparisonContext,
 );
 const comparison = comparisonContext.deriveLocalSupplierResponseComparison({
