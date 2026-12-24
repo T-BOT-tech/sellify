@@ -116,6 +116,43 @@ export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
 }
 
 
+
+// Derive a local decision view from saved public evidence and buyer-private
+// review fields. Missing fields remain explicit gaps, never inferred facts.
+export function deriveLocalSupplierDecisionWorkspace(draft) {
+  const shortlist = Array.isArray(draft?.shortlist) ? draft.shortlist.slice(0, MAX_SHORTLIST_SUPPLIERS) : [];
+  const rows = shortlist.map(snapshot => {
+    const review = normalizePrivateSupplierReview(snapshot?.privateReview);
+    const catalog = Array.isArray(snapshot?.catalog) ? snapshot.catalog : [];
+    const gaps = [];
+    if (!catalog.length) gaps.push('No public catalog items saved');
+    if (catalog.some(item => !item?.unit)) gaps.push('Unit missing for one or more catalog items');
+    if (catalog.some(item => item?.minimumOrderQuantity == null)) gaps.push('Minimum order quantity not published for one or more items');
+    if (catalog.some(item => item?.leadTimeDays == null)) gaps.push('Lead time not published for one or more items');
+    if (!(Array.isArray(snapshot?.serviceAreas) && snapshot.serviceAreas.length)) gaps.push('No public service area saved');
+    if (!(Array.isArray(snapshot?.capabilities) && snapshot.capabilities.length)) gaps.push('No public capability evidence saved');
+    if (!(Array.isArray(snapshot?.profile?.businessCategories) && snapshot.profile.businessCategories.length)) gaps.push('No public business category saved');
+    return {
+      fingerprint: snapshot?.fingerprint || '',
+      name: String(snapshot?.profile?.displayName || 'Public supplier').slice(0, 160),
+      status: review.status,
+      notePresent: Boolean(review.note),
+      gaps,
+      reviewComplete: review.status !== 'CONSIDERING' && gaps.length === 0,
+    };
+  });
+  const counts = {
+    total: rows.length,
+    considering: rows.filter(row => row.status === 'CONSIDERING').length,
+    keep: rows.filter(row => row.status === 'KEEP').length,
+    notSuitable: rows.filter(row => row.status === 'NOT_SUITABLE').length,
+    withEvidenceGaps: rows.filter(row => row.gaps.length > 0).length,
+    reviewComplete: rows.filter(row => row.reviewComplete).length,
+  };
+  return { counts, rows };
+}
+
+
 // Build a buyer-controlled Markdown brief from the local requirement and the
 // explicitly public supplier snapshots. Private review fields are included
 // only in the separately requested buyer-working copy.
@@ -294,8 +331,28 @@ export function evaluatePublicSupplierFit(draft, candidate) {
 function supplierShortlistMarkup(draft) {
   const shortlist = Array.isArray(draft?.shortlist) ? draft.shortlist : [];
   if (!shortlist.length) return '';
+  const decision = deriveLocalSupplierDecisionWorkspace(draft);
+  const counts = decision.counts;
+  const decisionRows = decision.rows.map(row =>
+    '<li><strong>' + escapeHtml(row.name) + '</strong><span>' +
+      (row.status === 'KEEP' ? 'Keep on shortlist' : row.status === 'NOT_SUITABLE' ? 'Not suitable' : 'Considering') +
+      '</span>' +
+      (row.gaps.length ? '<small>Information to verify: ' + escapeHtml(row.gaps.join(' · ')) + '</small>' : '<small>No gaps detected in the saved public fields; this is not independent verification.</small>') +
+    '</li>'
+  ).join('');
   return '<section class="market-requirement-shortlist" aria-label="Private supplier shortlist">' +
     '<div class="market-requirement-shortlist-heading"><strong>Saved supplier shortlist</strong><small>' + shortlist.length + ' of ' + MAX_SHORTLIST_SUPPLIERS + ' · private to this device</small></div>' +
+    '<section class="market-requirement-decision" aria-label="Buyer decision workspace">' +
+      '<div><strong>Decision workspace</strong><small>Private review summary · no supplier is contacted</small></div>' +
+      '<div class="market-requirement-decision-metrics">' +
+        '<span><strong>' + counts.considering + '</strong>Considering</span>' +
+        '<span><strong>' + counts.keep + '</strong>Keep</span>' +
+        '<span><strong>' + counts.notSuitable + '</strong>Not suitable</span>' +
+        '<span><strong>' + counts.withEvidenceGaps + '</strong>With information gaps</span>' +
+      '</div>' +
+      '<ul class="market-requirement-decision-list">' + decisionRows + '</ul>' +
+      '<small>Information gaps are based only on fields in saved public snapshots. They are prompts for buyer follow-up, not proof that a supplier lacks the capability.</small>' +
+    '</section>' +
     '<div class="market-requirement-shortlist-grid">' +
     shortlist.map(snapshot => {
       const profile = snapshot.profile || {};
