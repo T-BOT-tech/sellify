@@ -217,7 +217,7 @@ const briefContext = {
 };
 vm.runInNewContext(
   requirements.slice(briefStart, briefEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.buildLocalSourcingBrief = buildLocalSourcingBrief;',
+    '\nglobalThis.buildLocalSourcingBrief = buildLocalSourcingBrief;',
   briefContext,
 );
 const buildBrief = briefContext.buildLocalSourcingBrief;
