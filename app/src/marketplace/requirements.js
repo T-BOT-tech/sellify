@@ -728,6 +728,35 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       onChange();
       return;
     }
+    if (action === 'prepare-supplier-message') {
+      const draft = drafts.find(item => item.id === id);
+      const supplierFingerprint = String(button.dataset.supplierKey || '');
+      if (!draft || !supplierFingerprint || !(draft.shortlist || []).some(item => item.fingerprint === supplierFingerprint)) return;
+      supplierMessagePreview = { draftId: draft.id, supplierFingerprint };
+      statusMessage = 'Supplier-specific message draft prepared locally. Verify the recipient independently; nothing has been sent.';
+      onChange();
+      return;
+    }
+    if (action === 'close-supplier-message-preview') {
+      supplierMessagePreview = { draftId: null, supplierFingerprint: null };
+      onChange();
+      return;
+    }
+    if (action === 'download-supplier-message') {
+      const supplierFingerprint = String(button.dataset.supplierKey || '');
+      const draft = drafts.find(item => item.id === id);
+      if (!draft || supplierMessagePreview.draftId !== id || supplierMessagePreview.supplierFingerprint !== supplierFingerprint) {
+        statusMessage = 'Open the supplier-specific message preview before downloading.';
+        onChange();
+        return;
+      }
+      const downloaded = downloadSupplierMessageDraft(draft, supplierFingerprint);
+      statusMessage = downloaded
+        ? 'Supplier-specific message draft downloaded locally. It has not been sent.'
+        : 'The message draft could not be downloaded in this browser.';
+      onChange();
+      return;
+    }
     if (action === 'download-private-brief' || action === 'download-supplier-brief') {
       const draft = drafts.find(item => item.id === id);
       if (!draft) return;
@@ -885,6 +914,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       drafts = next;
+      if (supplierMessagePreview.draftId === draft.id && supplierMessagePreview.supplierFingerprint === supplierKey) supplierMessagePreview = { draftId: null, supplierFingerprint: null };
       statusMessage = 'Supplier removed from this device’s shortlist.';
       onChange();
       return;
@@ -898,6 +928,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       drafts = next;
+      if (supplierMessagePreview.draftId === id) supplierMessagePreview = { draftId: null, supplierFingerprint: null };
       if (supplierDiscoveryState.draftId === id) {
         supplierDiscoveryRequest += 1;
         supplierDiscoveryState = { draftId: null, status: '', candidates: [] };
