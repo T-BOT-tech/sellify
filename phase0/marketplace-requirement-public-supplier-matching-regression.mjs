@@ -204,6 +204,55 @@ assert.ok(requirements.includes('escapeHtml(name)'));
 assert.ok(requirements.includes('escapeHtml(name)'));
 assert.ok(requirements.includes('escapeHtml(name)'));
 
+
+const briefStart = requirements.indexOf('export function buildLocalSourcingBrief');
+const briefEnd = requirements.indexOf('function downloadLocalSourcingBrief', briefStart);
+assert.ok(briefStart >= 0 && briefEnd > briefStart, 'local sourcing brief builder must be a pure, testable function');
+const briefContext = {
+  MAX_SHORTLIST_SUPPLIERS: 5,
+  normalizePrivateSupplierReview: value => ({
+    status: ['CONSIDERING', 'KEEP', 'NOT_SUITABLE'].includes(value?.status) ? value.status : 'CONSIDERING',
+    note: String(value?.note || '').trim().slice(0, 500),
+  }),
+};
+vm.runInNewContext(
+  requirements.slice(briefStart, briefEnd).replace(/^export /gm, '') +
+    '\nglobalThis.buildLocalSourcingBrief = buildLocalSourcingBrief;',
+  briefContext,
+);
+const buildBrief = briefContext.buildLocalSourcingBrief;
+const briefDraft = {
+  need: 'Washed coffee for export',
+  quantity: '200 kg',
+  location: 'Bishoftu',
+  neededBy: '2027-02-01',
+  details: 'Moisture and quality specifications',
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: {
+      status: 'KEEP',
+      note: 'Private note: compare harvest timing before any commitment.',
+    },
+  }],
+};
+const privateBrief = buildBrief(briefDraft, { includePrivateReview: true });
+const supplierBrief = buildBrief(briefDraft, { includePrivateReview: false });
+assert.match(privateBrief, /BUYER-PRIVATE WORKING COPY/);
+assert.match(privateBrief, /BUYER-PRIVATE assessment: Keep on shortlist/);
+assert.match(privateBrief, /Private note: compare harvest timing/);
+assert.match(supplierBrief, /SUPPLIER-SHAREABLE DRAFT/);
+assert.doesNotMatch(supplierBrief, /BUYER-PRIVATE|Keep on shortlist|compare harvest timing/,
+  'supplier-safe brief must not disclose private assessments or notes');
+assert.match(supplierBrief, /Bishoftu Coffee Supplier/);
+assert.match(supplierBrief, /Washed Coffee/);
+assert.match(supplierBrief, /may be stale/i);
+assert.match(supplierBrief, /not a quote/i);
+assert.match(requirements, /download-private-brief/);
+assert.match(requirements, /download-supplier-brief/);
+assert.match(requirements, /review buyer-entered details before sharing/i);
+assert.ok(requirements.includes("text/markdown;charset=utf-8"));
+assert.ok(requirements.includes("URL.createObjectURL"));
+
 const discoveryStart = listings.indexOf('export async function discoverPublicSuppliersForRequirement');
 const discoveryEnd = listings.indexOf('export async function fetchMarketplaceListings', discoveryStart);
 assert.ok(discoveryStart >= 0 && discoveryEnd > discoveryStart);
