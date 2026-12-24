@@ -83,11 +83,12 @@ assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Matching uses the requirement description/);
 assert.match(requirements, /not a quote, availability check or supply commitment/i);
-const fitHelpers = requirements.match(/export function parseRequirementQuantity[\\s\\S]*?\\n}\\n\\nfunction supplierDiscoveryMarkup/);
-assert.ok(fitHelpers, 'public supplier comparison helpers must be explicit and testable');
+const fitStart = requirements.indexOf('export function parseRequirementQuantity');
+const fitEnd = requirements.indexOf('\\nfunction supplierDiscoveryMarkup', fitStart);
+assert.ok(fitStart >= 0 && fitEnd > fitStart, 'public supplier comparison helpers must be explicit and testable');
 const fitContext = {};
 vm.runInNewContext(
-  fitHelpers[0].replace(/^export /gm, '').replace(/\\n\\nfunction supplierDiscoveryMarkup$/, '') +
+  requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
     '\\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit;',
   fitContext,
 );
