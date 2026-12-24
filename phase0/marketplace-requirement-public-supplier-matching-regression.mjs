@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
 import { discoverUnified } from '../backend/lib/discovery/index.js';
 import {
   getDatabaseForTests,
@@ -80,8 +81,38 @@ const [requirements, listings, styles, server] = await Promise.all([
 assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
-assert.match(requirements, /Matching uses the requirement description/);
+assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /not a quote, availability check or supply commitment/i);
+const fitStart = requirements.indexOf('export function parseRequirementQuantity');
+const fitEnd = requirements.indexOf('\nfunction supplierDiscoveryMarkup', fitStart);
+assert.ok(fitStart >= 0 && fitEnd > fitStart, 'public supplier comparison helpers must be explicit and testable');
+const fitContext = {};
+vm.runInNewContext(
+  requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
+    '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit;',
+  fitContext,
+);
+const parseQuantity = fitContext.parseRequirementQuantity;
+const evaluateFit = fitContext.evaluatePublicSupplierFit;
+assert.deepEqual(JSON.parse(JSON.stringify(parseQuantity('200 kg'))), { quantity: 200, unit: 'kg' });
+assert.equal(parseQuantity('two bags'), null);
+assert.equal(parseQuantity('1,000 kg'), null, 'ambiguous thousands separators must not be interpreted as decimal quantities');
+const matchingCatalog = [{ productName: 'Sesame oil', unit: 'kg', minimumOrderQuantity: 100 }];
+const meetsMinimum = evaluateFit(
+  { quantity: '200 kg', location: 'Bishoftu' },
+  { catalog: matchingCatalog, serviceAreas: [{ displayName: 'Bishoftu' }] },
+);
+assert.equal(meetsMinimum.quantity.listings[0].quantityStatus, 'MEETS_PUBLISHED_MINIMUM');
+assert.equal(meetsMinimum.location.status, 'EXACT_PUBLIC_LABEL');
+const belowMinimum = evaluateFit({ quantity: '50 kg' }, { catalog: matchingCatalog });
+assert.equal(belowMinimum.quantity.listings[0].quantityStatus, 'BELOW_PUBLISHED_MINIMUM');
+const differentUnit = evaluateFit({ quantity: '200 lb' }, { catalog: matchingCatalog });
+assert.equal(differentUnit.quantity.listings[0].quantityStatus, 'UNKNOWN');
+assert.match(differentUnit.quantity.listings[0].quantityMessage, /no conversion applied/);
+const unknownMinimum = evaluateFit({ quantity: '200 kg' }, { catalog: [{ productName: 'Oil', unit: 'kg' }] });
+assert.equal(unknownMinimum.quantity.listings[0].quantityStatus, 'UNKNOWN');
+const unverifiedArea = evaluateFit({ location: 'Bishoftu, Oromia' }, { serviceAreas: [{ displayName: 'Bishoftu' }] });
+assert.equal(unverifiedArea.location.status, 'UNVERIFIED');
 assert.match(requirements, /escapeHtml\(name\)/);
 assert.match(requirements, /escapeHtml\(profile\.description\)/);
 assert.match(requirements, /escapeHtml\(signals\.join/);

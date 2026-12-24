@@ -53,6 +53,74 @@ function loadDrafts(onChange) {
   return loadPromise;
 }
 
+
+// Compare only literal, published supplier terms. Never convert units or infer
+// geographic coverage from free text; unknown remains unknown.
+export function parseRequirementQuantity(value) {
+  const match = String(value || '').trim().match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z][a-zA-Z0-9/_-]{0,19})$/);
+  if (!match) return null;
+  const quantity = Number(match[1]);
+  if (!Number.isFinite(quantity) || quantity <= 0) return null;
+  return { quantity, unit: match[2].toLowerCase() };
+}
+
+export function evaluatePublicSupplierFit(draft, candidate) {
+  const requested = parseRequirementQuantity(draft?.quantity);
+  const catalog = Array.isArray(candidate?.catalog) ? candidate.catalog : [];
+  const listings = catalog.slice(0, 8).map(item => {
+    const unit = String(item?.unit || '').trim();
+    const minimum = item?.minimumOrderQuantity;
+    let quantityStatus = 'UNKNOWN';
+    let quantityMessage = requested ? 'Published unit or minimum not stated' : 'Add a simple quantity and unit (for example, 200 kg) to compare';
+    if (requested && !unit) {
+      quantityMessage = 'Published unit not stated; comparison unavailable';
+    } else if (requested && unit.toLowerCase() !== requested.unit) {
+      quantityMessage = 'Unit differs; no conversion applied';
+    } else if (requested && minimum == null) {
+      quantityMessage = 'Published minimum not stated';
+    } else if (requested && unit && Number.isFinite(Number(minimum)) && Number(minimum) >= 0) {
+      if (requested.quantity >= Number(minimum)) {
+        quantityStatus = 'MEETS_PUBLISHED_MINIMUM';
+        quantityMessage = 'At or above published minimum';
+      } else {
+        quantityStatus = 'BELOW_PUBLISHED_MINIMUM';
+        quantityMessage = 'Below published minimum';
+      }
+    }
+    return {
+      productName: String(item?.productName || 'Published catalog item'),
+      unit: unit || null,
+      minimumOrderQuantity: minimum == null ? null : Number(minimum),
+      quantityStatus,
+      quantityMessage,
+    };
+  });
+
+  const location = String(draft?.location || '').trim();
+  const areas = Array.isArray(candidate?.serviceAreas) ? candidate.serviceAreas : [];
+  const normalizedLocation = location.toLowerCase();
+  const exactAreaLabels = areas.map(area => [
+    area?.displayName, area?.geoCode, area?.countryCode,
+  ].filter(Boolean).map(value => String(value).trim().toLowerCase()))
+    .flat();
+  const locationStatus = location && exactAreaLabels.includes(normalizedLocation)
+    ? 'EXACT_PUBLIC_LABEL'
+    : 'UNVERIFIED';
+  return {
+    quantity: {
+      requested: requested ? { quantity: requested.quantity, unit: requested.unit } : null,
+      listings,
+    },
+    location: {
+      requested: location || null,
+      status: locationStatus,
+      message: locationStatus === 'EXACT_PUBLIC_LABEL'
+        ? 'Exact text matches a published service-area label; geographic coverage is not independently verified'
+        : location ? 'No exact public area-label match; location coverage remains unverified' : 'No location supplied',
+    },
+  };
+}
+
 function supplierDiscoveryMarkup() {
   if (!supplierDiscoveryState.draftId) return '';
   const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
@@ -77,16 +145,24 @@ function supplierDiscoveryMarkup() {
         const capabilities = Array.isArray(candidate.capabilities) ? candidate.capabilities.map(item => item.name).filter(Boolean).slice(0, 4) : [];
         const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.map(item => item.displayName || item.geoCode || item.countryCode).filter(Boolean).slice(0, 3) : [];
         const signals = [...new Set([...products, ...capabilities])];
+        const fit = evaluatePublicSupplierFit(draft, candidate);
+        const listingTerms = fit.quantity.listings.map(item =>
+          '<li><strong>' + escapeHtml(item.productName) + '</strong><small>' +
+          (item.minimumOrderQuantity == null ? 'Published minimum: not stated' : 'Published minimum: ' + escapeHtml(String(item.minimumOrderQuantity)) + ' ' + escapeHtml(item.unit || '')) +
+          ' · ' + escapeHtml(item.quantityMessage) + '</small></li>'
+        ).join('');
         return '<article class="market-requirement-supplier-card">' +
           '<strong>' + escapeHtml(name) + '</strong>' +
           (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
           (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' : '') +
           (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
+          (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
+          '<small class="market-requirement-fit-location">' + escapeHtml(fit.location.message) + '</small>' +
           '<small class="market-requirement-supplier-note">Public profile only. This is not a quote, availability check or supply commitment.</small>' +
         '</article>';
       }).join('') +
     '</div>' +
-    '<small class="market-requirement-supplier-note">Matching uses the requirement description. Quantity, location and needed-by details remain buyer context and are not verified filters or commitments.</small>' +
+    '<small class="market-requirement-supplier-note">Supplier terms are compared only when published values and exact units are available. No unit conversion, geographic inference, availability check or commitment is made.</small>' +
   '</section>';
 }
 
