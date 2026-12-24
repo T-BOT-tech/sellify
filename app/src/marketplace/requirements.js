@@ -794,6 +794,111 @@ export function buildLocalSupplierCommercialComparisonReport(draft) {
   return lines.join('\n');
 }
 
+export function buildPrivateSourcingDecisionDossier(draft) {
+  if (!draft || typeof draft !== 'object') return '';
+  const normalized = normalizeRequirementDraft(draft, draft.updatedAt || new Date().toISOString());
+  if (!normalized) return '';
+  const value = input => String(input ?? '').replace(/\s+/g, ' ').trim();
+  const decision = deriveLocalSupplierDecisionWorkspace(normalized);
+  const lines = [
+    '# Sellify — private sourcing decision dossier',
+    '',
+    '> BUYER-PRIVATE DEVICE-LOCAL RECORD. Contains private assessments, notes, interaction history and buyer-entered commercial response records. Do not share this file with suppliers.',
+    '',
+    '- Generated in Sellify: ' + new Date().toISOString(),
+    '- Requirement last updated locally: ' + (normalized.updatedAt || 'not recorded'),
+    '- Supplier snapshots and manually recorded responses may be stale or incomplete.',
+    '',
+    '## Decision overview',
+    '',
+    '- Saved suppliers: ' + decision.counts.total,
+    '- Considering: ' + decision.counts.considering,
+    '- Keep on shortlist: ' + decision.counts.keep,
+    '- Marked not suitable: ' + decision.counts.notSuitable,
+    '- Suppliers with public evidence gaps: ' + decision.counts.withEvidenceGaps,
+    '- Reviews with no detected gaps and a non-default status: ' + decision.counts.reviewComplete,
+    '',
+    'These are buyer-controlled review states and field-presence summaries, not verified supplier eligibility, capability, availability, quality or suitability.',
+    '',
+    '## Supplier follow-up register',
+    '',
+  ];
+  if (!normalized.shortlist.length) lines.push('No suppliers are saved to this requirement yet.');
+  normalized.shortlist.forEach((snapshot, index) => {
+    const review = normalizePrivateSupplierReview(snapshot.privateReview);
+    const row = decision.rows[index];
+    const name = value(snapshot.profile?.displayName) || 'Public supplier';
+    lines.push('### ' + name);
+    lines.push('');
+    lines.push('- Buyer assessment: ' + review.status);
+    lines.push('- Public snapshot saved: ' + (value(snapshot.savedAt) || 'date not recorded') + ' — recheck because it may be out of date.');
+    if (row?.gaps.length) {
+      lines.push('- Public information gaps to verify:');
+      row.gaps.forEach(gap => lines.push('  - ' + gap));
+    } else {
+      lines.push('- No gaps detected in the saved public fields; this is not independent verification.');
+    }
+    if (review.clarificationQuestions.length) {
+      lines.push('- Buyer-authored clarification questions:');
+      review.clarificationQuestions.forEach(question => lines.push('  - ' + question +
+        (review.shareApprovedQuestions.includes(question) ? ' [selected for supplier-safe draft only; not sent]' : ' [private / not approved for sharing]')));
+    } else {
+      lines.push('- No clarification questions recorded.');
+    }
+    if (review.supplierResponses.length) {
+      lines.push('- Manually recorded response entries: ' + review.supplierResponses.length + ' — see commercial comparison section.');
+      lines.push('- Verify with the supplier that the terms are current and accurately recorded before relying on them.');
+    } else {
+      lines.push('- No supplier response has been recorded locally.');
+    }
+    lines.push('');
+  });
+  lines.push('## Private supplier interaction history', '');
+  let interactionCount = 0;
+  normalized.shortlist.forEach(snapshot => {
+    const review = normalizePrivateSupplierReview(snapshot.privateReview);
+    if (!review.communicationLog.length) return;
+    interactionCount += review.communicationLog.length;
+    lines.push('### ' + (value(snapshot.profile?.displayName) || 'Public supplier'));
+    lines.push('');
+    review.communicationLog.forEach(item => {
+      const label = item.kind === 'SENT_EXTERNALLY' ? 'Buyer marked message sent externally' :
+        item.kind === 'REPLY_RECEIVED' ? 'Buyer recorded a supplier reply' : 'Buyer private follow-up note';
+      lines.push('- ' + label + ' (' + (item.recordedAt || 'record time not recorded') + '): ' + value(item.note));
+    });
+    lines.push('');
+  });
+  if (!interactionCount) lines.push('No interaction history recorded.');
+  lines.push('', '## Buyer-private sourcing working brief', '');
+  lines.push(buildLocalSourcingBrief(normalized, { includePrivateReview: true }));
+  lines.push('', '## Buyer-private commercial response comparison', '');
+  lines.push(buildLocalSupplierCommercialComparisonReport(normalized));
+  lines.push('', '## Required interpretation and handling limits', '');
+  lines.push('- Supplier profile and catalog information is a saved public snapshot; refresh and verify it before decisions.');
+  lines.push('- Assessments, questions, interaction logs, receipt provenance and response terms are buyer-entered private records.');
+  lines.push('- Sellify does not verify external message delivery, supplier authorship, sender identity, document authenticity or the truth/currentness of manually recorded terms.');
+  lines.push('- Comparable price groups use the exact stated basis only; no currency conversion, unit conversion, tax, freight or landed-cost calculation is performed.');
+  lines.push('- This dossier is not a supplier-authored Proposal, Commerce Quote, Procurement Award, purchase order, accepted offer, Order, Payment, inventory reservation, booking, fulfillment instruction or commitment.');
+  lines.push('- It remains on this device unless the buyer explicitly exports or shares the downloaded file. No supplier is contacted and no data is submitted by generating it.');
+  return lines.join('\n');
+}
+
+function downloadPrivateSourcingDecisionDossier(draft) {
+  const content = buildPrivateSourcingDecisionDossier(draft);
+  if (!content || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
+  const slug = String(draft.need || 'requirement').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'requirement';
+  const anchor = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+  anchor.href = url;
+  anchor.download = 'sellify-private-sourcing-decision-dossier-' + slug + '.md';
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
 function downloadLocalSupplierCommercialComparisonReport(draft) {
   const content = buildLocalSupplierCommercialComparisonReport(draft);
   if (!content || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
@@ -851,6 +956,8 @@ function supplierShortlistMarkup(draft) {
         '<span><strong>' + counts.withEvidenceGaps + '</strong>With information gaps</span>' +
       '</div>' +
       '<ul class="market-requirement-decision-list">' + decisionRows + '</ul>' +
+      '<button type="button" data-requirement-action="download-private-sourcing-dossier" data-draft-id="' + escapeAttr(draft.id) + '">Download private sourcing decision dossier</button>' +
+      '<small>Consolidates your local requirement, supplier snapshots, private review, follow-ups, interaction history and recorded terms. Buyer-private; not supplier-safe. No data is sent.</small>' +
       '<small>Information gaps are based only on fields in saved public snapshots. They are prompts for buyer follow-up, not proof that a supplier lacks the capability.</small>' +
       supplierResponseComparisonMarkup(draft) +
     '</section>' +
@@ -1225,6 +1332,16 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       statusMessage = downloaded
         ? 'Supplier-specific message draft downloaded locally. It has not been sent.'
         : 'The message draft could not be downloaded in this browser.';
+      onChange();
+      return;
+    }
+    if (action === 'download-private-sourcing-dossier') {
+      const draft = drafts.find(item => item.id === id);
+      if (!draft) return;
+      const downloaded = downloadPrivateSourcingDecisionDossier(draft);
+      statusMessage = downloaded
+        ? 'Private sourcing decision dossier downloaded locally. It contains buyer-private assessments and unverified records.'
+        : 'The private sourcing decision dossier could not be downloaded in this browser.';
       onChange();
       return;
     }
