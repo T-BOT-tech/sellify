@@ -58,7 +58,7 @@ Given an active canonical owner, an active target membership in the same tenant,
 
 ### AC-S2 — manager assignment denial
 
-Given an active canonical manager:
+Given an active canonical manager who passes the existing general `membership:role:manage` route permission:
 
 - assignment or reactivation of `marketplace_seller_admin` returns a stable 403;
 - no role row is inserted, reactivated or otherwise changed;
@@ -74,7 +74,7 @@ Given an active canonical owner and an active same-tenant target membership:
 
 ### AC-S4 — manager revocation denial
 
-Given an active canonical manager:
+Given an active canonical manager who passes the existing general `membership:role:manage` route permission:
 
 - revocation of `marketplace_seller_admin` returns a stable 403;
 - the assignment remains active;
@@ -151,10 +151,10 @@ A future connected-seller submit command must verify, at the authoritative comma
 | --- | --- |
 | Owner assigns seller-admin to active same-tenant member | Allowed; one active row; audit |
 | Owner reactivates revoked seller-admin | Allowed; one canonical row; audit |
-| Manager assigns seller-admin | 403; no mutation or success audit |
+| Manager passes generic route permission but assigns seller-admin | Store returns 403; no mutation or success audit |
 | Manager reactivates revoked seller-admin | 403; no mutation or success audit |
 | Owner revokes seller-admin | Revoked; audit |
-| Manager revokes seller-admin | 403; assignment remains active |
+| Manager passes generic route permission but revokes seller-admin | Store returns 403; assignment remains active |
 | Manager assigns/revokes an unrelated role currently permitted | Existing behavior unchanged |
 | Seller-admin LOCATION/RESOURCE scope | Rejected |
 | Cross-tenant or inactive target | Denied |
