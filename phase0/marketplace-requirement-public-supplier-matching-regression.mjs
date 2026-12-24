@@ -172,6 +172,27 @@ const normalizedDraft = shortlistContext.normalizeRequirementDraft({
 });
 assert.equal(normalizedDraft.shortlist.length, 1);
 assert.equal(JSON.stringify(normalizedDraft).includes('contactReference'), false);
+const reviewedDraft = shortlistContext.normalizeRequirementDraft({
+  id: 'draft-private-review',
+  need: 'Coffee',
+  shortlist: [{
+    ...safeSnapshot,
+    privateReview: { status: 'KEEP', note: 'Compare harvest timing <script>alert(1)</script>', updatedAt: '2026-12-24T12:30:00.000Z' },
+    organizationId: 'must-not-persist',
+  }],
+});
+assert.equal(reviewedDraft.shortlist[0].privateReview.status, 'KEEP');
+assert.equal(reviewedDraft.shortlist[0].privateReview.note.length <= 500, true);
+assert.equal(JSON.stringify(reviewedDraft).includes('must-not-persist'), false);
+assert.match(requirements, /data-supplier-review/);
+assert.match(requirements, /data-supplier-note/);
+assert.match(requirements, /Your private assessment/);
+assert.match(requirements, /Private note \(up to 500 characters\)/);
+assert.match(requirements, /private supplier assessment was saved on this device only/i);
+assert.match(requirements, /escapeHtml\(snapshot.privateReview\?\.note/);
+assert.match(requirements, /normalizePrivateSupplierReview/);
+assert.match(requirements, /NOT_SUITABLE/);
+assert.match(requirements, /KEEP/);
 assert.match(requirements, /data-requirement-action="save-supplier"/);
 assert.match(requirements, /data-requirement-action="remove-shortlist"/);
 assert.ok(requirements.includes('supplierShortlistMarkup(draft)'));

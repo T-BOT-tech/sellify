@@ -67,11 +67,31 @@ export function addPublicSupplierToShortlist(draft, candidate, now = new Date().
   const snapshot = normalizePublicSupplierSnapshot(candidate, now);
   if (!snapshot) return { status: 'invalid', shortlist: Array.isArray(draft?.shortlist) ? draft.shortlist : [] };
   const shortlist = (Array.isArray(draft?.shortlist) ? draft.shortlist : [])
-    .map(item => normalizePublicSupplierSnapshot({ source: 'supplier-network.public', entityType: 'supplier', ...item }, item?.savedAt || now))
+    .map(item => normalizeShortlistEntry(item, item?.savedAt || now))
     .filter(Boolean);
   if (shortlist.some(item => item.fingerprint === snapshot.fingerprint)) return { status: 'duplicate', shortlist };
   if (shortlist.length >= MAX_SHORTLIST_SUPPLIERS) return { status: 'full', shortlist };
   return { status: 'added', shortlist: [...shortlist, snapshot] };
+}
+
+function normalizePrivateSupplierReview(raw) {
+  const allowed = new Set(['CONSIDERING', 'KEEP', 'NOT_SUITABLE']);
+  const status = allowed.has(String(raw?.status || '')) ? String(raw.status) : 'CONSIDERING';
+  return {
+    status,
+    note: String(raw?.note || '').trim().slice(0, 500),
+    updatedAt: String(raw?.updatedAt || '').slice(0, 40),
+  };
+}
+
+function normalizeShortlistEntry(raw, now = new Date().toISOString()) {
+  const snapshot = normalizePublicSupplierSnapshot({
+    source: 'supplier-network.public',
+    entityType: 'supplier',
+    ...raw,
+  }, raw?.savedAt || now);
+  if (!snapshot) return null;
+  return { ...snapshot, privateReview: normalizePrivateSupplierReview(raw?.privateReview) };
 }
 
 export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
@@ -79,7 +99,7 @@ export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
   const need = String(raw.need || '').trim().slice(0, 500);
   if (!need) return null;
   const shortlist = (Array.isArray(raw.shortlist) ? raw.shortlist : [])
-    .map(item => normalizePublicSupplierSnapshot({ source: 'supplier-network.public', entityType: 'supplier', ...item }, item?.savedAt || now))
+    .map(item => normalizeShortlistEntry(item, item?.savedAt || now))
     .filter(Boolean)
     .slice(0, MAX_SHORTLIST_SUPPLIERS);
   return {
@@ -210,6 +230,18 @@ function supplierShortlistMarkup(draft) {
         (products ? '<div><small>Published catalog terms</small><ul>' + products + '</ul></div>' : '<small>No public catalog terms saved</small>') +
         (capabilities.length ? '<small>Capabilities: ' + escapeHtml(capabilities.join(' · ')) + '</small>' : '') +
         (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
+        (profile.businessCategories?.length ? '<small>Categories: ' + escapeHtml(profile.businessCategories.join(' · ')) + '</small>' : '') +
+        (profile.serviceSummary ? '<small>Services: ' + escapeHtml(profile.serviceSummary) + '</small>' : '') +
+        '<label class="market-requirement-private-review">Your private assessment' +
+          '<select data-supplier-review data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">' +
+            '<option value="CONSIDERING"' + (snapshot.privateReview?.status === 'CONSIDERING' ? ' selected' : '') + '>Considering</option>' +
+            '<option value="KEEP"' + (snapshot.privateReview?.status === 'KEEP' ? ' selected' : '') + '>Keep on shortlist</option>' +
+            '<option value="NOT_SUITABLE"' + (snapshot.privateReview?.status === 'NOT_SUITABLE' ? ' selected' : '') + '>Not suitable</option>' +
+          '</select>' +
+        '</label>' +
+        '<label class="market-requirement-private-review">Private note (up to 500 characters)' +
+          '<textarea data-supplier-note data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="500" rows="2" placeholder="Your own comparison notes">' + escapeHtml(snapshot.privateReview?.note || '') + '</textarea>' +
+        '</label>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
         '<button type="button" data-requirement-action="remove-shortlist" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Remove from shortlist</button>' +
       '</article>';
@@ -466,6 +498,36 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
     }
   });
 
+  container.addEventListener('change', async event => {
+    const control = event.target.closest('[data-supplier-review], [data-supplier-note]');
+    if (!control || !container.contains(control)) return;
+    const supplierKey = String(control.dataset.supplierKey || '');
+    const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+    if (!draft || !supplierKey) return;
+    const shortlist = (draft.shortlist || []).map(entry => {
+      if (entry.fingerprint !== supplierKey) return entry;
+      const current = normalizePrivateSupplierReview(entry.privateReview);
+      if (control.hasAttribute('data-supplier-review')) current.status = control.value;
+      else current.note = String(control.value || '').trim().slice(0, 500);
+      current.updatedAt = new Date().toISOString();
+      return { ...entry, privateReview: current };
+    });
+    const next = drafts.map(item => item.id === draft.id
+      ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: new Date().toISOString() })
+      : item);
+    const saved = await saveJSONAsync(STORAGE_KEY, next);
+    if (!saved) {
+      statusMessage = 'Could not save your private supplier assessment on this device.';
+      const status = container.querySelector('.market-requirement-status');
+      if (status) status.textContent = statusMessage;
+      return;
+    }
+    drafts = next;
+    statusMessage = 'Your private supplier assessment was saved on this device only.';
+    const status = container.querySelector('.market-requirement-status');
+    if (status) status.textContent = statusMessage;
+  });
+
   container.addEventListener('submit', async event => {
     const form = event.target.closest('[data-requirement-form]');
     if (!form || !container.contains(form)) return;
@@ -481,6 +543,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
     const now = new Date().toISOString();
     const existing = drafts.find(item => item.id === editingDraftId);
     const draft = normalizeRequirementDraft({
+      ...(existing || {}),
       ...values,
       id: existing?.id || uid(),
       createdAt: existing?.createdAt || now,
