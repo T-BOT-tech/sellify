@@ -473,6 +473,12 @@ const dossierContext = {
       gaps: index === 0 ? ['Lead time not published'] : ['No public catalog items saved'],
     })),
   }),
+  normalizeSupplierResponseReview: value => ({
+    status: value?.status || 'NOT_REVIEWED',
+    note: value?.note || '',
+    recordedAt: value?.recordedAt || '',
+    history: Array.isArray(value?.history) ? value.history : [],
+  }),
   normalizePrivateSupplierReview: value => ({
     status: value?.status || 'CONSIDERING',
     note: value?.note || '',
@@ -991,6 +997,12 @@ const confirmationDraft = {
           receivedOn: '2027-01-14',
           sourceReference: 'PRIVATE SOURCE REF 123',
           lastCorrectionNote: 'PRIVATE CORRECTION NOTE',
+          verificationReview: {
+            status: 'BUYER_RECORDED_CONFIRMATION',
+            note: 'PRIVATE EVIDENCE REVIEW NOTE',
+            recordedAt: '2027-01-14T12:00:00Z',
+            history: [{ status: 'CONFIRMATION_REQUESTED', note: 'PRIVATE EVIDENCE HISTORY', recordedAt: '2027-01-13T12:00:00Z' }],
+          },
           revisionHistory: [{ responseSummary: 'PRIVATE OLD VERSION' }],
         }],
       },
@@ -1013,9 +1025,38 @@ assert.match(confirmationMessage.body, /Transport included/);
 assert.match(confirmationMessage.body, /VAT excluded/);
 assert.match(confirmationMessage.body, /Please confirm which items are accurate, correct any errors/);
 assert.match(confirmationMessage.body, /not an order, accepted offer, Commerce Quote/);
-assert.doesNotMatch(confirmationMessage.body, /PRIVATE BUYER ASSESSMENT|PRIVATE RESPONSE NOTE|PRIVATE SOURCE REF 123|WRITTEN_MESSAGE|2027-01-14|PRIVATE CORRECTION NOTE|PRIVATE OLD VERSION|Other Supplier|999/);
+assert.doesNotMatch(confirmationMessage.body, /PRIVATE BUYER ASSESSMENT|PRIVATE RESPONSE NOTE|PRIVATE SOURCE REF 123|PRIVATE EVIDENCE REVIEW NOTE|PRIVATE EVIDENCE HISTORY|BUYER_RECORDED_CONFIRMATION|WRITTEN_MESSAGE|2027-01-14|PRIVATE CORRECTION NOTE|PRIVATE OLD VERSION|Other Supplier|999/);
 assert.equal(buildConfirmation(confirmationDraft, 'supplier-one', 'missing-response'), null);
 assert.equal(buildConfirmation(confirmationDraft, 'unknown-supplier', 'response-one'), null);
 assert.match(requirements, /prepare-response-confirmation/);
 assert.match(requirements, /download-response-confirmation/);
 assert.match(requirements, /nothing has been sent/);
+
+
+// Buyer-maintained supplier response evidence review remains private and explicitly unverified.
+const evidenceReviewStart = requirements.indexOf('function normalizeSupplierResponseReview');
+const evidenceReviewEnd = requirements.indexOf('function normalizeSupplierResponse(raw', evidenceReviewStart);
+assert.ok(evidenceReviewStart >= 0 && evidenceReviewEnd > evidenceReviewStart,
+  'response evidence review normalizer must be independently testable');
+const evidenceReviewContext = {};
+vm.runInNewContext(
+  requirements.slice(evidenceReviewStart, evidenceReviewEnd) +
+    '\nglobalThis.normalizeSupplierResponseReview = normalizeSupplierResponseReview;',
+  evidenceReviewContext,
+);
+const normalizeEvidenceReview = evidenceReviewContext.normalizeSupplierResponseReview;
+assert.equal(normalizeEvidenceReview({ status: 'BUYER_RECORDED_CONFIRMATION' }).status, 'BUYER_RECORDED_CONFIRMATION');
+assert.equal(normalizeEvidenceReview({ status: 'SUPPLIER_VERIFIED' }).status, 'NOT_REVIEWED',
+  'unknown or overclaiming states must fail closed');
+assert.equal(normalizeEvidenceReview({ status: 'DISPUTED', note: '  check the changed price  ' }).note, 'check the changed price');
+assert.equal(normalizeEvidenceReview({ status: 'OUTDATED' }).status, 'OUTDATED');
+assert.equal(normalizeEvidenceReview({ status: 'CONFIRMATION_REQUESTED', history: Array.from({ length: 12 }, (_, i) => ({
+  status: 'NOT_REVIEWED', note: 'old ' + i, recordedAt: '2026-12-01T00:00:00Z',
+})) }).history.length, 10, 'follow-up history must be bounded');
+assert.match(requirements, /save-response-evidence-review/);
+assert.match(requirements, /Buyer recorded confirmation/);
+assert.match(requirements, /Sellify has not verified the sender/);
+assert.match(requirements, /verificationReview: existing\.verificationReview/,
+  'correcting commercial terms must preserve the separate evidence review');
+assert.match(requirements, /Private response evidence follow-up/);
+assert.match(requirements, /history limit/);
