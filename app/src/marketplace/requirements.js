@@ -288,7 +288,7 @@ export function buildSupplierSpecificMessageDraft(draft, supplierFingerprint) {
   if (!supplier) return null;
   const profile = supplier.profile || {};
   const supplierName = String(profile.displayName || 'Supplier').trim().slice(0, 160);
-  const value = input => String(input || '').replace(/\\s+/g, ' ').trim();
+  const value = input => String(input || '').replace(/\s+/g, ' ').trim();
   const subject = 'Sourcing inquiry: ' + (value(draft.need) || 'product or service requirement');
   const lines = [
     'Hello ' + supplierName + ',',
@@ -315,7 +315,7 @@ export function buildSupplierSpecificMessageDraft(draft, supplierFingerprint) {
     '',
     'Thank you.',
   );
-  return { supplierName, subject, body: lines.join('\\n') };
+  return { supplierName, subject, body: lines.join('\n') };
 }
 
 export function buildSupplierSpecificMessagePreviewMarkup(draft, supplierFingerprint) {
@@ -333,7 +333,7 @@ function downloadSupplierMessageDraft(draft, supplierFingerprint) {
   const message = buildSupplierSpecificMessageDraft(draft, supplierFingerprint);
   if (!message || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
   const slug = message.supplierName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'supplier';
-  const content = 'Subject: ' + message.subject + '\\n\\n' + message.body;
+  const content = 'Subject: ' + message.subject + '\n\n' + message.body;
   const anchor = document.createElement('a');
   const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
   anchor.href = url;
