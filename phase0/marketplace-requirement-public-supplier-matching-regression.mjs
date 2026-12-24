@@ -113,7 +113,73 @@ const unknownMinimum = evaluateFit({ quantity: '200 kg' }, { catalog: [{ product
 assert.equal(unknownMinimum.quantity.listings[0].quantityStatus, 'UNKNOWN');
 const unverifiedArea = evaluateFit({ location: 'Bishoftu, Oromia' }, { serviceAreas: [{ displayName: 'Bishoftu' }] });
 assert.equal(unverifiedArea.location.status, 'UNVERIFIED');
-assert.match(requirements, /escapeHtml\(name\)/);
+
+const shortlistStart = requirements.indexOf('export function normalizePublicSupplierSnapshot');
+const shortlistEnd = requirements.indexOf('function loadDrafts', shortlistStart);
+assert.ok(shortlistStart >= 0 && shortlistEnd > shortlistStart, 'public supplier snapshot and draft normalizers must be explicit and testable');
+const shortlistContext = { Date, MAX_SHORTLIST_SUPPLIERS: 5, uid: () => 'test-draft-id' };
+vm.runInNewContext(
+  requirements.slice(shortlistStart, shortlistEnd).replace(/^export /gm, '') +
+    '\\nglobalThis.normalizePublicSupplierSnapshot = normalizePublicSupplierSnapshot; globalThis.addPublicSupplierToShortlist = addPublicSupplierToShortlist; globalThis.normalizeRequirementDraft = normalizeRequirementDraft;',
+  shortlistContext,
+);
+const normalizeSnapshot = shortlistContext.normalizePublicSupplierSnapshot;
+const addToShortlist = shortlistContext.addPublicSupplierToShortlist;
+const publicCandidate = {
+  source: 'supplier-network.public',
+  entityType: 'supplier',
+  organizationId: 'internal-org-id-must-not-persist',
+  sourceEntityId: 'internal-source-id-must-not-persist',
+  contactReference: 'private-contact-must-not-persist',
+  profile: {
+    displayName: 'Bishoftu Coffee Supplier',
+    description: 'Public coffee supplier',
+    businessCategories: ['AGRICULTURE'],
+    serviceSummary: 'Washed coffee supply',
+    privateEvidence: 'must-not-persist',
+  },
+  catalog: [{ productId: 'internal-product-id', productName: 'Washed Coffee', unit: 'kg', minimumOrderQuantity: 50, currency: 'ETB', leadTimeDays: 12, supplierSku: 'private-sku' }],
+  capabilities: [{ code: 'COFFEE', name: 'Coffee processing', category: 'PROCESSING', privateId: 'hidden' }],
+  serviceAreas: [{ displayName: 'Bishoftu', geoCode: 'ET-OR', countryCode: 'ET', internalId: 'hidden' }],
+};
+const safeSnapshot = normalizeSnapshot(publicCandidate, '2026-12-24T12:00:00.000Z');
+assert.ok(safeSnapshot);
+const serializedSnapshot = JSON.stringify(safeSnapshot);
+for (const forbidden of ['internal-org-id-must-not-persist', 'internal-source-id-must-not-persist', 'private-contact-must-not-persist', 'internal-product-id', 'private-sku', 'must-not-persist', 'hidden']) {
+  assert.equal(serializedSnapshot.includes(forbidden), false, 'shortlist snapshot must exclude ' + forbidden);
+}
+assert.equal(safeSnapshot.profile.displayName, 'Bishoftu Coffee Supplier');
+assert.equal(safeSnapshot.catalog[0].minimumOrderQuantity, 50);
+const firstSave = addToShortlist({ shortlist: [] }, publicCandidate, '2026-12-24T12:00:00.000Z');
+assert.equal(firstSave.status, 'added');
+assert.equal(firstSave.shortlist.length, 1);
+const duplicateSave = addToShortlist({ shortlist: firstSave.shortlist }, publicCandidate, '2026-12-24T12:01:00.000Z');
+assert.equal(duplicateSave.status, 'duplicate', 'saving the same public supplier twice must be idempotent');
+assert.equal(duplicateSave.shortlist.length, 1);
+const fullShortlist = Array.from({ length: 5 }, (_, index) => ({
+  ...safeSnapshot,
+  fingerprint: safeSnapshot.fingerprint + '|distinct-' + index,
+}));
+const cappedSave = addToShortlist({ shortlist: fullShortlist }, {
+  ...publicCandidate,
+  profile: { ...publicCandidate.profile, displayName: 'Another Supplier' },
+}, '2026-12-24T12:02:00.000Z');
+assert.equal(cappedSave.status, 'full', 'the shortlist cap must reject additions rather than discard existing suppliers');
+const normalizedDraft = shortlistContext.normalizeRequirementDraft({
+  id: 'draft-with-shortlist',
+  need: 'Coffee',
+  shortlist: [{ ...safeSnapshot, contactReference: 'must-not-persist' }],
+});
+assert.equal(normalizedDraft.shortlist.length, 1);
+assert.equal(JSON.stringify(normalizedDraft).includes('contactReference'), false);
+assert.match(requirements, /data-requirement-action="save-supplier"/);
+assert.match(requirements, /data-requirement-action="remove-shortlist"/);
+assert.match(requirements, /supplierShortlistMarkup\\(draft\\)/);
+assert.match(requirements, /saveJSONAsync\\(STORAGE_KEY, next\\)/);
+assert.match(requirements, /Saved supplier shortlist/);
+assert.match(requirements, /may be out of date/);
+assert.match(requirements, /Private to this device/);
+assert.match(requirements, /escapeHtml\\(name\\)/);
 assert.match(requirements, /escapeHtml\(profile\.description\)/);
 assert.match(requirements, /escapeHtml\(signals\.join/);
 
