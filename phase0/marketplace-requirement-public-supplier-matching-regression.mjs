@@ -549,6 +549,39 @@ assert.match(requirements, /Open the supplier-specific message preview before do
 assert.match(requirements, /Supplier-specific message draft prepared locally/);
 assert.match(requirements, /No recipient or contact details are included/);
 
+const reviewStart = requirements.indexOf('function normalizePrivateSupplierReview');
+const reviewEnd = requirements.indexOf('function normalizeShortlistEntry', reviewStart);
+assert.ok(reviewStart >= 0 && reviewEnd > reviewStart, 'private supplier review normalization must remain testable');
+const reviewContext = {};
+vm.runInNewContext(
+  requirements.slice(reviewStart, reviewEnd).replace(/^export /gm, '') +
+    '\\nglobalThis.normalizePrivateSupplierReview = normalizePrivateSupplierReview;',
+  reviewContext,
+);
+const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview({
+  communicationLog: [
+    { kind: 'SENT_EXTERNALLY', note: 'Sent through verified email', occurredAt: '2026-12-24T10:00:00Z' },
+    { kind: 'REPLY_RECEIVED', note: 'Supplier indicated next harvest availability', occurredAt: '2026-12-24T11:00:00Z' },
+    { kind: 'UNKNOWN_KIND', note: 'Fallback note', occurredAt: '2026-12-24T12:00:00Z' },
+    ...Array.from({ length: 22 }, (_, index) => ({ kind: 'FOLLOW_UP_NOTE', note: 'Entry ' + index, occurredAt: '2026-12-24T13:00:00Z' })),
+    { kind: 'REPLY_RECEIVED', note: ' '.repeat(4), occurredAt: 'invalid' },
+  ],
+});
+assert.equal(normalizedInteractionReview.communicationLog.length, 20);
+assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Entry 3');
+assert.equal(normalizedInteractionReview.communicationLog.at(-1).note, 'Entry 21');
+assert.equal(normalizedInteractionReview.communicationLog.at(-1).kind, 'FOLLOW_UP_NOTE');
+assert.match(requirements, /Private interaction log · this device only/);
+assert.match(requirements, /I sent a message outside Sellify/);
+assert.match(requirements, /I received a supplier reply/);
+assert.match(requirements, /Sellify does not verify that a message was sent or a reply received/);
+assert.match(requirements, /Buyer-recorded supplier reply saved locally/);
+assert.match(requirements, /Buyer-recorded external send saved locally/);
+assert.match(requirements, /record-supplier-interaction/);
+assert.match(styles, /market-requirement-interaction-log/);
+assert.match(requirements, /saveJSONAsync\(STORAGE_KEY, next\)/);
+
+
 
 assert.match(supplierBrief, /SUPPLIER-SHAREABLE DRAFT/);
 assert.doesNotMatch(supplierBrief, /BUYER-PRIVATE|Keep on shortlist|compare harvest timing/,
