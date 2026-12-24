@@ -1,0 +1,36 @@
+name: Marketplace Public Seller Discovery
+
+on:
+  pull_request:
+    paths:
+      - "backend/server.js"
+      - "backend/lib/discovery/**"
+      - "backend/lib/store-sqlite.js"
+      - "app/src/marketplace/listings.js"
+      - "app/styles.css"
+      - "phase0/marketplace-public-seller-discovery-regression.mjs"
+      - ".github/workflows/marketplace-public-seller-discovery.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/server.js"
+      - "backend/lib/discovery/**"
+      - "backend/lib/store-sqlite.js"
+      - "app/src/marketplace/listings.js"
+      - "app/styles.css"
+      - "phase0/marketplace-public-seller-discovery-regression.mjs"
+      - ".github/workflows/marketplace-public-seller-discovery.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  public-seller-discovery:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node phase0/marketplace-public-seller-discovery-regression.mjs
