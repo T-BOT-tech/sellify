@@ -87,7 +87,7 @@ function parseOptionalDecimal(value, { allowZero = false } = {}) {
 }
 function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
   const price = parseOptionalDecimal(raw?.priceAmount);
-  const minimum = parseOptionalDecimal(raw?.minimumOrderQuantity, { allowZero: true });
+  const minimum = parseOptionalDecimal(raw?.minimumOrderQuantity);
   const lead = parseOptionalDecimal(raw?.leadTimeDays, { allowZero: true });
   const validUntil = String(raw?.validUntil || '').trim();
   const parsedValidUntil = validUntil ? new Date(validUntil + 'T00:00:00Z') : null;
@@ -745,7 +745,7 @@ function supplierShortlistMarkup(draft) {
             '<label>Currency (3 letters)<input data-supplier-response-field="currency" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="3" placeholder="ETB"></label>' +
             '<label>Price unit<input data-supplier-response-field="priceUnit" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="40" placeholder="kg, litre, item"></label>' +
             '<label>Quantity basis<input data-supplier-response-field="quantityBasis" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="80" placeholder="per 1 kg / per 100 kg"></label>' +
-            '<label>Minimum order quantity<input data-supplier-response-field="minimumOrderQuantity" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" inputmode="decimal" type="number" min="0" step="any"></label>' +
+            '<label>Minimum order quantity<input data-supplier-response-field="minimumOrderQuantity" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" inputmode="decimal" type="number" min="0.000001" step="any"></label>' +
             '<label>Minimum order unit<input data-supplier-response-field="minimumOrderUnit" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="40" placeholder="kg"></label>' +
             '<label>Lead time (days)<input data-supplier-response-field="leadTimeDays" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" type="number" min="0" step="1"></label>' +
             '<label>Validity date<input data-supplier-response-field="validUntil" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" type="date"></label>' +
@@ -1154,7 +1154,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       const controls = [...container.querySelectorAll('[data-supplier-response-field]')].filter(control => control.dataset.supplierKey === supplierKey);
       const values = Object.fromEntries(controls.map(control => [control.dataset.supplierResponseField, control.value]));
       const price = parseOptionalDecimal(values.priceAmount);
-      const minimum = parseOptionalDecimal(values.minimumOrderQuantity, { allowZero: true });
+      const minimum = parseOptionalDecimal(values.minimumOrderQuantity);
       const lead = parseOptionalDecimal(values.leadTimeDays, { allowZero: true });
       if (!draft || !supplierKey || !String(values.responseSummary || '').trim()) {
         statusMessage = 'Enter a response summary before saving.';
@@ -1162,7 +1162,7 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       if (!price.valid || !minimum.valid || !lead.valid) {
-        statusMessage = 'Enter a valid positive price and non-negative minimum quantity / lead time, or leave those fields blank.';
+        statusMessage = 'Enter a valid positive price and minimum quantity, and a non-negative lead time, or leave those fields blank.';
         onChange();
         return;
       }
