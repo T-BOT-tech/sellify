@@ -809,3 +809,75 @@ assert.match(server, /discoverUnified\(\{ intent: input, providerIds: requestedP
 assert.match(styles, /\.market-requirement-supplier-card/);
 
 console.log('Marketplace requirement-to-public-supplier discovery regression: PASS');
+
+ 
+// Buyer-controlled confirmation inquiry: one supplier and one selected response only.
+const confirmationStart = requirements.indexOf('export function buildSupplierResponseConfirmationMessageDraft');
+const confirmationEnd = requirements.indexOf('export function buildSupplierResponseConfirmationPreviewMarkup', confirmationStart);
+assert.ok(confirmationStart >= 0 && confirmationEnd > confirmationStart, 'supplier term confirmation builder must be independently testable');
+const confirmationContext = {
+  MAX_SHORTLIST_SUPPLIERS: 5,
+  normalizePrivateSupplierReview: value => ({
+    supplierResponses: Array.isArray(value?.supplierResponses) ? value.supplierResponses : [],
+  }),
+};
+vm.runInNewContext(
+  requirements.slice(confirmationStart, confirmationEnd).replace(/^export /gm, '') +
+    '\\nglobalThis.buildSupplierResponseConfirmationMessageDraft = buildSupplierResponseConfirmationMessageDraft;',
+  confirmationContext,
+);
+const buildConfirmation = confirmationContext.buildSupplierResponseConfirmationMessageDraft;
+const confirmationDraft = {
+  need: 'Washed coffee',
+  quantity: '200 kg',
+  location: 'Bishoftu',
+  neededBy: '2027-02-01',
+  shortlist: [
+    {
+      fingerprint: 'supplier-one',
+      profile: { displayName: 'Supplier One' },
+      privateReview: {
+        note: 'PRIVATE BUYER ASSESSMENT',
+        supplierResponses: [{
+          id: 'response-one',
+          priceAmount: 125,
+          currency: 'ETB',
+          priceUnit: 'kg',
+          quantityBasis: 'per 1 kg',
+          minimumOrderQuantity: 250,
+          minimumOrderUnit: 'kg',
+          leadTimeDays: 14,
+          validUntil: '2027-01-15',
+          includedCosts: 'Transport included',
+          taxTreatment: 'VAT excluded',
+          conditions: 'Subject to inspection',
+          notes: 'PRIVATE RESPONSE NOTE',
+          lastCorrectionNote: 'PRIVATE CORRECTION NOTE',
+          revisionHistory: [{ responseSummary: 'PRIVATE OLD VERSION' }],
+        }],
+      },
+    },
+    {
+      fingerprint: 'supplier-two',
+      profile: { displayName: 'Other Supplier' },
+      privateReview: { supplierResponses: [{ id: 'response-two', priceAmount: 999, currency: 'ETB' }] },
+    },
+  ],
+};
+const confirmationMessage = buildConfirmation(confirmationDraft, 'supplier-one', 'response-one');
+assert.equal(confirmationMessage.supplierName, 'Supplier One');
+assert.match(confirmationMessage.subject, /Washed coffee/);
+assert.match(confirmationMessage.body, /200 kg/);
+assert.match(confirmationMessage.body, /125 ETB \\/ kg/);
+assert.match(confirmationMessage.body, /250 kg/);
+assert.match(confirmationMessage.body, /14 days/);
+assert.match(confirmationMessage.body, /Transport included/);
+assert.match(confirmationMessage.body, /VAT excluded/);
+assert.match(confirmationMessage.body, /Please confirm which items are accurate, correct any errors/);
+assert.match(confirmationMessage.body, /not an order, accepted offer, Commerce Quote/);
+assert.doesNotMatch(confirmationMessage.body, /PRIVATE BUYER ASSESSMENT|PRIVATE RESPONSE NOTE|PRIVATE CORRECTION NOTE|PRIVATE OLD VERSION|Other Supplier|999/);
+assert.equal(buildConfirmation(confirmationDraft, 'supplier-one', 'missing-response'), null);
+assert.equal(buildConfirmation(confirmationDraft, 'unknown-supplier', 'response-one'), null);
+assert.match(requirements, /prepare-response-confirmation/);
+assert.match(requirements, /download-response-confirmation/);
+assert.match(requirements, /nothing has been sent/);
