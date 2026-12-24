@@ -109,3 +109,24 @@ Review and accept or amend:
 5. Reuse of existing organization-scoped contextual role assignment and revocation.
 
 Until these points are accepted and source-verified, keep Proposal submission design-only. This preserves a narrow, testable path without weakening the independent-seller marketplace model.
+
+
+## 10. Source-audited role delegation and revocation behavior
+
+A follow-up inspection of the current membership implementation confirms:
+
+- Contextual role assignment is exposed through the existing membership-contextual-role command and guarded by `membership:role:manage`.
+- The persistence layer additionally requires the assigning actor to be an active canonical `owner` or `manager`, and the target to be an active membership in the same tenant.
+- The existing assignable-role allowlist includes `marketplace_seller_admin` and `marketplace_seller_staff`; the role assignment is stored in the existing `membership_roles` authority and audited.
+- Contextual roles are loaded from active `membership_roles` rows when the session is resolved. Revocation therefore affects authorization on the next newly resolved request/session, rather than relying on a client-held role claim.
+
+**Delegation consequence:** although a canonical manager without `marketplace_seller_admin` is denied the Proposal command itself, the current membership policy allows that manager to assign `marketplace_seller_admin` to another active member. That assignment indirectly delegates Proposal submission if the proposed permission is added to the role.
+
+This is an explicit policy choice that must be settled before runtime implementation:
+
+- **Option A — manager delegation allowed:** preserve the existing owner/manager contextual-role assignment model. Any active owner or manager may assign/revoke `marketplace_seller_admin`; only members with that effective role (or the existing owner wildcard) can submit Proposals, subject to APPROVED seller participation and all command checks.
+- **Option B — owner-only seller-admin delegation:** add a narrowly scoped restriction within the existing membership-role assignment authority so only an owner may assign/revoke `marketplace_seller_admin`. Do not create a separate role-grant table or bypass the existing membership audit path.
+
+Recommendation: Option A is the lower-change, consistent reuse of the current organization delegation model, provided the organization accepts managers as trusted role administrators. If that trust boundary is too broad, choose Option B explicitly before enabling Proposal submission.
+
+The source also resolves active contextual-role assignments from the database when a session is resolved, so revocation is reflected on the next request that resolves the session. A Proposal command must still perform its authorization and participation checks server-side at command time; it must not trust a previously rendered UI permission.
