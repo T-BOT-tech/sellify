@@ -481,7 +481,7 @@ const messageContext = {
 };
 vm.runInNewContext(
   requirements.slice(messageStart, messageEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.buildSupplierSpecificMessageDraft = buildSupplierSpecificMessageDraft;',
+    '\nglobalThis.buildSupplierSpecificMessageDraft = buildSupplierSpecificMessageDraft;',
   messageContext,
 );
 const buildMessage = messageContext.buildSupplierSpecificMessageDraft;
@@ -527,7 +527,7 @@ const messagePreviewContext = {
 };
 vm.runInNewContext(
   requirements.slice(messagePreviewStart, messagePreviewEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.buildSupplierSpecificMessagePreviewMarkup = buildSupplierSpecificMessagePreviewMarkup;',
+    '\nglobalThis.buildSupplierSpecificMessagePreviewMarkup = buildSupplierSpecificMessagePreviewMarkup;',
   messagePreviewContext,
 );
 const safeMessagePreview = messagePreviewContext.buildSupplierSpecificMessagePreviewMarkup(messageDraft, 'supplier-one');
