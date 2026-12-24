@@ -263,3 +263,55 @@ Queued submit/invite/proposal actions remain pending until server reconciliation
 7. Which existing notification adapters can be reused without making any one channel mandatory.
 
 These decisions should be resolved from user value, privacy, trust and operational evidence—not from whichever implementation is easiest.
+
+## 16. Follow-up source audit — public route and persistence seams
+
+A second source pass checked the public Marketplace route handlers, unified discovery handler, current-main store source, and Marketplace empty state. This section records implementation facts beyond the initial provider-level audit.
+
+### 16.1 Public discovery can already compose a safe provider subset
+
+Current `backend/server.js` exposes:
+- `GET /api/marketplace/search`, which calls `searchMarketplaceListings()` and returns the listing feed.
+- `GET /api/discovery/products`, a public, read-only Marketplace Product provider route with query inputs for search, category, currency and seller.
+- `GET /api/discovery` and `POST /api/discovery`, which delegate to Unified Discovery.
+
+The unified handler defaults to all providers, including `supplier-network`. When Supplier Network is included, it requires a tenant `chatId`, tenant session and `supplier-network:discovery:discover` authorization. However, the handler accepts an explicit provider subset. If the caller requests only `commerce.marketplace` and `commerce.organization`, the Supplier Network authorization branch is not entered; those public providers can be composed without inventing another discovery API.
+
+**Leverage decision:** use the existing unified endpoint with an explicit public provider allowlist for public buyer discovery. Do not call the default provider set from an anonymous public page. Keep Supplier Network out of that request until its public-safe federation contract is implemented and reviewed.
+
+Example public read contract:
+
+```http
+GET /api/discovery?providers=commerce.marketplace,commerce.organization&search=coffee&limit=30
+```
+
+The exact accepted filter vocabulary remains the existing Discovery market-context contract; this example is an integration shape, not a new API implementation.
+
+### 16.2 Supplier Network is not made public by removing one guard
+
+The current Supplier Network provider calls `discoverSupplierNetwork(chatId, input, actor)`. The HTTP route also requires a tenant session and authorization. Phase 18.10 handoff and trust/qualification visibility regression establish that discoverability and evidence visibility are deliberately governed:
+- supplier participation/discoverability controls network eligibility;
+- public/network/relationship visibility are distinct;
+- PRIVATE and CONFIDENTIAL qualification evidence must not be promoted;
+- later source-visibility tightening must also hide previously projected evidence;
+- a non-discoverable supplier is relationship-scoped, not globally discoverable.
+
+Therefore, a public Marketplace adapter must be a narrow server-side projection with an explicit supplier-approved field allowlist and source-visibility rechecks. It must not reuse a buyer tenant's `chatId`, impersonate a tenant actor, or return the full Supplier Network discovery row.
+
+### 16.3 Main does not yet contain a durable Marketplace Requirement authority
+
+The inspected current-main `backend/lib/store-sqlite.js` has no Marketplace Requirement, Marketplace RFQ, or buyer-principal persistence contract. The public Marketplace checkout still accepts buyer contact / buyer reference inputs for its existing order flow; that is not a durable buyer-owned requirement lifecycle and must not be treated as buyer identity or requirement ownership.
+
+The current public Marketplace empty-search branch in `app/src/marketplace/listings.js` only renders a no-results message and search tips. There is no buyer requirement CTA or requirement composer in the current public Marketplace UI.
+
+The buyer-principal implementation exists as separate unmerged work (PR #441 at the time of this audit), not as current-main capability. This Marketplace work does not change or extend authentication. Durable requirement submission must depend on an already-approved buyer ownership authority; until then, the safe first increment is an explicitly local, unsent draft.
+
+### 16.4 Minimal implementation order
+
+1. **Public discovery improvement:** route public Marketplace search and no-result recovery through Unified Discovery with an explicit `commerce.marketplace,commerce.organization` provider allowlist. Preserve the existing listing search/checkout contracts and do not expose Supplier Network.
+2. **Local draft-first buyer UX:** add a progressive requirement composer from the empty state and relevant discovery surfaces. Persist only as a local provisional draft using the existing browser storage abstraction. Label it clearly as “saved on this device — not sent”; provide edit, resume and delete. Do not claim that suppliers were contacted or that a requirement is open.
+3. **Durable Requirement API:** only after a valid buyer-ownership authority is available, add Marketplace-owned persistence and commands with server-derived ownership, visibility enforcement, idempotency, expected version and audit. This step must not introduce an auth provider.
+4. **Supplier federation:** separately add the narrow public-safe Supplier Network projection and adversarial privacy tests. This is not a prerequisite for local draft capture or public product discovery.
+5. **Invitations, proposals and Commerce handoff:** proceed only after the requirement persistence and supplier visibility contracts pass their isolated regressions.
+
+This sequence gives the public Marketplace an immediate “search → discover → describe what is missing” path while avoiding premature public supplier data exposure, anonymous server-side ownership ambiguity, and duplicate sourcing authority.
