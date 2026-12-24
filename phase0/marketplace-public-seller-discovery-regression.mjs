@@ -77,7 +77,9 @@ assert.match(listings, /setTimeout\(\(\) => \{\s*void fetchMarketplaceSellerDisc
 assert.match(listings, /candidate\?\.entityType === 'seller_organization'/);
 assert.match(listings, /escapeHtml\(name\)/);
 assert.match(listings, /escapeAttr\(name\)/);
-assert.match(listings, /data-marketplace-seller-search/);
+assert.match(listings, /<article class=\"market-seller-discovery-card\">/);
+assert.doesNotMatch(listings, /data-marketplace-seller-search/,
+  'seller cards must not claim a click-through listing route that is not part of the current contract');
 assert.match(styles, /\.market-seller-discovery-card/);
 
 console.log('Marketplace public seller discovery regression: PASS');
