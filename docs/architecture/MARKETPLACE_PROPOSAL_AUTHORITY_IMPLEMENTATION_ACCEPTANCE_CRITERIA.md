@@ -1,0 +1,199 @@
+# Marketplace Proposal Authority — Implementation Acceptance Criteria
+
+Status: proposed implementation gate; not approved runtime policy
+Related architecture:
+- `MARKETPLACE_PROPOSAL_AUTHORITY_ENFORCEMENT_DESIGN.md`
+- `MARKETPLACE_SUPPLIER_PROPOSAL_SUBMISSION_AUTHORIZATION_DECISION.md`
+- `MARKETPLACE_REQUIREMENT_INVITATION_PROPOSAL_LIFECYCLE_CONTRACT.md`
+- Issue #463 — Connect requirement-first sourcing to public Marketplace buyer journey
+
+Audit baseline: `main` source inspected 2026-12-24
+Scope: connected-seller, supplier-authored Marketplace Proposal submission only.
+
+## 1. Purpose and status
+
+This document converts the source-audited design into testable acceptance criteria. It does not approve the recommended policy and does not authorize implementation.
+
+No authentication/OIDC/provider, identity-linking, buyer identity recovery, runtime authorization, schema, production, or deployment change is included.
+
+## 2. Verified current-source facts
+
+1. `backend/lib/store-sqlite.js` includes `marketplace_seller_admin` and `marketplace_seller_staff` in `CONTEXTUAL_ROLE_IDS`.
+2. `assignMembershipContextualRole(...)` accepts an active actor whose canonical membership role is `owner` or `manager`. It persists/reactivates the role in `membership_roles` and records `membership.contextual_role.assigned`.
+3. `revokeMembershipContextualRole(...)` independently accepts an active actor whose canonical membership role is `owner` or `manager`. It revokes the active `membership_roles` row and records `membership.contextual_role.revoked`.
+4. The ordinary `changeMembershipRole(...)` manager restrictions do not govern either contextual-role command.
+5. `backend/lib/authorization.js` currently grants `marketplace_seller_admin` and `marketplace_seller_staff` Marketplace order view/update permissions only. It does not currently grant `marketplace_proposals:submit`.
+6. `authenticateSessionToken(...)` joins the current membership and queries active `membership_roles` rows while authenticating the token. Role revocation is reflected on the next authenticated request; it does not retroactively mutate an already-running request context.
+7. The HTTP handlers for contextual-role assignment and revocation in `backend/server.js` both require the existing `membership:role:manage` authorization, then delegate to the corresponding store command. This is a general membership-management gate, not a seller-admin-specific owner-only restriction. The proposed seller-admin owner-only rule must also be enforced in the store command so alternate/internal callers cannot bypass it.
+8. `backend/server.js` resolves a tenant-scoped session in `requireSession`; this is not a tenantless/public connected-seller command path.
+
+**Existing implementation leverage:** the same store file already uses explicit `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK` blocks around state mutation plus audit in other domains, including Pack lifecycle, Telegram storefront configuration, and Supplier Network records. The contextual-role commands can follow this established local pattern; no new transaction framework is required.
+
+These facts are source observations, not policy approvals.
+
+## 3. Policy decisions that must be explicitly approved
+
+Implementation is blocked until the project owner explicitly approves or replaces each proposed default:
+
+| Decision | Proposed default | Required approval |
+| --- | --- | --- |
+| Proposal submit permission | Add purpose-specific `marketplace_proposals:submit` to the existing authorization catalog | Yes |
+| Initial submit grant | Organization-scoped `marketplace_seller_admin` only | Yes |
+| Seller staff | No submit grant initially | Yes |
+| Canonical owner | Preserve existing owner wildcard authority, subject to seller participation and command invariants | Yes |
+| Seller-admin delegation | Only canonical owner may assign/reactivate or revoke organization-scoped `marketplace_seller_admin` | Yes |
+| Manager delegation | Managers cannot grant or revoke seller-admin; unrelated contextual-role administration remains unchanged | Yes |
+| Seller scope | Seller-admin is organization-scoped; reject LOCATION/RESOURCE scope | Yes |
+| Seller participation | Must be APPROVED and not suspended/revoked | Yes |
+
+If the owner/manager delegation rule is not approved, do not implement an implied alternative. Record the selected policy first.
+
+## 4. Store-layer acceptance criteria
+
+### AC-S1 — owner assignment
+
+Given an active canonical owner, an active target membership in the same tenant, and an organization-scoped `marketplace_seller_admin` assignment request:
+
+- the command succeeds;
+- exactly one canonical active assignment exists for that membership, role and scope;
+- an existing revoked row is reactivated rather than duplicated;
+- the existing audit event records actor, target, role and scope.
+
+### AC-S2 — manager assignment denial
+
+Given an active canonical manager who passes the existing general `membership:role:manage` route permission:
+
+- assignment or reactivation of `marketplace_seller_admin` returns a stable 403;
+- no role row is inserted, reactivated or otherwise changed;
+- no success audit event is written.
+
+### AC-S3 — owner revocation
+
+Given an active canonical owner and an active same-tenant target membership:
+
+- revocation succeeds;
+- the canonical assignment becomes revoked;
+- the existing revocation audit event records actor, target, role and scope.
+
+### AC-S4 — manager revocation denial
+
+Given an active canonical manager who passes the existing general `membership:role:manage` route permission:
+
+- revocation of `marketplace_seller_admin` returns a stable 403;
+- the assignment remains active;
+- no success audit event is written.
+
+### AC-S5 — unrelated contextual roles remain unchanged
+
+The proposed guard applies only to `marketplace_seller_admin`. Existing manager assignment/revocation behavior for unrelated contextual roles remains unchanged. The change must not silently restrict or expand other roles, including `marketplace_seller_staff`.
+
+### AC-S6 — tenant and target integrity
+
+Cross-tenant targets, missing targets, inactive targets and invalid scopes remain denied under existing validation. No caller may bypass the store-layer rule by invoking a different route or internal command.
+
+### AC-S7 — organization scope only
+
+Under the proposed default, `marketplace_seller_admin` must use `scope_type = ORGANIZATION` and null scope ID. LOCATION or RESOURCE assignment attempts are rejected. Do not change scope semantics for other contextual roles.
+
+### AC-S8 — atomic audit
+
+Implementation must introduce or reuse an explicit SQLite transaction around the role mutation and its audit insert. The current source does not provide this guarantee. If the audit insert fails, the role mutation must roll back; if the role mutation fails, no success audit may remain. Tests must inject or simulate audit failure and verify the persisted role row and audit ledger both remain unchanged. Do not claim this is already atomic.
+
+## 5. Authorization acceptance criteria
+
+### AC-A1 — purpose-specific permission
+
+Add `marketplace_proposals:submit` only to the existing central authorization catalog and approved role mapping. Do not reuse `marketplace_listings:manage`, `marketplace_orders:update`, Supplier Network permissions or generic tenant management.
+
+### AC-A2 — contextual role scope
+
+The permission is effective only when the active session's contextual role is `marketplace_seller_admin` at ORGANIZATION scope for the authenticated seller organization.
+
+### AC-A3 — owner wildcard is not a lifecycle bypass
+
+If canonical owners retain wildcard authorization, they must still pass every seller participation, Requirement, Invitation, version, idempotency and tenant-isolation invariant. Authorization alone must never create a Proposal for an unapproved or unrelated seller.
+
+### AC-A4 — staff denied by default
+
+`marketplace_seller_staff` cannot submit Proposals unless a later explicit policy decision and separate grant are approved.
+
+### AC-A5 — no UI-only enforcement
+
+Hiding or disabling the submit control is supplementary UX. The server command must independently deny unauthorized writes.
+
+## 6. Proposal command acceptance criteria
+
+A future connected-seller submit command must verify, at the authoritative command boundary:
+
+1. The bearer session is valid and bound to the exact tenant in the route.
+2. The actor's active membership belongs to that tenant.
+3. The actor has the approved Proposal-specific permission under current contextual-role state.
+4. The seller participation belongs to the tenant's canonical organization and is APPROVED, active, and not suspended or revoked.
+5. The Requirement is in a state that permits supplier responses.
+6. The Invitation belongs to the Requirement and is addressed to the submitting seller participation.
+7. The Invitation is still eligible and has not been withdrawn, expired or closed.
+8. The submitted Requirement revision is current or explicitly accepted under the amendment/reconfirmation policy.
+9. The expected aggregate version matches; stale writes return a conflict without mutation.
+10. The idempotency key is present, bounded, scoped to seller/command, and replay-safe.
+11. A new immutable Proposal version is created; submitted versions are never edited in place.
+12. The command records append-only audit evidence atomically with the Proposal version.
+13. A buyer, another supplier, a public profile viewer or a local-draft owner cannot submit on behalf of this seller.
+14. No Proposal submission implicitly creates a Commerce Quote, Procurement Award/PO, seller Order, Payment, Inventory movement/reservation, Booking, Fulfillment or Logistics commitment.
+
+## 7. Revocation and current-request behavior
+
+- Revoking seller-admin must remove the role from the next request authenticated by `authenticateSessionToken`.
+- A stale browser session display or cached client permission cannot authorize a command.
+- The Proposal command must use the authenticated request's current server-resolved authority and must not trust client-supplied roles.
+- A request already executing with an authenticated context is not retroactively rewritten. Define and test the command's transaction/authorization ordering so a concurrent revocation cannot produce an unintended authorization race.
+- Do not add a parallel session-revocation service or identity provider mechanism.
+
+## 8. Required regression matrix
+
+| Test | Expected result |
+| --- | --- |
+| Owner assigns seller-admin to active same-tenant member | Allowed; one active row; audit |
+| Owner reactivates revoked seller-admin | Allowed; one canonical row; audit |
+| Manager passes generic route permission but assigns seller-admin | Store returns 403; no mutation or success audit |
+| Manager reactivates revoked seller-admin | 403; no mutation or success audit |
+| Owner revokes seller-admin | Revoked; audit |
+| Manager passes generic route permission but revokes seller-admin | Store returns 403; assignment remains active |
+| Manager assigns/revokes an unrelated role currently permitted | Existing behavior unchanged |
+| Seller-admin LOCATION/RESOURCE scope | Rejected |
+| Cross-tenant or inactive target | Denied |
+| Seller staff submits Proposal | 403 |
+| Manager without seller-admin submits Proposal | 403 |
+| Owner submits for unapproved seller participation | Denied |
+| Approved seller submits against another seller's Invitation | Denied |
+| Buyer attempts seller Proposal command | Denied |
+| Stale Requirement revision | Conflict/reconfirmation path; no silent acceptance |
+| Stale expected aggregate version | Conflict; no mutation |
+| Same idempotency key and same payload | Original result replayed |
+| Same idempotency key and conflicting payload | Conflict; no second version |
+| Role revoked, then next request submits | 403 |
+| UI still shows stale submit control after revocation | Server returns 403 |
+| Audit persistence fails | Proposal/role mutation rolls back atomically |
+| Proposal submitted successfully | No Quote/Order/Procurement/Payment/Inventory/Booking/Fulfillment/Logistics side effects |
+
+## 9. Implementation sequence and stop gates
+
+1. Obtain explicit approval for every policy decision in Section 3.
+2. Implement and test the targeted contextual-role assignment/revocation guard.
+3. Add the purpose-specific permission to the existing central authorization authority.
+4. Add store-level and HTTP-level regression tests.
+5. Implement Requirement/Invitation/Proposal persistence only after lifecycle policy closure and ownership authority are verified.
+6. Implement Proposal → Commerce Quote handoff as a separate explicit step through the existing seller-side Quote command.
+
+Stop if the existing command transaction cannot guarantee tenant isolation, current authorization, idempotency and audit atomicity. Do not compensate by creating a parallel authority.
+
+## 10. Explicit non-goals
+
+- Authentication/OIDC/provider changes, identity linking or buyer recovery.
+- Public/tenantless connected-seller Proposal submission.
+- Reusing Listing permissions for Proposal submission.
+- Forcing independent sellers into Workspace or fabricating tenant, user, customer or Catalog records.
+- Treating buyer-entered local response notes as supplier-authored Proposals.
+- Automatic Quote creation or acceptance.
+- Procurement Award/PO, Payment, Inventory, Booking, Fulfillment or Logistics side effects.
+- AI/agent runtime.
+- Production migrations, deployment, merge or production behavior changes.
