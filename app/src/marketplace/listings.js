@@ -60,12 +60,11 @@ function renderMarketplaceSellerDiscovery() {
           const name = organization.name || 'Marketplace seller';
           const count = Number(candidate.marketplacePresence?.listingCount || 0);
           return `
-            <button type="button" class="market-seller-discovery-card"
-              data-marketplace-seller-search="${escapeAttr(name)}">
+            <article class="market-seller-discovery-card">
               <strong>${escapeHtml(name)}</strong>
               <span>${count} listed catalog item${count === 1 ? '' : 's'}</span>
               <small>${escapeHtml([organization.country, organization.currency].filter(Boolean).join(' · '))}</small>
-            </button>
+            </article>
           `;
         }).join('')}
       </div>
@@ -95,24 +94,6 @@ export async function fetchMarketplaceSellerDiscovery(search = marketSearchQuery
     marketplaceSellerCandidates = [];
     renderMarketplace();
   }
-}
-
-function bindMarketplaceSellerDiscovery(container) {
-  if (container.dataset.marketSellerDiscoveryBound === 'true') return;
-  container.dataset.marketSellerDiscoveryBound = 'true';
-  container.addEventListener('click', event => {
-    const button = event.target.closest('[data-marketplace-seller-search]');
-    if (!button || !container.contains(button)) return;
-    const sellerName = button.dataset.marketplaceSellerSearch || '';
-    const input = document.getElementById('marketSearchInput');
-    if (input) input.value = sellerName;
-    marketSearchQuery = sellerName.toLowerCase();
-    const clearButton = document.getElementById('clearMarketSearchBtn');
-    if (clearButton) clearButton.style.display = 'block';
-    renderMarketplace();
-    clearTimeout(marketplaceSellerDiscoveryTimer);
-    void fetchMarketplaceSellerDiscovery(sellerName);
-  });
 }
 
 
@@ -225,7 +206,6 @@ export function renderMarketplace() {
         <svg class="icon"><use href="#i-search"/></svg> No items found matching "${escapeHtml(marketSearchQuery || marketActiveCategory)}"<br>
         <small style="opacity:0.7;">Try another search or describe what you need below.</small>
       </div>` + renderMarketplaceSellerDiscovery() + renderMarketplaceRequirementRecovery(marketSearchQuery, true);
-    bindMarketplaceSellerDiscovery(container);
     bindMarketplaceRequirementRecovery(container, renderMarketplace);
     return;
   }
@@ -298,7 +278,6 @@ export function renderMarketplace() {
     `;
   }).join('') + renderMarketplaceSellerDiscovery() + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
 
-  bindMarketplaceSellerDiscovery(container);
   bindMarketplaceRequirementRecovery(container, renderMarketplace);
   updateMultiCartBar();
 }
