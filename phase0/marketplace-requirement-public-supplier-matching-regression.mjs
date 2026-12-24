@@ -81,7 +81,7 @@ const [requirements, listings, styles, server] = await Promise.all([
 assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
-assert.match(requirements, /Matching uses the requirement description/);
+assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /not a quote, availability check or supply commitment/i);
 const fitStart = requirements.indexOf('export function parseRequirementQuantity');
 const fitEnd = requirements.indexOf('\nfunction supplierDiscoveryMarkup', fitStart);
