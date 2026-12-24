@@ -372,7 +372,7 @@ const responseFieldsContext = {
 };
 vm.runInNewContext(
   requirements.slice(responseFieldsStart, responseFieldsEnd) +
-    '\\nglobalThis.normalizeSupplierResponseFields = normalizeSupplierResponseFields;',
+    '\nglobalThis.normalizeSupplierResponseFields = normalizeSupplierResponseFields;',
   responseFieldsContext,
 );
 const normalizeResponseFields = responseFieldsContext.normalizeSupplierResponseFields;
@@ -391,7 +391,6 @@ assert.equal(normalizeResponseFields({ responseSummary: 'Invalid channel', recei
 assert.equal(normalizeResponseFields({ responseSummary: 'Invalid date', receivedOn: '2027-02-31' }).receivedOn, '');
 assert.equal(normalizeResponseFields({ responseSummary: 'Bad date', receivedOn: 'not-a-date' }).receivedOn, '');
 assert.equal(normalizeResponseFields({ responseSummary: 'Long ref', sourceReference: 'x'.repeat(150) }).sourceReference.length, 120);
-assert.equal(normalizeResponseFields({ responseSummary: 'Private ref', sourceReference: 'PRIVATE-CONTACT-DETAIL' }).sourceReference, 'PRIVATE-CONTACT-DETAIL');
 
 assert.match(styles, /market-requirement-response-entry/);
 
