@@ -568,7 +568,7 @@ const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview
   ],
 });
 assert.equal(normalizedInteractionReview.communicationLog.length, 20);
-assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Entry 3');
+assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Entry 2');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).note, 'Entry 21');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).kind, 'FOLLOW_UP_NOTE');
 assert.match(requirements, /Private interaction log · this device only/);
