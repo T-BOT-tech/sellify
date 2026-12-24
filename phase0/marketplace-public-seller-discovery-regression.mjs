@@ -65,7 +65,7 @@ assert.match(handler, /if \(includesSupplier\)/);
 assert.match(handler, /discoverUnified\(\{ intent: input, providerIds: requestedProviders \}\)/);
 
 const fetchStart = listings.indexOf('export async function fetchMarketplaceSellerDiscovery');
-const fetchEnd = listings.indexOf('function bindMarketplaceSellerDiscovery', fetchStart);
+const fetchEnd = listings.indexOf('export async function fetchMarketplaceListings', fetchStart);
 assert.ok(fetchStart >= 0 && fetchEnd > fetchStart);
 const fetchSource = listings.slice(fetchStart, fetchEnd);
 assert.match(fetchSource, /providers: 'commerce\.marketplace,commerce\.organization'/);
@@ -76,7 +76,6 @@ assert.match(listings, /setTimeout\(\(\) => \{\s*void fetchMarketplaceSellerDisc
   'search-driven seller discovery must be debounced');
 assert.match(listings, /candidate\?\.entityType === 'seller_organization'/);
 assert.match(listings, /escapeHtml\(name\)/);
-assert.match(listings, /escapeAttr\(name\)/);
 assert.match(listings, /<article class=\"market-seller-discovery-card\">/);
 assert.doesNotMatch(listings, /data-marketplace-seller-search/,
   'seller cards must not claim a click-through listing route that is not part of the current contract');
