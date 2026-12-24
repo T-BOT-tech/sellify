@@ -481,7 +481,13 @@ const dossierContext = {
     supplierResponses: value?.supplierResponses || [],
     communicationLog: value?.communicationLog || [],
   }),
-  buildLocalSourcingBrief: buildBrief,
+  buildLocalSourcingBrief: value => [
+    'BUYER-PRIVATE WORKING COPY',
+    ...(value.shortlist || []).flatMap(snapshot => [
+      snapshot.privateReview?.note || '',
+      ...(snapshot.privateReview?.clarificationQuestions || []),
+    ]),
+  ].join('\\n'),
   buildLocalSupplierCommercialComparisonReport: reportContext.buildLocalSupplierCommercialComparisonReport,
 };
 vm.runInNewContext(
