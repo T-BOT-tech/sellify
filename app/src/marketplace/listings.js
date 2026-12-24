@@ -333,6 +333,6 @@ export function renderMarketplace() {
     `;
   }).join('') + renderMarketplaceSellerDiscovery() + renderMarketplacePublicSuppliers() + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
 
-  bindMarketplaceRequirementRecovery(container, renderMarketplace);
+  bindMarketplaceRequirementRecovery(container, renderMarketplace, discoverPublicSuppliersForRequirement);
   updateMultiCartBar();
 }
