@@ -54,6 +54,8 @@ assert.match(listings, /bindMarketplaceRequirementRecovery\(container, renderMar
   'the composer must be wired into the existing Marketplace surface');
 assert.match(requirements, /loadJSONAsync\(STORAGE_KEY, \[\]\)/);
 assert.match(requirements, /saveJSONAsync\(STORAGE_KEY, next\)/);
+assert.match(requirements, /if \(!loaded\)/, 'saving must wait for existing drafts to hydrate');
+assert.match(requirements, /drafts\.length >= MAX_DRAFTS/, 'the draft cap must not silently discard older drafts');
 assert.match(storage, /export async function saveJSONAsync/);
 assert.match(storage, /export async function loadJSONAsync/);
 assert.doesNotMatch(requirements, /\bfetch\s*\(/,
