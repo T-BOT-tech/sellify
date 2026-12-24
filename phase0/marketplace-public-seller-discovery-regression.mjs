@@ -8,10 +8,10 @@ import {
 } from '../backend/lib/store-sqlite.js';
 
 const suffix = Date.now().toString(36);
-const user = await getOrCreateUserByTelegram(\`marketplace_public_discovery_\${suffix}\`, 'Public discovery regression');
+const user = await getOrCreateUserByTelegram('marketplace_public_discovery_' + suffix, 'Public discovery regression');
 const tenant = await createTenantForUser({
   userId: user.id,
-  sellerName: \`Public Seller \${suffix}\`,
+  sellerName: 'Public Seller ' + suffix,
   businessType: 'retail',
   country: 'ET',
   currency: 'ETB',
@@ -19,24 +19,22 @@ const tenant = await createTenantForUser({
 });
 const db = getDatabaseForTests();
 const organizationId = db.prepare('SELECT organization_id FROM tenants WHERE chat_id=?').get(tenant.chatId).organization_id;
-const productId = \`public_discovery_\${suffix}\`;
-db.prepare(\`INSERT INTO catalog_products
-  (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency)
-  VALUES(?,?,?,?,?,?,?,?,?)\`).run(
-    tenant.chatId,
-    productId,
-    JSON.stringify({ id: productId, name: 'Washed Coffee Beans', category: 'Coffee' }),
-    25000,
-    0,
-    1,
-    new Date().toISOString(),
-    0,
-    'ETB',
-  );
+const productId = 'public_discovery_' + suffix;
+db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)').run(
+  tenant.chatId,
+  productId,
+  JSON.stringify({ id: productId, name: 'Washed Coffee Beans', category: 'Coffee' }),
+  25000,
+  0,
+  1,
+  new Date().toISOString(),
+  0,
+  'ETB',
+);
 
 const result = await discoverUnified({
   providerIds: ['commerce.marketplace', 'commerce.organization'],
-  intent: { search: \`Public Seller \${suffix}\`, limit: 20 },
+  intent: { search: 'Public Seller ' + suffix, limit: 20 },
 });
 assert.deepEqual(result.providers.map(provider => provider.providerId), [
   'commerce.marketplace',
