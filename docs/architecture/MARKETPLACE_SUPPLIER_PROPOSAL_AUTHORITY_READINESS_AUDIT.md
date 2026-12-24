@@ -46,7 +46,9 @@ The acceptance evidence is an operator-recorded reference/attestation, not indep
 
 ### 2.3 Marketplace participation is not seller commercial authority
 
-The Marketplace implementation work distinguishes seller participation and Listing publication from tenant membership, Supplier Network participation, Catalog identity, availability, and commercial commitment.
+The unmerged PR #451 implementation adds connected-seller participation and Listing draft routes. Those routes require a tenant session and the `marketplace_listings:view/manage` permissions. Its `marketplace_seller_admin` and `marketplace_seller_staff` contextual roles are granted Listing view/manage permissions (alongside existing Marketplace order operations); they do not define a Marketplace Proposal submission permission or seller-response lifecycle.
+
+This is a meaningful connected-seller foundation, but it is not sufficient authority for supplier-authored Proposal submission. Listing management and responding to a buyer Requirement are different capabilities. Do not silently reuse `marketplace_listings:manage` for Proposal submission. A separately reviewed, narrowly scoped Proposal command authorization decision is required before implementation. This audit does not add that permission or change authorization code.
 
 A Marketplace seller participation record or a public Supplier Network profile does not, by itself, grant permission to create a tenant-scoped Commerce Quote.
 
@@ -65,7 +67,7 @@ The buyer's manually transcribed supplier response, receipt provenance, evidence
 The following are unmerged proposals and must not be treated as deployed or current-main capabilities:
 
 - PR #441: channel-neutral buyer principal/session work. It is not merged and buyer identity linking/recovery remains out of scope for this work.
-- PR #451: connected seller participation and Catalog-backed Listing draft runtime. It is not merged and does not establish public supplier Proposal submission authority.
+- PR #451: connected seller participation and Catalog-backed Listing draft runtime. Its tenant-session Listing routes and seller contextual roles cover Listing view/manage, not supplier Proposal submission. It is not merged and does not establish public supplier Proposal submission authority.
 - PR #464: Marketplace buyer Requirement and sourcing journey contract.
 - PR #467: public-safe Supplier Network discovery projection.
 - PR #481: supplier Proposal → Commerce Quote handoff contract, stacked on the buyer sourcing work.
@@ -116,7 +118,7 @@ A future external-seller response authority would require its own reviewed actor
 
 1. **Finish and validate local buyer preparation.** Preserve private buyer notes, snapshots, response provenance and evidence-review states as device-local. Do not send them to suppliers.
 2. **Establish the Marketplace seller response command contract.** Define exact actor, participation, Requirement/Invitation, visibility, version, idempotency, concurrency, audit, revocation and abuse invariants before adding persistence.
-3. **Implement connected-seller Proposal submission first only if the existing tenant session and Marketplace seller participation can be checked together server-side.** Reuse the existing session and authorization authorities; do not create a parallel seller identity or permission registry.
+3. **Decide a narrowly scoped connected-seller Proposal submission authorization before implementation.** PR #451's `marketplace_listings:manage` is not Proposal authority. The command must check the existing tenant session, seller participation and a purpose-specific authorization policy together server-side; do not create a parallel seller identity or permission registry, and do not broaden Listing permissions by implication.
 4. **Keep independent sellers on the external inquiry path until an explicit external-seller authority is separately approved.** Do not silently broaden connected-seller authorization to public actors.
 5. **Add buyer-side durable Requirement/Invitation only when a valid buyer ownership authority is available.** Do not bypass the buyer-principal gap or resume identity linking/recovery work under this scope.
 6. **Implement immutable Proposal versions and buyer comparison.** Selection means negotiation intent only; it is not acceptance, award, Quote, or commitment.
