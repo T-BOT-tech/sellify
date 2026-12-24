@@ -67,6 +67,19 @@ try {
     country: 'ET', currency: 'ETB', timezone: 'Africa/Addis_Ababa',
   });
 
+  await store.setProcurementSupplierParticipation(tenant.chatId, {
+    status: 'ACTIVE',
+    discoverable: true,
+  }, { userId: owner.id });
+  await store.upsertSupplierNetworkProfile(tenant.chatId, {
+    displayName: 'Public Supplier HTTP Profile',
+    description: 'Publicly published coffee supplier',
+    businessCategories: ['AGRICULTURE', 'WHOLESALE'],
+    serviceSummary: 'Coffee supply',
+    visibility: 'PUBLIC',
+    status: 'PUBLISHED',
+  }, { userId: owner.id });
+
   const marketplaceProductId = 'public_discovery_' + suffix;
   store.getDatabaseForTests().prepare(
     'INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)'
@@ -81,6 +94,16 @@ try {
     0,
     'ETB',
   );
+
+  await store.upsertSupplierNetworkCatalogListing(tenant.chatId, {
+    productId: marketplaceProductId,
+    description: 'Public coffee supplier listing',
+    unit: 'kg',
+    indicativePriceMinor: 25000,
+    currency: 'ETB',
+    visibility: 'PUBLIC',
+    status: 'ACTIVE',
+  }, { userId: owner.id });
 
   await store.ensureMembership(buyer.id, tenant.chatId, 'buyer');
   await store.ensureMembership(viewer.id, tenant.chatId, 'viewer');
@@ -177,12 +200,11 @@ try {
   assert.equal(unifiedBody.ai, false);
   assert.ok(Array.isArray(unifiedBody.candidates));
 
-  // Public Marketplace discovery is intentionally limited to the two public
-  // commerce providers. It must work without a tenant session and must not
-  // accidentally activate the default Supplier Network provider.
+  // Public Marketplace discovery composes the explicitly public Supplier
+  // Network projection without enabling the tenant-scoped supplier-network
+  // provider. This request intentionally has no tenant session or chatId.
   const publicDiscoveryPath = '/api/discovery?providers='
-    + encodeURIComponent('commerce.marketplace,commerce.organization')
-    + '&search=' + encodeURIComponent('Supplier Discovery HTTP Tenant')
+    + encodeURIComponent('commerce.marketplace,commerce.organization,supplier-network.public')
     + '&limit=20';
   const publicDiscovery = await request(baseUrl, publicDiscoveryPath);
   assert.equal(publicDiscovery.status, 200,
@@ -191,9 +213,10 @@ try {
   assert.deepEqual(publicDiscoveryBody.providers.map(provider => provider.providerId), [
     'commerce.marketplace',
     'commerce.organization',
+    'supplier-network.public',
   ]);
   assert.equal(publicDiscoveryBody.providers.some(provider => provider.providerId === 'supplier-network'), false,
-    'public discovery must never include Supplier Network by default');
+    'public discovery must not invoke tenant-scoped Supplier Network federation');
   assert.ok(publicDiscoveryBody.candidates.some(candidate =>
     candidate.entityType === 'seller_organization'
   ), 'public discovery must expose the discoverable Marketplace organization projection');
@@ -201,6 +224,15 @@ try {
     candidate.entityType === 'marketplace_product'
       && candidate.productReference?.productId === marketplaceProductId
   ), 'public discovery must compose the Marketplace product provider too');
+  const publicSupplierCandidate = publicDiscoveryBody.candidates.find(candidate =>
+    candidate.source === 'supplier-network.public'
+  );
+  assert.ok(publicSupplierCandidate, 'anonymous HTTP discovery must return explicitly public Supplier Network profiles');
+  assert.equal(publicSupplierCandidate.profile.visibility, 'PUBLIC');
+  assert.equal(publicSupplierCandidate.availability.operationalAvailability, 'UNASSESSED');
+  assert.equal(publicSupplierCandidate.availability.commitment, false);
+  assert.deepEqual(publicSupplierCandidate.actions, []);
+  assert.equal(JSON.stringify(publicSupplierCandidate).includes('supplierSku'), false);
 
   console.log('Supplier Network Discovery HTTP Authorization Regression: PASS');
   console.log('Unauthenticated direct and unified discovery: DENIED');
