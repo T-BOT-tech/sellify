@@ -16119,13 +16119,27 @@ export async function assignMembershipContextualRole({
 
     const id = existing?.id || crypto.randomUUID();
     const createdAt = nowIso();
-    db.prepare(`
-      INSERT INTO membership_roles
-        (id, membership_id, role_id, status, scope_type, scope_id, source, created_at, revoked_at)
-      VALUES (?, ?, ?, 'active', ?, ?, 'PACK_ROLE_ASSIGNMENT', ?, NULL)
-      ON CONFLICT(membership_id, role_id, scope_type, scope_id)
-      DO UPDATE SET status = 'active', source = 'PACK_ROLE_ASSIGNMENT', revoked_at = NULL
-    `).run(id, target.id, normalizedRole, normalizedScopeType, normalizedScopeId, createdAt);
+    if (existing) {
+      // SQLite UNIQUE indexes treat NULL scope_id values as distinct. Update
+      // the canonical row directly instead of relying on the composite UPSERT
+      // conflict target for organization-scoped roles.
+      const reactivated = db.prepare(`
+        UPDATE membership_roles
+           SET status = 'active', source = 'PACK_ROLE_ASSIGNMENT', revoked_at = NULL
+         WHERE id = ? AND membership_id = ?
+      `).run(id, target.id);
+      if (Number(reactivated.changes || 0) !== 1) {
+        throw Object.assign(new Error('Contextual role assignment changed during reactivation'), {
+          statusCode: 409, code: 'CONTEXTUAL_ROLE_ASSIGNMENT_CONFLICT',
+        });
+      }
+    } else {
+      db.prepare(`
+        INSERT INTO membership_roles
+          (id, membership_id, role_id, status, scope_type, scope_id, source, created_at, revoked_at)
+        VALUES (?, ?, ?, 'active', ?, ?, 'PACK_ROLE_ASSIGNMENT', ?, NULL)
+      `).run(id, target.id, normalizedRole, normalizedScopeType, normalizedScopeId, createdAt);
+    }
 
     audit(String(chatId), 'membership.contextual_role.assigned', 'membership_role', id, {
       membershipId: target.id, userId: target.user_id, role: normalizedRole,
