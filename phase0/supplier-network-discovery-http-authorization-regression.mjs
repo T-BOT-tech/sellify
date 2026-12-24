@@ -67,6 +67,21 @@ try {
     country: 'ET', currency: 'ETB', timezone: 'Africa/Addis_Ababa',
   });
 
+  const marketplaceProductId = 'public_discovery_' + suffix;
+  store.getDatabaseForTests().prepare(
+    'INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)'
+  ).run(
+    tenant.chatId,
+    marketplaceProductId,
+    JSON.stringify({ id: marketplaceProductId, name: 'Washed Coffee Beans', category: 'Coffee' }),
+    25000,
+    0,
+    1,
+    new Date().toISOString(),
+    0,
+    'ETB',
+  );
+
   await store.ensureMembership(buyer.id, tenant.chatId, 'buyer');
   await store.ensureMembership(viewer.id, tenant.chatId, 'viewer');
 
@@ -161,6 +176,31 @@ try {
   assert.equal(unifiedBody.deterministic, true);
   assert.equal(unifiedBody.ai, false);
   assert.ok(Array.isArray(unifiedBody.candidates));
+
+  // Public Marketplace discovery is intentionally limited to the two public
+  // commerce providers. It must work without a tenant session and must not
+  // accidentally activate the default Supplier Network provider.
+  const publicDiscoveryPath = '/api/discovery?providers='
+    + encodeURIComponent('commerce.marketplace,commerce.organization')
+    + '&search=' + encodeURIComponent('Supplier Discovery HTTP Tenant')
+    + '&limit=20';
+  const publicDiscovery = await request(baseUrl, publicDiscoveryPath);
+  assert.equal(publicDiscovery.status, 200,
+    'public Marketplace + organization discovery must work without authentication');
+  const publicDiscoveryBody = await publicDiscovery.json();
+  assert.deepEqual(publicDiscoveryBody.providers.map(provider => provider.providerId), [
+    'commerce.marketplace',
+    'commerce.organization',
+  ]);
+  assert.equal(publicDiscoveryBody.providers.some(provider => provider.providerId === 'supplier-network'), false,
+    'public discovery must never include Supplier Network by default');
+  assert.ok(publicDiscoveryBody.candidates.some(candidate =>
+    candidate.entityType === 'seller_organization'
+  ), 'public discovery must expose the discoverable Marketplace organization projection');
+  assert.ok(publicDiscoveryBody.candidates.some(candidate =>
+    candidate.entityType === 'marketplace_product'
+      && candidate.productReference?.productId === marketplaceProductId
+  ), 'public discovery must compose the Marketplace product provider too');
 
   console.log('Supplier Network Discovery HTTP Authorization Regression: PASS');
   console.log('Unauthenticated direct and unified discovery: DENIED');
