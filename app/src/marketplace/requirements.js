@@ -96,7 +96,7 @@ export function renderMarketplaceRequirementRecovery(query = '', empty = false) 
       '</div>' +
       '<label>Additional details (optional)<textarea name="details" rows="2" maxlength="1200" placeholder="Quality, specifications, timing or other constraints"></textarea></label>' +
       '<div class="market-requirement-form-actions">' +
-        '<button type="submit" data-requirement-save>Save on this device</button>' +
+        '<button type="submit" data-requirement-save ' + (!loaded ? 'disabled' : '') + '>Save on this device</button>' +
         '<button type="button" data-requirement-action="close">Close</button>' +
       '</div>' +
       '<small class="market-requirement-disclaimer">Private to this browser’s local storage. Not sent to Sellify or any supplier. Not an RFQ, quote or order.</small>' +
@@ -161,6 +161,11 @@ export function bindMarketplaceRequirementRecovery(container, onChange) {
     const form = event.target.closest('[data-requirement-form]');
     if (!form || !container.contains(form)) return;
     event.preventDefault();
+    if (!loaded) {
+      statusMessage = 'Wait until saved drafts finish loading before saving a new draft.';
+      onChange();
+      return;
+    }
     const submit = form.querySelector('[data-requirement-save]');
     if (submit) submit.disabled = true;
     const values = Object.fromEntries(new FormData(form).entries());
@@ -177,9 +182,16 @@ export function bindMarketplaceRequirementRecovery(container, onChange) {
       onChange();
       return;
     }
+    if (!existing && drafts.length >= MAX_DRAFTS) {
+      statusMessage = 'You have reached the 50-draft limit. Delete an old draft before creating another.';
+      if (submit) submit.disabled = false;
+      const status = container.querySelector('.market-requirement-status');
+      if (status) status.textContent = statusMessage;
+      return;
+    }
     const next = existing
       ? drafts.map(item => item.id === existing.id ? draft : item)
-      : [draft, ...drafts].slice(0, MAX_DRAFTS);
+      : [draft, ...drafts];
     const saved = await saveJSONAsync(STORAGE_KEY, next);
     if (!saved) {
       statusMessage = 'Could not save this draft. Check available device storage and try again.';
