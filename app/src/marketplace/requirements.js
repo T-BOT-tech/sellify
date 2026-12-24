@@ -122,11 +122,33 @@ function normalizeSupplierResponseRevision(raw) {
     correctionNote: String(raw?.correctionNote || '').trim().slice(0, 240),
   };
 }
+function normalizeSupplierResponseReview(raw) {
+  const allowed = new Set([
+    'NOT_REVIEWED',
+    'CONFIRMATION_REQUESTED',
+    'BUYER_RECORDED_CONFIRMATION',
+    'CORRECTION_RECORDED',
+    'DISPUTED',
+    'OUTDATED',
+  ]);
+  const status = allowed.has(String(raw?.status || '')) ? String(raw.status) : 'NOT_REVIEWED';
+  return {
+    status,
+    note: String(raw?.note || '').trim().slice(0, 500),
+    recordedAt: String(raw?.recordedAt || '').slice(0, 40),
+    history: (Array.isArray(raw?.history) ? raw.history : []).slice(0, 10).map(item => ({
+      status: allowed.has(String(item?.status || '')) ? String(item.status) : 'NOT_REVIEWED',
+      note: String(item?.note || '').trim().slice(0, 500),
+      recordedAt: String(item?.recordedAt || '').slice(0, 40),
+    })),
+  };
+}
 function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
   return {
     ...normalizeSupplierResponseFields(raw, now),
     updatedAt: String(raw?.updatedAt || '').slice(0, 40),
     lastCorrectionNote: String(raw?.lastCorrectionNote || '').trim().slice(0, 240),
+    verificationReview: normalizeSupplierResponseReview(raw?.verificationReview),
     revisionHistory: (Array.isArray(raw?.revisionHistory) ? raw.revisionHistory : [])
       .slice(0, 10).map(normalizeSupplierResponseRevision).filter(item => item.responseSummary),
   };
@@ -1068,6 +1090,27 @@ function supplierShortlistMarkup(draft) {
                   ' · ' + escapeHtml(revision.responseSummary) +
                   (revision.priceAmount == null ? '' : ' · ' + escapeHtml(String(revision.priceAmount) + ' ' + revision.currency + (revision.priceUnit ? ' / ' + revision.priceUnit : ''))) +
                   (revision.correctionNote ? ' · Correction: ' + escapeHtml(revision.correctionNote) : '') + '</small></li>').join('') + '</ol></details>' : '') +
+              (() => {
+                const review = normalizeSupplierResponseReview(response.verificationReview);
+                const labels = {
+                  NOT_REVIEWED: 'Not reviewed',
+                  CONFIRMATION_REQUESTED: 'Confirmation requested (buyer-recorded)',
+                  BUYER_RECORDED_CONFIRMATION: 'Buyer recorded confirmation',
+                  CORRECTION_RECORDED: 'Correction recorded',
+                  DISPUTED: 'Disputed',
+                  OUTDATED: 'Outdated / recheck required',
+                };
+                return '<section class="market-requirement-response-review" aria-label="Private response evidence review">' +
+                  '<strong>Private evidence follow-up · ' + escapeHtml(labels[review.status]) + '</strong>' +
+                  '<label>Buyer-recorded follow-up status<select data-response-review-field="status" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '">' +
+                    Object.entries(labels).map(([value, label]) => '<option value="' + value + '"' + (review.status === value ? ' selected' : '') + '>' + escapeHtml(label) + '</option>').join('') +
+                  '</select></label>' +
+                  '<label>Private follow-up note (up to 500 characters)<textarea data-response-review-field="note" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '" maxlength="500" rows="2">' + escapeHtml(review.note) + '</textarea></label>' +
+                  '<button type="button" data-requirement-action="save-response-evidence-review" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '">Save evidence review privately</button>' +
+                  (review.history.length ? '<details><summary>Follow-up history (' + review.history.length + ')</summary><ol>' + review.history.map(item => '<li><small>' + escapeHtml(labels[item.status]) + ' · ' + escapeHtml(item.recordedAt || 'time not recorded') + (item.note ? ' · ' + escapeHtml(item.note) : '') + '</small></li>').join('') + '</ol></details>' : '') +
+                  '<small>These are buyer-maintained follow-up states. “Buyer recorded confirmation” means you recorded receiving a confirmation; Sellify has not verified the sender, message, document, authenticity or terms. This status is not a supplier-authored Proposal or Commerce Quote.</small>' +
+                '</section>';
+              })() +
               '<button type="button" data-requirement-action="prepare-response-confirmation" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '">Prepare term-confirmation inquiry</button>' +
               '<button type="button" data-requirement-action="edit-supplier-response" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '"' +
                 (response.revisionHistory?.length >= 10 ? ' disabled' : '') + '>Correct recorded response</button>' +
@@ -1562,6 +1605,66 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       statusMessage = 'Correct the buyer-entered details. The previous version will be preserved locally; nothing is sent.';
       const status = container.querySelector('.market-requirement-status');
       if (status) status.textContent = statusMessage;
+      return;
+    }
+
+    if (action === 'save-response-evidence-review') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const supplierKey = String(button.dataset.supplierKey || '');
+      const responseId = String(button.dataset.responseId || '');
+      const fields = [...container.querySelectorAll('[data-response-review-field]')]
+        .filter(control => control.dataset.supplierKey === supplierKey && control.dataset.responseId === responseId);
+      const values = Object.fromEntries(fields.map(control => [control.dataset.responseReviewField, control.value]));
+      const reviewStatus = normalizeSupplierResponseReview({ status: values.status, note: values.note });
+      if (!draft || !supplierKey || !responseId) return;
+      const recordedAt = new Date().toISOString();
+      let mutationError = '';
+      const shortlist = (draft.shortlist || []).map(entry => {
+        if (entry.fingerprint !== supplierKey) return entry;
+        const privateReview = normalizePrivateSupplierReview(entry.privateReview);
+        const index = privateReview.supplierResponses.findIndex(item => item.id === responseId);
+        if (index < 0) {
+          mutationError = 'The response is no longer available. Reload the requirement and try again.';
+          return entry;
+        }
+        const response = privateReview.supplierResponses[index];
+        const previous = normalizeSupplierResponseReview(response.verificationReview);
+        if (previous.history.length >= 10) {
+          mutationError = 'This response has reached its 10-entry evidence-review history limit. Existing history is preserved.';
+          return entry;
+        }
+        privateReview.supplierResponses[index] = normalizeSupplierResponse({
+          ...response,
+          verificationReview: {
+            status: reviewStatus.status,
+            note: reviewStatus.note,
+            recordedAt,
+            history: [...previous.history, {
+              status: previous.status,
+              note: previous.note,
+              recordedAt: previous.recordedAt,
+            }],
+          },
+        });
+        privateReview.updatedAt = recordedAt;
+        return { ...entry, privateReview };
+      });
+      if (mutationError) {
+        statusMessage = mutationError;
+        onChange();
+        return;
+      }
+      const next = drafts.map(item => item.id === draft.id
+        ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: recordedAt }) : item);
+      const saved = await saveJSONAsync(STORAGE_KEY, next);
+      if (!saved) {
+        statusMessage = 'Could not save the private evidence review on this device.';
+        onChange();
+        return;
+      }
+      drafts = next;
+      statusMessage = 'Buyer-maintained response follow-up saved locally. This does not independently verify supplier identity, message authenticity or commercial terms.';
+      onChange();
       return;
     }
 
