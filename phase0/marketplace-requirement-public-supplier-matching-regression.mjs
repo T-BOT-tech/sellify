@@ -693,7 +693,9 @@ assert.match(requirements, /No recipient or contact details are included/);
 const reviewStart = requirements.indexOf('function normalizePrivateSupplierReview');
 const reviewEnd = requirements.indexOf('function normalizeShortlistEntry', reviewStart);
 assert.ok(reviewStart >= 0 && reviewEnd > reviewStart, 'private supplier review normalization must remain testable');
-const reviewContext = {};
+const reviewContext = {
+  normalizeSupplierResponse: value => ({ ...value, revisionHistory: (Array.isArray(value?.revisionHistory) ? value.revisionHistory : []).slice(0, 10) }),
+};
 vm.runInNewContext(
   requirements.slice(reviewStart, reviewEnd).replace(/^export /gm, '') +
     '\nglobalThis.normalizePrivateSupplierReview = normalizePrivateSupplierReview;',
