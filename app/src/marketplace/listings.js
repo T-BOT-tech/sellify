@@ -134,6 +134,7 @@ export async function fetchMarketplaceListings() {
 
 export function onMarketSearchInput(val) {
   marketSearchQuery = (val || '').trim().toLowerCase();
+  marketplaceSellerDiscoveryRequest += 1; // Invalidate an older in-flight query immediately, before debounce.
   const clearBtn = document.getElementById('clearMarketSearchBtn');
   if (clearBtn) clearBtn.style.display = marketSearchQuery ? 'block' : 'none';
   renderMarketplace();
@@ -147,6 +148,7 @@ export function clearMarketSearch() {
   const input = document.getElementById('marketSearchInput');
   if (input) input.value = '';
   marketSearchQuery = '';
+  marketplaceSellerDiscoveryRequest += 1;
   const clearBtn = document.getElementById('clearMarketSearchBtn');
   if (clearBtn) clearBtn.style.display = 'none';
   renderMarketplace();
