@@ -51,8 +51,8 @@ function renderMarketplaceSellerDiscovery() {
   return `
     <section class="market-seller-discovery" aria-label="Marketplace sellers">
       <div class="market-seller-discovery-heading">
-        <h3>Marketplace sellers</h3>
-        <small>Organizations with published Marketplace listings</small>
+        <h3>Sellers with Marketplace presence</h3>
+        <small>Organizations with catalog items currently listed on Marketplace</small>
       </div>
       <div class="market-seller-discovery-list">
         ${marketplaceSellerCandidates.map(candidate => {
@@ -63,7 +63,7 @@ function renderMarketplaceSellerDiscovery() {
             <button type="button" class="market-seller-discovery-card"
               data-marketplace-seller-search="${escapeAttr(name)}">
               <strong>${escapeHtml(name)}</strong>
-              <span>${count} published listing${count === 1 ? '' : 's'}</span>
+              <span>${count} listed catalog item${count === 1 ? '' : 's'}</span>
               <small>${escapeHtml([organization.country, organization.currency].filter(Boolean).join(' · '))}</small>
             </button>
           `;
@@ -110,6 +110,7 @@ function bindMarketplaceSellerDiscovery(container) {
     const clearButton = document.getElementById('clearMarketSearchBtn');
     if (clearButton) clearButton.style.display = 'block';
     renderMarketplace();
+    clearTimeout(marketplaceSellerDiscoveryTimer);
     void fetchMarketplaceSellerDiscovery(sellerName);
   });
 }
