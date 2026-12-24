@@ -771,6 +771,9 @@ export function buildLocalSupplierCommercialComparisonReport(draft) {
     lines.push('- Conditions: ' + (response.conditions || 'not stated'));
     lines.push('- Private buyer notes: ' + (response.notes || 'none recorded'));
     lines.push('- First recorded in Sellify: ' + (response.recordedAt || 'time not recorded'));
+    lines.push('- Receipt channel (buyer-entered): ' + (response.receivedVia || 'not recorded'));
+    lines.push('- Receipt date (buyer-entered): ' + (response.receivedOn || 'not recorded'));
+    lines.push('- Private source reference: ' + (response.sourceReference || 'not recorded'));
     if (response.revisionHistory?.length) {
       lines.push('- Preserved correction history:');
       response.revisionHistory.forEach(revision => lines.push('  - ' + (revision.supersededAt || 'time not recorded') + ' — ' + revision.responseSummary +
