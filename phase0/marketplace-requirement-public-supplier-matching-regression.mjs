@@ -892,6 +892,9 @@ const confirmationDraft = {
           taxTreatment: 'VAT excluded',
           conditions: 'Subject to inspection',
           notes: 'PRIVATE RESPONSE NOTE',
+          receivedVia: 'WRITTEN_MESSAGE',
+          receivedOn: '2027-01-14',
+          sourceReference: 'PRIVATE SOURCE REF 123',
           lastCorrectionNote: 'PRIVATE CORRECTION NOTE',
           revisionHistory: [{ responseSummary: 'PRIVATE OLD VERSION' }],
         }],
@@ -915,7 +918,7 @@ assert.match(confirmationMessage.body, /Transport included/);
 assert.match(confirmationMessage.body, /VAT excluded/);
 assert.match(confirmationMessage.body, /Please confirm which items are accurate, correct any errors/);
 assert.match(confirmationMessage.body, /not an order, accepted offer, Commerce Quote/);
-assert.doesNotMatch(confirmationMessage.body, /PRIVATE BUYER ASSESSMENT|PRIVATE RESPONSE NOTE|PRIVATE CORRECTION NOTE|PRIVATE OLD VERSION|Other Supplier|999/);
+assert.doesNotMatch(confirmationMessage.body, /PRIVATE BUYER ASSESSMENT|PRIVATE RESPONSE NOTE|PRIVATE SOURCE REF 123|WRITTEN_MESSAGE|2027-01-14|PRIVATE CORRECTION NOTE|PRIVATE OLD VERSION|Other Supplier|999/);
 assert.equal(buildConfirmation(confirmationDraft, 'supplier-one', 'missing-response'), null);
 assert.equal(buildConfirmation(confirmationDraft, 'unknown-supplier', 'response-one'), null);
 assert.match(requirements, /prepare-response-confirmation/);
