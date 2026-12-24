@@ -85,7 +85,7 @@ function parseOptionalDecimal(value, { allowZero = false } = {}) {
   if (!Number.isFinite(number) || (allowZero ? number < 0 : number <= 0)) return { valid: false, value: null };
   return { valid: true, value: number };
 }
-function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
+function normalizeSupplierResponseFields(raw, now = new Date().toISOString()) {
   const price = parseOptionalDecimal(raw?.priceAmount);
   const minimum = parseOptionalDecimal(raw?.minimumOrderQuantity);
   const lead = parseOptionalDecimal(raw?.leadTimeDays, { allowZero: true });
@@ -109,6 +109,22 @@ function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
     conditions: String(raw?.conditions || '').trim().slice(0, 600),
     notes: String(raw?.notes || '').trim().slice(0, 600),
     recordedAt: String(raw?.recordedAt || now).slice(0, 40),
+  };
+}
+function normalizeSupplierResponseRevision(raw) {
+  return {
+    ...normalizeSupplierResponseFields(raw),
+    supersededAt: String(raw?.supersededAt || '').slice(0, 40),
+    correctionNote: String(raw?.correctionNote || '').trim().slice(0, 240),
+  };
+}
+function normalizeSupplierResponse(raw, now = new Date().toISOString()) {
+  return {
+    ...normalizeSupplierResponseFields(raw, now),
+    updatedAt: String(raw?.updatedAt || '').slice(0, 40),
+    lastCorrectionNote: String(raw?.lastCorrectionNote || '').trim().slice(0, 240),
+    revisionHistory: (Array.isArray(raw?.revisionHistory) ? raw.revisionHistory : [])
+      .slice(0, 10).map(normalizeSupplierResponseRevision).filter(item => item.responseSummary),
   };
 }
 export function deriveLocalSupplierResponseComparison(draft) {
@@ -715,13 +731,14 @@ function supplierShortlistMarkup(draft) {
           '<small>The log preserves its first 20 records and will not silently discard older entries. Sellify does not verify that a message was sent or a reply received. Timestamps are when the buyer recorded the note, not independently verified event times. These are buyer-entered notes, not supplier-authored messages or verified delivery records.</small>' +
         '</section>' +
 
-        '<section class="market-requirement-response-entry" aria-label="Record supplier response">' +
+        '<section class="market-requirement-response-entry" data-supplier-response-form data-editing-response-id="" aria-label="Record supplier response">' +
           '<strong>Record a supplier response manually</strong>' +
           '<small>Use details you personally received outside Sellify. This is a private buyer-entered summary, not a verified supplier message or Commerce Quote.</small>' +
           ((snapshot.privateReview?.supplierResponses || []).map(response => {
             const comparable = deriveLocalSupplierResponseComparison(draft).entries.find(entry => entry.supplierFingerprint === snapshot.fingerprint && entry.response.id === response.id);
             return '<article><strong>' + escapeHtml(response.responseSummary) + '</strong>' +
-              '<small>Recorded ' + escapeHtml(new Date(response.recordedAt).toLocaleString()) + ' · buyer-entered · not verified</small>' +
+              '<small>First recorded ' + escapeHtml(new Date(response.recordedAt).toLocaleString()) + ' · buyer-entered · not verified' +
+                (response.updatedAt ? ' · corrected ' + escapeHtml(new Date(response.updatedAt).toLocaleString()) : '') + '</small>' +
               (response.priceAmount == null ? '' : '<p>Price: ' + escapeHtml(String(response.priceAmount) + ' ' + response.currency + (response.priceUnit ? ' / ' + response.priceUnit : '') + (response.quantityBasis ? ' · basis: ' + response.quantityBasis : '')) + '</p>') +
               (response.minimumOrderQuantity == null ? '' : '<small>Minimum: ' + escapeHtml(String(response.minimumOrderQuantity) + ' ' + response.minimumOrderUnit) + '</small>') +
               (response.leadTimeDays == null ? '' : '<small>Lead time: ' + escapeHtml(String(response.leadTimeDays) + ' days') + '</small>') +
@@ -737,7 +754,16 @@ function supplierShortlistMarkup(draft) {
                   '<small>Requested quantity check: ' + escapeHtml(termReview.minimumOrderMessage) + '</small>' +
                   (termReview.missingFields.length ? '<small>Not recorded: ' + escapeHtml(termReview.missingFields.join(' · ')) + '</small>' : '<small>All listed term fields have buyer-entered values; this is not independent verification.</small>') +
                 '</div>';
-              })() + '</article>';
+              })() +
+              (response.revisionHistory?.length ? '<details><summary>Correction history (' + response.revisionHistory.length + ')</summary>' +
+                '<small>Earlier buyer-entered versions; timestamps show when corrections were recorded in Sellify.</small>' +
+                '<ol>' + response.revisionHistory.map(revision => '<li><small>' + escapeHtml(revision.supersededAt || revision.recordedAt || 'Time not recorded') +
+                  ' · ' + escapeHtml(revision.responseSummary) +
+                  (revision.priceAmount == null ? '' : ' · ' + escapeHtml(String(revision.priceAmount) + ' ' + revision.currency + (revision.priceUnit ? ' / ' + revision.priceUnit : ''))) +
+                  (revision.correctionNote ? ' · Correction: ' + escapeHtml(revision.correctionNote) : '') + '</small></li>').join('') + '</ol></details>' : '') +
+              '<button type="button" data-requirement-action="edit-supplier-response" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-response-id="' + escapeAttr(response.id) + '"' +
+                (response.revisionHistory?.length >= 10 ? ' disabled' : '') + '>Correct recorded response</button>' +
+              '</article>';
           }).join('') || '<small>No supplier responses recorded.</small>') +
           '<label>Response summary (required, up to 500 characters)<textarea data-supplier-response-field="responseSummary" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="500" rows="2" placeholder="Summarize what the supplier communicated"></textarea></label>' +
           '<div class="market-requirement-response-grid">' +
@@ -754,8 +780,9 @@ function supplierShortlistMarkup(draft) {
           '</div>' +
           '<label>Conditions (up to 600 characters)<textarea data-supplier-response-field="conditions" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="600" rows="2"></textarea></label>' +
           '<label>Private notes (up to 600 characters)<textarea data-supplier-response-field="notes" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="600" rows="2"></textarea></label>' +
+          '<label>Correction note (optional, up to 240 characters)<input data-supplier-response-field="correctionNote" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="240" placeholder="What was corrected? (private)"></label>' +
           '<button type="button" data-requirement-action="record-supplier-response" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Save response privately</button>' +
-          '<small>Up to 10 records per supplier. Records stay on this device. Sellify does not verify the source, sender, delivery, terms or validity.</small>' +
+          '<small>Up to 10 response records and 10 preserved corrections per response. Corrections remain private on this device. Sellify does not verify the source, sender, delivery, terms or validity.</small>' +
         '</section>' +
         '<small>Snapshot saved ' + escapeHtml(new Date(snapshot.savedAt).toLocaleString()) + '</small>' +
         '<button type="button" data-requirement-action="prepare-supplier-message" data-draft-id="' + escapeAttr(supplierDiscoveryState.draftId || '') + '" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '">Prepare supplier-specific message</button>' +
@@ -1148,6 +1175,28 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       return;
     }
 
+    if (action === 'edit-supplier-response') {
+      const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
+      const supplierKey = String(button.dataset.supplierKey || '');
+      const responseId = String(button.dataset.responseId || '');
+      const supplier = draft?.shortlist?.find(item => item.fingerprint === supplierKey);
+      const response = normalizePrivateSupplierReview(supplier?.privateReview).supplierResponses.find(item => item.id === responseId);
+      const section = [...container.querySelectorAll('[data-supplier-response-form]')]
+        .find(item => [...item.querySelectorAll('[data-supplier-response-field]')].some(control => control.dataset.supplierKey === supplierKey));
+      if (!draft || !response || !section) return;
+      for (const control of section.querySelectorAll('[data-supplier-response-field]')) {
+        if (control.dataset.supplierKey !== supplierKey) continue;
+        control.value = response[control.dataset.supplierResponseField] ?? '';
+      }
+      section.dataset.editingResponseId = response.id;
+      const saveButton = section.querySelector('[data-requirement-action="record-supplier-response"]');
+      if (saveButton) saveButton.textContent = 'Save correction';
+      statusMessage = 'Correct the buyer-entered details. The previous version will be preserved locally; nothing is sent.';
+      const status = container.querySelector('.market-requirement-status');
+      if (status) status.textContent = statusMessage;
+      return;
+    }
+
     if (action === 'record-supplier-response') {
       const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
       const supplierKey = String(button.dataset.supplierKey || '');
@@ -1177,19 +1226,52 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       const recordedAt = new Date().toISOString();
-      const response = normalizeSupplierResponse({ ...values, recordedAt });
+      const responseForm = [...container.querySelectorAll('[data-supplier-response-form]')]
+        .find(section => [...section.querySelectorAll('[data-supplier-response-field]')].some(control => control.dataset.supplierKey === supplierKey));
+      const editingResponseId = String(responseForm?.dataset.editingResponseId || '');
+      let mutationError = '';
       const shortlist = (draft.shortlist || []).map(entry => {
         if (entry.fingerprint !== supplierKey) return entry;
         const review = normalizePrivateSupplierReview(entry.privateReview);
-        if (review.supplierResponses.length >= 10) {
-          statusMessage = 'This supplier has reached the 10-response limit. Existing records are preserved.';
-          onChange();
-          return entry;
+        if (editingResponseId) {
+          const index = review.supplierResponses.findIndex(item => item.id === editingResponseId);
+          if (index < 0) {
+            mutationError = 'The response being corrected is no longer available. Reload the draft and try again.';
+            return entry;
+          }
+          const existing = review.supplierResponses[index];
+          if (existing.revisionHistory.length >= 10) {
+            mutationError = 'This response has reached its 10-correction limit. Its existing history is preserved; create a separate response record for further information.';
+            return entry;
+          }
+          const previousVersion = {
+            ...normalizeSupplierResponseFields(existing),
+            supersededAt: recordedAt,
+            correctionNote: String(values.correctionNote || '').trim().slice(0, 240),
+          };
+          review.supplierResponses[index] = normalizeSupplierResponse({
+            ...values,
+            id: existing.id,
+            recordedAt: existing.recordedAt,
+            updatedAt: recordedAt,
+            lastCorrectionNote: String(values.correctionNote || '').trim().slice(0, 240),
+            revisionHistory: [...existing.revisionHistory, previousVersion],
+          });
+        } else {
+          if (review.supplierResponses.length >= 10) {
+            mutationError = 'This supplier has reached the 10-response limit. Existing records are preserved.';
+            return entry;
+          }
+          review.supplierResponses.push(normalizeSupplierResponse({ ...values, recordedAt }));
         }
-        review.supplierResponses.push(response);
         review.updatedAt = recordedAt;
         return { ...entry, privateReview: review };
       });
+      if (mutationError) {
+        statusMessage = mutationError;
+        onChange();
+        return;
+      }
       const next = drafts.map(item => item.id === draft.id ? normalizeRequirementDraft({ ...item, shortlist, updatedAt: recordedAt }) : item);
       const saved = await saveJSONAsync(STORAGE_KEY, next);
       if (!saved) {
@@ -1198,7 +1280,14 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       drafts = next;
-      statusMessage = 'Buyer-entered supplier response saved privately. Sellify has not verified it and no Quote or Order was created.';
+      if (responseForm) {
+        responseForm.dataset.editingResponseId = '';
+        const saveButton = responseForm.querySelector('[data-requirement-action="record-supplier-response"]');
+        if (saveButton) saveButton.textContent = 'Save response privately';
+      }
+      statusMessage = editingResponseId
+        ? 'Correction saved privately. The previous buyer-entered version remains in local correction history; no Quote or Order was created.'
+        : 'Buyer-entered supplier response saved privately. Sellify has not verified it and no Quote or Order was created.';
       onChange();
       return;
     }

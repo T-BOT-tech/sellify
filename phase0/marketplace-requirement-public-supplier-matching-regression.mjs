@@ -310,6 +310,37 @@ assert.equal(normalizedResponse.currency, 'ETB');
 assert.equal(normalizedResponse.source, 'BUYER_RECORDED_EXTERNAL_REPLY');
 assert.equal(normalizedResponse.minimumOrderQuantity, 200);
 assert.equal(normalizedResponse.leadTimeDays, 14);
+const correctedResponse = responseContext.normalizeSupplierResponse({
+  ...normalizedResponse,
+  responseSummary: 'Corrected price after buyer rechecked message',
+  priceAmount: '127.25',
+  updatedAt: '2026-12-24T12:00:00.000Z',
+  revisionHistory: [{
+    ...normalizedResponse,
+    supersededAt: '2026-12-24T12:00:00.000Z',
+    correctionNote: 'Corrected transcription',
+  }],
+});
+assert.equal(correctedResponse.id, normalizedResponse.id, 'correction must retain response identity');
+assert.equal(correctedResponse.priceAmount, 127.25);
+assert.equal(correctedResponse.revisionHistory.length, 1);
+assert.equal(correctedResponse.revisionHistory[0].priceAmount, 125.5, 'previous commercial terms must remain available');
+assert.equal(correctedResponse.revisionHistory[0].correctionNote, 'Corrected transcription');
+assert.equal(correctedResponse.updatedAt, '2026-12-24T12:00:00.000Z');
+const tenRevisions = responseContext.normalizeSupplierResponse({
+  responseSummary: 'Current response',
+  revisionHistory: Array.from({ length: 12 }, (_, index) => ({
+    responseSummary: 'Prior version ' + index,
+    priceAmount: String(100 + index),
+    supersededAt: '2026-12-24T12:00:00.000Z',
+  })),
+});
+assert.equal(tenRevisions.revisionHistory.length, 10, 'normalization must bound correction history');
+assert.equal(tenRevisions.revisionHistory[0].responseSummary, 'Prior version 0', 'bounded history preserves earliest versions');
+assert.match(requirements, /Correct recorded response/);
+assert.match(requirements, /10-correction limit/);
+assert.match(requirements, /previous version will be preserved locally/);
+assert.match(requirements, /Correction history/);
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', priceAmount: '1,2' }).priceAmount, null);
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', minimumOrderQuantity: '0' }).minimumOrderQuantity, null, 'zero minimum quantities must be left unstated rather than treated as a valid MOQ');
 assert.equal(responseContext.normalizeSupplierResponse({ responseSummary: 'x', validUntil: 'not-a-date' }).validUntil, '');
@@ -677,6 +708,19 @@ const normalizedInteractionReview = reviewContext.normalizePrivateSupplierReview
   ],
 });
 assert.equal(normalizedInteractionReview.communicationLog.length, 20);
+const normalizedRevisionReview = reviewContext.normalizePrivateSupplierReview({
+  supplierResponses: [{
+    id: 'revision-check',
+    responseSummary: 'Current terms',
+    revisionHistory: Array.from({ length: 12 }, (_, index) => ({
+      responseSummary: 'Previous ' + index,
+      priceAmount: index + 1,
+      supersededAt: '2026-12-24T10:00:00Z',
+    })),
+  }],
+});
+assert.equal(normalizedRevisionReview.supplierResponses[0].revisionHistory.length, 10);
+assert.equal(normalizedRevisionReview.supplierResponses[0].revisionHistory[0].responseSummary, 'Previous 0');
 assert.equal(normalizedInteractionReview.communicationLog[0].note, 'Sent through verified email');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).note, 'Entry 16');
 assert.equal(normalizedInteractionReview.communicationLog.at(-1).kind, 'FOLLOW_UP_NOTE');
