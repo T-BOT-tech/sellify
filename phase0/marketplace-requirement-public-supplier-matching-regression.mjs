@@ -462,6 +462,101 @@ assert.match(commercialReport, /not a Commerce Quote/);
 assert.match(requirements, /download-commercial-comparison/);
 assert.match(requirements, /Download private commercial comparison/);
 
+const dossierStart = requirements.indexOf('export function buildPrivateSourcingDecisionDossier');
+const dossierEnd = requirements.indexOf('function downloadPrivateSourcingDecisionDossier', dossierStart);
+assert.ok(dossierStart >= 0 && dossierEnd > dossierStart, 'private sourcing dossier builder must be a pure, testable local projection');
+const dossierContext = {
+  normalizeRequirementDraft: value => value,
+  deriveLocalSupplierDecisionWorkspace: value => ({
+    counts: { total: value.shortlist.length, considering: 1, keep: 1, notSuitable: 0, withEvidenceGaps: 1, reviewComplete: 0 },
+    rows: value.shortlist.map((snapshot, index) => ({
+      gaps: index === 0 ? ['Lead time not published'] : ['No public catalog items saved'],
+    })),
+  }),
+  normalizePrivateSupplierReview: value => ({
+    status: value?.status || 'CONSIDERING',
+    note: value?.note || '',
+    clarificationQuestions: value?.clarificationQuestions || [],
+    shareApprovedQuestions: value?.shareApprovedQuestions || [],
+    supplierResponses: value?.supplierResponses || [],
+    communicationLog: value?.communicationLog || [],
+  }),
+  buildLocalSourcingBrief: value => [
+    'BUYER-PRIVATE WORKING COPY',
+    ...(value.shortlist || []).flatMap(snapshot => [
+      snapshot.privateReview?.note || '',
+      ...(snapshot.privateReview?.clarificationQuestions || []),
+    ]),
+  ].join('\\n'),
+  buildLocalSupplierCommercialComparisonReport: reportContext.buildLocalSupplierCommercialComparisonReport,
+};
+vm.runInNewContext(
+  requirements.slice(dossierStart, dossierEnd).replace(/^export /gm, '') +
+    '\nglobalThis.buildPrivateSourcingDecisionDossier = buildPrivateSourcingDecisionDossier;',
+  dossierContext,
+);
+const buildDossier = dossierContext.buildPrivateSourcingDecisionDossier;
+const dossier = buildDossier({
+  id: 'local-requirement-1',
+  need: 'Washed coffee',
+  quantity: '200 kg',
+  location: 'Bishoftu',
+  neededBy: '2027-02-01',
+  details: 'Export grade',
+  updatedAt: '2026-12-24T12:00:00Z',
+  shortlist: [
+    {
+      ...safeSnapshot,
+      fingerprint: 'private-supplier-a',
+      profile: { displayName: 'Supplier A' },
+      savedAt: '2026-12-23T10:00:00Z',
+      privateReview: {
+        status: 'KEEP',
+        note: 'PRIVATE DECISION NOTE',
+        clarificationQuestions: ['PRIVATE UNSHARED QUESTION', 'Can you confirm lead time?'],
+        shareApprovedQuestions: ['Can you confirm lead time?'],
+        supplierResponses: [{
+          id: 'response-a',
+          responseSummary: 'Buyer-recorded terms',
+          priceAmount: 120,
+          currency: 'ETB',
+          priceUnit: 'kg',
+          quantityBasis: 'per 1 kg',
+          includedCosts: 'transport included',
+          taxTreatment: 'VAT excluded',
+          receivedVia: 'WRITTEN_MESSAGE',
+          receivedOn: '2026-12-23',
+          sourceReference: 'PRIVATE SOURCE REF',
+          notes: 'PRIVATE RESPONSE NOTE',
+          revisionHistory: [{ responseSummary: 'Old response', correctionNote: 'PRIVATE CORRECTION' }],
+        }],
+        communicationLog: [{ kind: 'REPLY_RECEIVED', recordedAt: '2026-12-23T11:00:00Z', note: 'PRIVATE INTERACTION NOTE' }],
+      },
+    },
+    {
+      ...safeSnapshot,
+      fingerprint: 'private-supplier-b',
+      profile: { displayName: 'Supplier B' },
+      privateReview: { status: 'CONSIDERING', clarificationQuestions: [], shareApprovedQuestions: [], supplierResponses: [], communicationLog: [] },
+    },
+  ],
+});
+assert.match(dossier, /BUYER-PRIVATE DEVICE-LOCAL RECORD/);
+assert.match(dossier, /Decision overview/);
+assert.match(dossier, /Supplier follow-up register/);
+assert.match(dossier, /PRIVATE DECISION NOTE/);
+assert.match(dossier, /PRIVATE UNSHARED QUESTION/);
+assert.match(dossier, /selected for supplier-safe draft only; not sent/);
+assert.match(dossier, /PRIVATE INTERACTION NOTE/);
+assert.match(dossier, /PRIVATE RESPONSE NOTE/);
+assert.match(dossier, /PRIVATE SOURCE REF/);
+assert.match(dossier, /PRIVATE CORRECTION/);
+assert.match(dossier, /not a supplier-authored Proposal/);
+assert.match(requirements, /download-private-sourcing-dossier/);
+assert.match(requirements, /Download private sourcing decision dossier/);
+assert.match(requirements, /Buyer-private; not supplier-safe/);
+
+
 
 const termsStart = requirements.indexOf('export function evaluateLocalSupplierResponseTerms');
 const termsEnd = requirements.indexOf('function supplierResponseComparisonMarkup', termsStart);
