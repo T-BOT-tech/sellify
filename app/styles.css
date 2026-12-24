@@ -2235,3 +2235,20 @@
   .market-requirement-shortlist-heading { align-items: flex-start; flex-direction: column; }
   .market-requirement-shortlist-grid { grid-template-columns: 1fr; }
 }
+
+
+/* Buyer-only evaluation notes for locally saved public supplier snapshots. */
+.market-requirement-private-review {
+  display: grid; gap: 4px; font-size: 10px; font-weight: 600;
+}
+.market-requirement-private-review select,
+.market-requirement-private-review textarea {
+  width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--surface); color: var(--ink);
+  font: 400 11px var(--sans);
+}
+.market-requirement-private-review textarea { resize: vertical; line-height: 1.4; }
+.market-requirement-private-review select:focus-visible,
+.market-requirement-private-review textarea:focus-visible {
+  outline: 2px solid var(--teal); outline-offset: 2px;
+}
