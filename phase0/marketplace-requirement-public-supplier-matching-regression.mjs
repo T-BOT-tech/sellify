@@ -436,7 +436,7 @@ const previewContext = {
 };
 vm.runInNewContext(
   requirements.slice(previewStart, previewEnd).replace(/^export /gm, '') +
-    '\\nglobalThis.buildSupplierBriefPreviewMarkup = buildSupplierBriefPreviewMarkup;',
+    '\nglobalThis.buildSupplierBriefPreviewMarkup = buildSupplierBriefPreviewMarkup;',
   previewContext,
 );
 const previewMarkup = previewContext.buildSupplierBriefPreviewMarkup({
