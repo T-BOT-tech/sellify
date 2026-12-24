@@ -473,6 +473,12 @@ const dossierContext = {
       gaps: index === 0 ? ['Lead time not published'] : ['No public catalog items saved'],
     })),
   }),
+  normalizeSupplierResponseReview: value => ({
+    status: value?.status || 'NOT_REVIEWED',
+    note: value?.note || '',
+    recordedAt: value?.recordedAt || '',
+    history: Array.isArray(value?.history) ? value.history : [],
+  }),
   normalizePrivateSupplierReview: value => ({
     status: value?.status || 'CONSIDERING',
     note: value?.note || '',
