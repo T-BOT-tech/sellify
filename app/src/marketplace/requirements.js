@@ -119,6 +119,26 @@ export function normalizeRequirementDraft(raw, now = new Date().toISOString()) {
 
 
 
+// Deterministic prompts derived only from absent fields in the saved public
+// snapshot and the buyer's own requirement. These are suggestions, not facts.
+export function deriveClarificationQuestionSuggestions(draft, snapshot) {
+  const questions = [];
+  const catalog = Array.isArray(snapshot?.catalog) ? snapshot.catalog : [];
+  if (!catalog.length) questions.push('Could you share the product or service items you currently offer that may match this requirement?');
+  if (catalog.some(item => !item?.unit)) questions.push('What unit of measure do you use for the relevant item?');
+  if (catalog.some(item => item?.minimumOrderQuantity == null)) questions.push('What is the current minimum order quantity for the relevant item?');
+  if (catalog.some(item => item?.leadTimeDays == null)) questions.push('What is the typical lead time from confirmed order to readiness for delivery?');
+  if (!(Array.isArray(snapshot?.serviceAreas) && snapshot.serviceAreas.length)) questions.push('Which delivery or service areas can you currently support?');
+  if (!(Array.isArray(snapshot?.capabilities) && snapshot.capabilities.length)) questions.push('Could you describe the relevant capabilities and the scope of services you currently provide?');
+  if (!(Array.isArray(snapshot?.profile?.businessCategories) && snapshot.profile.businessCategories.length)) questions.push('Which business categories best describe your current offerings?');
+  if (String(draft?.quantity || '').trim()) questions.push('Can you confirm whether you can accommodate the requested quantity and unit: ' + String(draft.quantity).trim().slice(0, 80) + '?');
+  if (String(draft?.location || '').trim()) questions.push('Can you confirm whether delivery or service is available in ' + String(draft.location).trim().slice(0, 120) + '?');
+  const existing = new Set(normalizePrivateSupplierReview(snapshot?.privateReview).clarificationQuestions);
+  return [...new Set(questions)].filter(question => !existing.has(question)).slice(0, 8);
+}
+
+
+
 // Derive a local decision view from saved public evidence and buyer-private
 // review fields. Missing fields remain explicit gaps, never inferred facts.
 export function deriveLocalSupplierDecisionWorkspace(draft) {
@@ -393,6 +413,12 @@ function supplierShortlistMarkup(draft) {
         '</label>' +
         '<div class="market-requirement-clarifications">' +
           '<strong>Private clarification questions (unsent)</strong>' +
+          (deriveClarificationQuestionSuggestions(draft, snapshot).length
+            ? '<div class="market-requirement-clarification-suggestions"><small>Suggested from information not present in this saved snapshot</small>' +
+              deriveClarificationQuestionSuggestions(draft, snapshot).map((question, index) =>
+                '<button type="button" data-requirement-action="add-suggested-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-suggestion-index="' + index + '">+ ' + escapeHtml(question) + '</button>'
+              ).join('') + '</div>'
+            : '') +
           '<ul>' + (snapshot.privateReview?.clarificationQuestions || []).map((question, index) =>
             '<li><span>' + escapeHtml(question) + '</span><button type="button" data-requirement-action="remove-clarification-question" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" data-question-index="' + index + '" aria-label="Remove clarification question">Remove</button></li>'
           ).join('') + '</ul>' +
@@ -638,17 +664,24 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
       onChange();
       return;
     }
-    if (action === 'add-clarification-question' || action === 'remove-clarification-question') {
+    if (action === 'add-clarification-question' || action === 'add-suggested-clarification-question' || action === 'remove-clarification-question') {
       const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
       const supplierKey = String(button.dataset.supplierKey || '');
       if (!draft || !supplierKey) return;
       const shortlist = (draft.shortlist || []).map(entry => {
         if (entry.fingerprint !== supplierKey) return entry;
         const review = normalizePrivateSupplierReview(entry.privateReview);
-        if (action === 'add-clarification-question') {
-          const input = [...container.querySelectorAll('[data-supplier-question-input]')]
-            .find(control => control.dataset.supplierKey === supplierKey);
-          const question = String(input?.value || '').trim().slice(0, 240);
+        if (action === 'add-clarification-question' || action === 'add-suggested-clarification-question') {
+          let question = '';
+          if (action === 'add-suggested-clarification-question') {
+            const suggestions = deriveClarificationQuestionSuggestions(draft, entry);
+            const suggestionIndex = Number(button.dataset.suggestionIndex);
+            question = Number.isInteger(suggestionIndex) ? String(suggestions[suggestionIndex] || '') : '';
+          } else {
+            const input = [...container.querySelectorAll('[data-supplier-question-input]')]
+              .find(control => control.dataset.supplierKey === supplierKey);
+            question = String(input?.value || '').trim().slice(0, 240);
+          }
           if (!question) return entry;
           if (review.clarificationQuestions.length >= 8) {
             statusMessage = 'You can save up to eight private clarification questions per supplier.';
@@ -672,9 +705,9 @@ export function bindMarketplaceRequirementRecovery(container, onChange, onDiscov
         return;
       }
       drafts = next;
-      statusMessage = action === 'add-clarification-question'
-        ? 'Clarification question saved privately. It has not been sent to the supplier.'
-        : 'Private clarification question removed.';
+      statusMessage = action === 'remove-clarification-question'
+        ? 'Private clarification question removed.'
+        : 'Clarification question saved privately. It has not been sent to the supplier.';
       onChange();
       return;
     }
