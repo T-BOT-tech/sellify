@@ -661,6 +661,31 @@ export function buildLocalSupplierCommercialComparisonReport(draft) {
     lines.push('  - Comparison gaps: ' + (missing.length ? missing.join(', ') : 'No matching second response with the same complete basis'));
     lines.push('  - Correction versions preserved: ' + (response.revisionHistory?.length || 0));
   });
+  lines.push('', '## All recorded response terms and correction history', '');
+  comparison.entries.forEach(entry => {
+    const response = entry.response;
+    lines.push('### ' + entry.supplierName + ' — ' + response.responseSummary);
+    lines.push('');
+    lines.push('- Price: ' + (response.priceAmount == null ? 'not stated' : response.priceAmount + ' ' + (response.currency || 'currency unknown') + (response.priceUnit ? ' / ' + response.priceUnit : '')));
+    lines.push('- Quantity basis: ' + (response.quantityBasis || 'not stated'));
+    lines.push('- Minimum order: ' + (response.minimumOrderQuantity == null ? 'not stated' : response.minimumOrderQuantity + ' ' + (response.minimumOrderUnit || 'unit not stated')));
+    lines.push('- Lead time: ' + (response.leadTimeDays == null ? 'not stated' : response.leadTimeDays + ' days'));
+    lines.push('- Validity date: ' + (response.validUntil || 'not stated'));
+    lines.push('- Included costs: ' + (response.includedCosts || 'not stated'));
+    lines.push('- Tax treatment: ' + (response.taxTreatment || 'not stated'));
+    lines.push('- Conditions: ' + (response.conditions || 'not stated'));
+    lines.push('- Private buyer notes: ' + (response.notes || 'none recorded'));
+    lines.push('- First recorded in Sellify: ' + (response.recordedAt || 'time not recorded'));
+    if (response.revisionHistory?.length) {
+      lines.push('- Preserved correction history:');
+      response.revisionHistory.forEach(revision => lines.push('  - ' + (revision.supersededAt || 'time not recorded') + ' — ' + revision.responseSummary +
+        (revision.priceAmount == null ? '' : ' — ' + revision.priceAmount + ' ' + (revision.currency || '') + (revision.priceUnit ? ' / ' + revision.priceUnit : '')) +
+        (revision.correctionNote ? ' — correction note: ' + revision.correctionNote : '')));
+    } else {
+      lines.push('- Preserved correction history: none');
+    }
+    lines.push('');
+  });
   lines.push('', '## Interpretation limits', '');
   lines.push('- Comparability is based only on exact entered currency, case-insensitive price unit, quantity basis, included-cost description and tax treatment.');
   lines.push('- No currency conversion, unit conversion, tax calculation, transport normalization, landed-cost calculation or supplier ranking is performed.');
