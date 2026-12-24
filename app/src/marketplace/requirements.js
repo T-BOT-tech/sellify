@@ -626,9 +626,9 @@ export function buildLocalSupplierCommercialComparisonReport(draft) {
     '',
     '## Requirement',
     '',
-    '- Need: ' + String(draft.need || 'Not specified').replace(/\\s+/g, ' ').trim(),
-    '- Quantity / scale: ' + String(draft.quantity || 'Not specified').replace(/\\s+/g, ' ').trim(),
-    '- Location: ' + String(draft.location || 'Not specified').replace(/\\s+/g, ' ').trim(),
+    '- Need: ' + String(draft.need || 'Not specified').replace(/\s+/g, ' ').trim(),
+    '- Quantity / scale: ' + String(draft.quantity || 'Not specified').replace(/\s+/g, ' ').trim(),
+    '- Location: ' + String(draft.location || 'Not specified').replace(/\s+/g, ' ').trim(),
     '',
     '## Directly comparable recorded price groups',
     '',
@@ -668,7 +668,7 @@ export function buildLocalSupplierCommercialComparisonReport(draft) {
   lines.push('- Correction history records prior buyer-entered versions; timestamps indicate when notes were recorded in Sellify, not when a supplier made a statement.');
   lines.push('- This report is not a Commerce Quote, accepted offer, Order, Payment, Procurement award, inventory reservation, booking, fulfillment instruction or commitment.');
   lines.push('- No supplier is contacted and no information is submitted or sent.');
-  return lines.join('\\n');
+  return lines.join('\n');
 }
 
 function downloadLocalSupplierCommercialComparisonReport(draft) {
