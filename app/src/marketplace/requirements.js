@@ -424,7 +424,7 @@ export function buildSupplierResponseConfirmationMessageDraft(draft, supplierFin
     .find(item => item.id === responseId);
   if (!response) return null;
   const supplierName = String(supplier.profile?.displayName || 'Supplier').trim().slice(0, 160);
-  const value = input => String(input ?? '').replace(/\\s+/g, ' ').trim();
+  const value = input => String(input ?? '').replace(/\s+/g, ' ').trim();
   const subject = 'Please confirm sourcing terms: ' + (value(draft.need) || 'product or service requirement');
   const terms = [];
   if (response.priceAmount != null) {
@@ -462,7 +462,7 @@ export function buildSupplierResponseConfirmationMessageDraft(draft, supplierFin
     '',
     'Thank you.',
   );
-  return { supplierName, subject, body: lines.join('\\n') };
+  return { supplierName, subject, body: lines.join('\n') };
 }
 
 export function buildSupplierResponseConfirmationPreviewMarkup(draft, supplierFingerprint, responseId) {
@@ -480,7 +480,7 @@ function downloadSupplierResponseConfirmationDraft(draft, supplierFingerprint, r
   const message = buildSupplierResponseConfirmationMessageDraft(draft, supplierFingerprint, responseId);
   if (!message || typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
   const slug = message.supplierName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'supplier';
-  const content = 'Subject: ' + message.subject + '\\n\\n' + message.body;
+  const content = 'Subject: ' + message.subject + '\n\n' + message.body;
   const anchor = document.createElement('a');
   const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
   anchor.href = url;
