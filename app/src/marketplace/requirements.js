@@ -215,7 +215,7 @@ function supplierShortlistMarkup(draft) {
       '</article>';
     }).join('') +
     '</div>' +
-    '<small class="market-requirement-supplier-note">Comparison is based on saved public profile snapshots, not current availability, verified coverage, a quote or a commitment. Run supplier discovery again to refresh public information.</small>' +
+    '<small class="market-requirement-supplier-note">Comparison uses saved public profile snapshots, not current availability, verified coverage, a quote or a commitment. To replace a saved snapshot, remove it and save the refreshed public result.</small>' +
   '</section>';
 }
 
