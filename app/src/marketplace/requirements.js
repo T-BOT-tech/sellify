@@ -555,6 +555,50 @@ export function evaluatePublicSupplierFit(draft, candidate) {
 }
 
 
+
+export function evaluateLocalSupplierResponseTerms(draft, response) {
+  const requested = parseRequirementQuantity(draft?.quantity);
+  const minimum = response?.minimumOrderQuantity;
+  const minimumUnit = String(response?.minimumOrderUnit || '').trim().toLowerCase();
+  let minimumOrderStatus = 'REQUIREMENT_QUANTITY_UNCLEAR';
+  let minimumOrderMessage = 'Enter a simple requested quantity and unit (for example, 200 kg) before comparing the recorded minimum.';
+  if (requested) {
+    if (minimum == null || !minimumUnit) {
+      minimumOrderStatus = 'MINIMUM_NOT_STATED';
+      minimumOrderMessage = 'Minimum order was not recorded; confirm it with the supplier.';
+    } else if (minimumUnit !== requested.unit) {
+      minimumOrderStatus = 'UNIT_DIFFERS';
+      minimumOrderMessage = 'Requested unit and recorded minimum unit differ; no conversion is applied.';
+    } else if (requested.quantity < Number(minimum)) {
+      minimumOrderStatus = 'BELOW_REPORTED_MINIMUM';
+      minimumOrderMessage = 'Buyer-entered quantity is below the manually recorded minimum; reconfirm before proceeding.';
+    } else {
+      minimumOrderStatus = 'AT_OR_ABOVE_REPORTED_MINIMUM';
+      minimumOrderMessage = 'Buyer-entered quantity is at or above the manually recorded minimum; this is not a supply or acceptance confirmation.';
+    }
+  }
+  const fields = [
+    ['Price amount', response?.priceAmount != null],
+    ['Currency', Boolean(response?.currency)],
+    ['Price unit', Boolean(response?.priceUnit)],
+    ['Quantity basis', Boolean(response?.quantityBasis)],
+    ['Minimum order quantity and unit', response?.minimumOrderQuantity != null && Boolean(response?.minimumOrderUnit)],
+    ['Lead time', response?.leadTimeDays != null],
+    ['Validity date', Boolean(response?.validUntil)],
+    ['Included costs', Boolean(response?.includedCosts)],
+    ['Tax treatment', Boolean(response?.taxTreatment)],
+    ['Conditions', Boolean(response?.conditions)],
+  ];
+  const recordedCount = fields.filter(([, present]) => present).length;
+  return {
+    minimumOrderStatus,
+    minimumOrderMessage,
+    recordedCount,
+    totalFields: fields.length,
+    missingFields: fields.filter(([, present]) => !present).map(([label]) => label),
+  };
+}
+
 function supplierResponseComparisonMarkup(draft) {
   const comparison = deriveLocalSupplierResponseComparison(draft);
   if (!comparison.entries.length) return '';
@@ -686,7 +730,14 @@ function supplierShortlistMarkup(draft) {
               (response.taxTreatment ? '<small>Tax treatment: ' + escapeHtml(response.taxTreatment) + '</small>' : '') +
               (response.conditions ? '<small>Conditions: ' + escapeHtml(response.conditions) + '</small>' : '') +
               (response.notes ? '<small>Private notes: ' + escapeHtml(response.notes) + '</small>' : '') +
-              '<small>' + (comparable?.directlyComparable ? 'Price can be compared with ' + (comparable.comparisonCount - 1) + ' other buyer-entered response(s) on the same stated basis.' : 'Price is not directly comparable with another saved response on the same stated basis.') + '</small></article>';
+              '<small>' + (comparable?.directlyComparable ? 'Price can be compared with ' + (comparable.comparisonCount - 1) + ' other buyer-entered response(s) on the same stated basis.' : 'Price is not directly comparable with another saved response on the same stated basis.') + '</small>' +
+              (() => {
+                const termReview = evaluateLocalSupplierResponseTerms(draft, response);
+                return '<div class="market-requirement-response-term-review"><strong>Recorded terms review · ' + termReview.recordedCount + '/' + termReview.totalFields + ' fields recorded</strong>' +
+                  '<small>Requested quantity check: ' + escapeHtml(termReview.minimumOrderMessage) + '</small>' +
+                  (termReview.missingFields.length ? '<small>Not recorded: ' + escapeHtml(termReview.missingFields.join(' · ')) + '</small>' : '<small>All listed term fields have buyer-entered values; this is not independent verification.</small>') +
+                '</div>';
+              })() + '</article>';
           }).join('') || '<small>No supplier responses recorded.</small>') +
           '<label>Response summary (required, up to 500 characters)<textarea data-supplier-response-field="responseSummary" data-supplier-key="' + escapeAttr(snapshot.fingerprint) + '" maxlength="500" rows="2" placeholder="Summarize what the supplier communicated"></textarea></label>' +
           '<div class="market-requirement-response-grid">' +
