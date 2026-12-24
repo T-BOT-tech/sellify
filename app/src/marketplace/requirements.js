@@ -122,6 +122,7 @@ function normalizeSupplierResponseRevision(raw) {
     correctionNote: String(raw?.correctionNote || '').trim().slice(0, 240),
   };
 }
+// These states describe the buyer's own follow-up record; none represents independent supplier verification.
 function normalizeSupplierResponseReview(raw) {
   const allowed = new Set([
     'NOT_REVIEWED',
