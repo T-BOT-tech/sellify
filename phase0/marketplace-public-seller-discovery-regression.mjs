@@ -72,6 +72,8 @@ assert.match(fetchSource, /providers: 'commerce\.marketplace,commerce\.organizat
 assert.doesNotMatch(fetchSource, /supplier-network/);
 assert.match(fetchSource, /requestId !== marketplaceSellerDiscoveryRequest/,
   'out-of-order responses must not replace newer search results');
+assert.match(listings, /marketplaceSellerDiscoveryRequest \+= 1/,
+  'a new input must invalidate in-flight results before the debounce expires');
 assert.match(listings, /setTimeout\(\(\) => \{\s*void fetchMarketplaceSellerDiscovery/,
   'search-driven seller discovery must be debounced');
 assert.match(listings, /candidate\?\.entityType === 'seller_organization'/);
