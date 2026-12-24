@@ -34,7 +34,7 @@ try {
   ).get(tenant.chatId, action).count);
   const latestAuditHash = () => db.prepare(
     'SELECT event_hash FROM audit_events WHERE organization_id = ? AND event_hash IS NOT NULL ORDER BY id DESC LIMIT 1',
-  ).get(tenant.tenant.organizationId)?.event_hash || null;
+  ).get(db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(tenant.chatId).organization_id)?.event_hash || null;
   const assignmentRow = () => db.prepare(`
     SELECT id, status, revoked_at
       FROM membership_roles
