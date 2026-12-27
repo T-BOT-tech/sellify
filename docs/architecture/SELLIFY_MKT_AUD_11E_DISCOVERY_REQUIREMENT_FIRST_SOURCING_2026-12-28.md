@@ -1174,3 +1174,76 @@ PR #468 is a useful, correctly bounded incremental journey connection. Its stron
 It is not ready to be described as an end-to-end sourcing journey. It does not validate buyer identity, durable Requirement submission, invitation, supplier-authored Proposal, comparison, Quote or Order.
 
 **Next bounded task:** MKT-DISC-02A must decide the typed result compatibility contract with the concrete #468 consumer included. Then MKT-DISC-02B can define positive/negative fixtures and migration sequencing. No runtime, schema, permission, authentication, merge, rebase, deployment or production change is authorized by this appendix.
+
+
+---
+
+## Appendix G — MKT-DISC-03 adversarial validation and audit-PR status refresh (2026-12-28)
+
+### G.1 PR #495 mergeability status corrected
+
+A fresh GitHub read after the prior report shows PR #495 is currently `mergeable: true`, open, draft and unmerged. The previous `mergeable: false` observation was transient or stale; the refreshed state supersedes it. Branch comparison reports exactly five commits ahead of `main`, zero behind, with a single added documentation file. No source conflict is currently reported by GitHub.
+
+The PR still has no CodeRabbit review: its bot comment explicitly says draft PRs are not automatically reviewed. Commit combined-status response contains no status contexts, so this must not be reported as CI success. The document was fetched back and its Appendix F content verified. No mergeability or CI claim beyond these observations is made.
+
+### G.2 PR #468 detailed source review
+
+Reviewed changed-file patches for:
+- `app/src/marketplace/requirements.js`
+- `app/src/marketplace/listings.js`
+- `phase0/marketplace-requirement-public-supplier-matching-regression.mjs`
+
+The UI implementation has several positive controls:
+- Results are rendered through escaping for supplier name, description, catalog/capability summaries and service areas.
+- Requests use a monotonically increasing request token so stale responses are ignored.
+- Closing, resuming another draft or deleting the active draft invalidates the in-flight request.
+- Results remain in in-memory UI state and are not written into local Requirement storage.
+- Discovery errors leave the local draft unchanged.
+- The supplier result clearly states that it is not a Quote, availability check or commitment.
+
+These are source-level observations, not browser verification.
+
+### G.3 Validation gaps and precise follow-up
+
+The new regression directly exercises `discoverUnified()` with a seeded public supplier, then uses source-text assertions to verify frontend wiring and the presence of the HTTP handler. It does **not** start the HTTP server and make an actual anonymous `GET /api/discovery` request. It also does not execute the browser event delegation or render the result in a browser.
+
+Therefore the following remain unverified:
+1. Anonymous HTTP request behavior and server-side provider allowlist enforcement.
+2. Tenant/private provider exclusion when a caller supplies or manipulates the `providers` query parameter.
+3. Actual DOM event handling, including asynchronous event completion and component re-render behavior.
+4. Android viewport, keyboard, focus, accessibility and weak-network behavior.
+5. HTTP timeout, partial provider failure, retry and malformed response handling.
+
+This is a test-coverage gap, not evidence that these behaviors are broken. The server must be inspected to establish the actual public provider policy; client-side allowlisting is not a security boundary.
+
+### G.4 Additional design issue — requirement search semantics
+
+PR #468 searches only the free-text `need` description. It does not use quantity, unit, location or needed-by as verified matching predicates. The UI discloses this, so the current behavior is acceptable as text discovery if described as such.
+
+Do not label these results "qualified suppliers", "available suppliers", "feasible matches" or "best offers". A future structured matching capability can progressively incorporate:
+- Product/service and Offering references.
+- Quantity and unit normalization.
+- Location and service-area constraints.
+- Required-by date and lead-time evidence.
+- Seller qualification status and evidence validity.
+- Source freshness and explicit unknowns.
+
+Each new matching factor must be grounded in an authoritative source and must explain whether it is a hard eligibility constraint, a soft ranking signal or merely display context. Do not introduce a scoring formula that implies feasibility or trust without evidence.
+
+### G.5 Next validation package
+
+Before integrating #468:
+- Add an HTTP-level anonymous public discovery regression.
+- Prove public provider allowlist enforcement and negative tenant/private-provider access.
+- Exercise malformed, missing and partial provider responses.
+- Add a browser-level test for save → reload → find suppliers → stale response → close/resume/delete → retry.
+- Run responsive and accessibility checks, then record an Android preview as static, interactive, source-connected or end-to-end according to what was actually tested.
+- Preserve the no-write/no-invitation/no-Quote/no-commitment boundary.
+
+### G.6 Current disposition
+
+- PR #495: open, draft, unmerged, currently reported mergeable; one documentation file; no status contexts returned; not independently reviewed by CodeRabbit.
+- PR #468: open, draft, unmerged, currently reported mergeable; stacked on #467; source review positive for read-only UI boundary and escaping, but HTTP/server authorization and browser execution remain unverified.
+- No runtime changes, tests, browser preview, Android validation, merge, rebase, deployment or production changes were performed in this audit step.
+
+**Decision:** continue with a bounded source inspection of the actual `/api/discovery` server boundary and its provider allowlist, then specify the missing HTTP-level regression. Do not expand matching semantics or integrate #468 until this security boundary is proven.
