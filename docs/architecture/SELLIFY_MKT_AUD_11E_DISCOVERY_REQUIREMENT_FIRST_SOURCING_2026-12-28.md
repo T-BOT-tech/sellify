@@ -782,3 +782,156 @@ Because the branches are stacked, preserve the ancestry deliberately. If using m
 | MKT-DISC-10 | **Still unverified.** No functioning Android browser preview was exercised. |
 
 **Follow-up classification:** Documentation-only audit update. No runtime source, schema, migration, permission, authentication, workflow, test, deployment or production behavior was changed by this follow-up.
+
+
+---
+
+## Appendix D — MKT-DISC-02 typed Discovery result and action contract audit (2026-12-28)
+
+**Baseline:** current main `56ce6332571670af1a42bc9bf952aa28dac81014`.  
+**Source files inspected:** `backend/lib/discovery/provider-registry.js`, `market-context.js`, `unified-discovery.js`, `matching-contract.js`, `explainable-ranking.js`, `opportunity-model.js`, `marketplace-product-provider.js`, `marketplace-organization-provider.js`, `supplier-network-provider.js`, and the `handleUnifiedDiscovery` / Marketplace checkout handlers in `backend/server.js`.  
+**Scope:** source inspection and GitHub code-search for consumers; no local execution, test rerun, browser preview, schema or runtime change.
+
+### D.1 Current contract inventory
+
+Current main already has useful versioned subcontracts:
+
+- Provider registry: provider ID/version, entity types, capabilities, filter names and required functions.
+- Market context: normalized search, category, product/capability, geography, currency, quantity, commercial mode, availability window and limit.
+- Matching: hard eligibility constraints before soft deterministic score.
+- Ranking: rank, match score, factors, hard-constraint explanation and explicit distinction between match score and trust score.
+- Opportunity: deterministic, derived, non-persistent candidate/match/evidence/action projection.
+- Unified response: `discoveryVersion: '1.0'`, deterministic/AI/persistence flags, context, provider summary, counts, candidate list, opportunity list and no-action-execution declaration.
+
+These are good foundations. MKT-DISC-02 should compose and strengthen them, not replace the Discovery Fabric or create a second registry.
+
+### D.2 Confirmed gaps in the unified result
+
+**MKT-DISC-02-F1 — Result typing is not yet a versioned discriminated result contract.**
+
+Providers declare `entityTypes`, and current candidates carry `entityType`, but the unified response does not publish a versioned supported-result schema or validate a provider's normalized candidate against its declared entity type. Current kinds include `marketplace_product`, `seller_organization` and `supplier`; future Offering, external-offer and capability results need explicit types rather than an unbounded generic candidate object.
+
+**MKT-DISC-02-F2 — Source identity is present, but source revision is absent.**
+
+Candidates expose `source`, `sourceAuthority` and `sourceEntityId`; provider summaries expose provider ID/version. The inspected providers do not attach a canonical source-record revision/version to candidates. No `sourceRevision` field was found in the current discovery code search. A provider version is not a source-record revision: it identifies adapter behavior, not the freshness of the underlying Catalog, Organization, Listing or Supplier Network record.
+
+**MKT-DISC-02-F3 — Evidence timestamps are incomplete or null.**
+
+The Marketplace product and organization providers emit evidence with `observedAt: null`; the tenant Supplier Network provider also emits a null discovery observation timestamp. The public Supplier Network branch has a publication timestamp projection defect separately recorded in Appendix C. The response has an evaluation time in normalized context, but does not make source-observation time, source revision, evidence validity and evaluation time distinct fields.
+
+**MKT-DISC-02-F4 — Freshness and confidence are not explicit result-level dimensions.**
+
+Availability and some evidence fields may be present, but there is no common freshness state such as FRESH, STALE or UNKNOWN with an evidence-based assessment time and validity window. Missing timestamps must remain UNKNOWN, not be converted into FRESH. Match score, evidence quality, trust and operational availability must remain separate concepts.
+
+**MKT-DISC-02-F5 — Visibility is implicit in provider behavior rather than explicit in the normalized result envelope.**
+
+Public/private provider selection and provider-level filtering are important safeguards, but the unified result does not expose a normalized visibility classification/audience scope for each result. The UI should not infer that an entity is public merely because it arrived through a particular screen. The public-safe Supplier Network adapter remains separate from tenant-scoped Supplier Network discovery.
+
+**MKT-DISC-02-F6 — Action objects are route hints, not a complete safe action contract.**
+
+The current opportunity model normalizes an action to `action`, `method`, `path`, `sourceAuthority`, `sourceEntityId` and optional `requires`. It only checks that a path begins with `/`; it does not define an action type, version, supported channel, server permission, actor/represented-party context, precondition evaluation, idempotency contract, stale-revision behavior or owning-domain response semantics. The discovery layer correctly does not execute actions, but consumers cannot safely infer that a route hint is an executable command.
+
+Two concrete mismatches illustrate the problem:
+
+- The Marketplace product provider advertises `POST /api/marketplace/checkout` with `requires: { sellerId, productId }`. The inspected checkout handler consumes an `items` collection, buyer/context fields and an idempotency key; the action contract does not define how its `requires` object becomes a valid request. A result card must not call this command directly based on the route hint.
+- The organization provider advertises a `view` action pointing to `GET /api/marketplace/search`, which is a search endpoint, not a seller-specific detail resource. It does not establish a canonical seller detail journey.
+
+GitHub code search found no product/UI consumer of `opportunity.actions` or `candidate.actions` beyond the discovery model, server response composition and regression references inspected. This reduces evidence of current exposure but does not make the contract safe for future clients.
+
+The path check also accepts any string beginning with `/`, including a network-path reference beginning `//`; no current consumer was found, so this is recorded as a contract-hardening defect, not a demonstrated exploit. Do not let future UI clients execute arbitrary provider-supplied method/path pairs.
+
+### D.3 Proposed target contract — additive and authority-preserving
+
+Adopt a versioned result envelope and a discriminated result payload. Keep existing subcontracts for context, matching, ranking and opportunities. The new envelope should include:
+
+| Envelope area | Required meaning |
+|---|---|
+| `contractVersion` | Version of the normalized result/action contract, independent of provider version. |
+| `evaluatedAt` | Server evaluation instant; never substitute for source observation. |
+| `provider` | Provider ID and adapter version, plus bounded provider status/count metadata. |
+| `resultId` | Opaque stable presentation key; not a canonical business identity and not a raw database ID. |
+| `kind` | Explicit discriminant, validated against provider registration. |
+| `source` | Owning authority, provider, source entity type, safe entity reference and source revision when the authority supplies one. |
+| `visibility` | Explicit PUBLIC / NETWORK / TENANT / PRIVATE / CONFIDENTIAL classification and permitted audience/scope where applicable. |
+| `freshness` | FRESH / STALE / UNKNOWN with observedAt, validUntil and assessedAt; UNKNOWN when evidence is missing or cannot be trusted. |
+| `evidence` | Typed evidence references with issuer/authority, status/quality, observed time, validity and provenance; no private evidence payload by default. |
+| `match` | Existing deterministic rank, score, factors and hard-constraint explanation; keep trust and evidence quality separate. |
+| `data` | Kind-specific validated payload, not an unbounded bag of optional fields. |
+| `affordances` | Typed possible next steps with owner and preconditions; not executable instructions. |
+
+Initial result kinds should map current source types without pretending future types are already implemented:
+
+- `MARKETPLACE_PRODUCT` — current `marketplace_product`.
+- `SELLER_ORGANIZATION` — current `seller_organization`.
+- `SUPPLIER_PROFILE` — current `supplier`, with separate public and tenant-scoped provider visibility.
+- `CAPABILITY`, `OFFERING`, `EXTERNAL_OFFER` — future provider types only when their owning source contracts exist.
+- `DISCOVERY_OPPORTUNITY` — remains a derived projection, not a canonical source entity or persisted business record.
+
+For each kind, define only the fields that its owning authority can support. A product listing may carry its canonical product/listing references and commercial presentation; a supplier profile may carry public capability summaries and declared evidence; neither should inherit fields or actions from the other.
+
+### D.4 Action/affordance safety model
+
+Evolve legacy `actions` into typed `affordances` through an additive compatibility path. An affordance should declare:
+
+- stable action ID and semantic kind: `NAVIGATE`, `PREPARE_LOCAL`, `REQUEST_AUTHORIZED_COMMAND`, or `CONTACT_EXTERNAL`;
+- owning authority and target entity reference/revision;
+- eligible experience/channel(s);
+- required participant/represented-party context and permission identifier where known;
+- explicit preconditions and whether they are satisfied, unsatisfied or unknown at discovery time;
+- stale-target behavior and mandatory server-side revalidation;
+- idempotency/duplicate-submission behavior for commands;
+- a safe navigation reference for navigation only, not an arbitrary method/path command.
+
+Rules:
+
+1. Discovery may describe possible next steps; it never authorizes or executes them.
+2. A UI may hide or disable an affordance based on context, but only the owning server authority authorizes the command.
+3. Every command re-reads current source state, participation, scope, permission, revision, availability and policy at execution.
+4. Unknown preconditions remain UNKNOWN; the client must not turn them into satisfied.
+5. Local preparation is not submission; queued is not server-accepted; a response timeout is an unknown outcome until reconciled.
+6. Never expose raw internal database IDs, private contact references, private evidence identifiers or unrestricted provider URLs in public results.
+7. Do not let clients interpret arbitrary provider-supplied HTTP methods and paths as executable commands. If a navigation URI is provided, enforce same-origin/approved-route policy and reject protocol-relative paths, absolute external URLs, control characters and unsafe methods.
+8. Keep external provider actions behind a named adapter contract and explicit participant delegation; a partner API key alone is not business authority.
+
+### D.5 Compatibility and migration approach
+
+Do not break existing consumers or create a new search API solely to improve typing.
+
+1. Add a versioned normalized-result validator and provider contract tests alongside the current provider registry.
+2. Map current provider outputs into the new typed envelope at the Discovery composition boundary.
+3. Preserve existing `discoveryVersion: '1.0'` behavior during a documented compatibility period; expose the new result contract version separately.
+4. Keep legacy `candidates` and `opportunities` only while known consumers migrate; no current UI consumer of action arrays was found in the inspected code search.
+5. Do not invent source revisions or timestamps. Providers return UNKNOWN/null until the owning source exposes real revision/time evidence.
+6. Do not add a persistent Discovery entity, database table, global action registry, generic workflow engine or new canonical authority as part of this task.
+
+### D.6 Required regression matrix
+
+- Provider output with missing/unknown/invalid kind is rejected or quarantined; it must not silently become a generic candidate.
+- Every candidate kind matches its provider's declared entity types and schema version.
+- Source authority/provider/entity reference/revision remain distinguishable.
+- Missing source revision or observedAt yields UNKNOWN freshness.
+- Stale, expired, future-dated, conflicting and unknown evidence cannot satisfy hard availability constraints.
+- Match score, trust, evidence quality, declared capacity and operational availability remain separate.
+- Public, network, tenant, private and confidential visibility is enforced both at provider projection and response serialization.
+- Internal database IDs and private evidence/contact identifiers do not leak through result, evidence, match explanation or affordance fields.
+- Navigation affordances cannot become external/protocol-relative redirects.
+- Command affordances cannot be executed from a discovery response alone; server-side authority, scope, current revision, policy, idempotency and preconditions are revalidated.
+- Product checkout affordance maps to a valid typed command input and current checkout contract before it is exposed as an actionable command.
+- Organization view affordance targets a real seller detail resource or is removed until one exists.
+- Public supplier results expose no command affordance unless a separately authorized external contact/response contract is approved.
+- Contract version compatibility is tested across public Marketplace, Seller Center, Business Workspace and partner API clients.
+- Failure, timeout, stale response, provider outage and partial federation preserve per-provider status without converting missing data into a negative business fact.
+
+### D.7 Revised task readiness
+
+| Task | Status after source inspection |
+|---|---|
+| MKT-DISC-02 typed result/action contract | **Architecture gap confirmed; contract proposal now specified.** Requires a focused design/review before implementation. |
+| MKT-DISC-01 stack integration | **Still not integrated.** All #465–#467 remain open/draft and their branch ancestry remains stacked. |
+| MKT-DISC-03 local draft browser verification | **Not verified.** Existing source and recorded CI do not prove IndexedDB browser recovery or Android journey. |
+| MKT-DISC-09 search read-model evaluation | **Defer.** Candidate cap and freshness limitations are known; no measured evidence yet justifies a persistent index. |
+| MKT-DISC-10 end-to-end Android preview | **Not verified.** |
+
+**Gate decision:** Gate A for typed result/action design is sufficiently evidenced to proceed to a bounded contract review. Gate B and Gate C are not passed. No implementation, schema, migration, route, permission, merge, rebase, deployment or production activation is authorized by this audit.
+
+**Follow-on task:** MKT-DISC-02A — review and approve the typed result envelope, initial result discriminants, source/freshness semantics and affordance safety rules; reconcile compatibility with the existing Phase 19.2–19.10 subcontracts. Only after approval should a narrowly scoped implementation task be written.
