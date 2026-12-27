@@ -1622,3 +1622,130 @@ Current-main `backend/lib/discovery/supplier-network-provider.js` does carry `ob
 The precise remaining gap is therefore **not absence of all freshness enforcement**. It is that the Phase 21.3 projection is not the shared projection boundary, its richer consistency/provenance/freshness semantics are not uniformly composed, and the public Supplier Network provider branch requires its own cross-layer verification. The November document's integration status should be refreshed when that separate composition audit is next maintained.
 
 This correction is based on source inspection only; no regression was executed during this audit.
+
+
+---
+
+## Appendix M — Public reference safety and evidence provenance audit (MKT-DISC-03C, 2026-12-28)
+
+### M.1 Scope and source baseline
+
+This appendix reviews the public Supplier Network provider proposed on the `marketplace/public-supplier-discovery` branch and compares its output with current-main evidence contracts. It is a source-level contract audit, not a penetration test or runtime verification.
+
+Inspected source blobs:
+- `backend/lib/discovery/public-supplier-network-provider.js` on `marketplace/public-supplier-discovery`, blob `f3065413876e0e41e6cd51599a553f0b944c31e3`.
+- `backend/lib/store-sqlite.js` on `marketplace/public-supplier-discovery`, blob `b44df0aee55cb685c803656fe8f3b2fbb8ff5c12` (large file; this appendix does not claim a complete line-by-line schema trace from the fetched whole-file response).
+- Current-main `backend/lib/discovery/matching-contract.js`, blob `84bfca8fb1ab66bb0aa637e2314272ce74d2e044`.
+- Current-main `app/src/phase21-capacity-availability-evidence.js`, blob `ecf38e7da902c3f82d636eeb585d61c3c9412b31`.
+- Current-main `PHASE18.7_IMPLEMENTATION_HANDOFF.md`, blob `162952837bf98e02a2c0fd109300f08fa164fe15`.
+- Current-main `phase0/phase21.20-procurement-rfq-capacity-evidence-snapshot-regression.mjs`, blob `affafc38c967323327201aa429af87019b3e4364`.
+
+The canonical supplier identity remains Organization. Supplier Network owns its profile, qualification and capacity evidence; Marketplace must not create a competing supplier identity authority.
+
+### M.2 Public identifier findings and limits
+
+The public provider's normalized result currently includes:
+- `sourceEntityId: row.organizationId`;
+- `organizationId: row.organizationId`;
+- `organization.id: row.organizationId`;
+- capacity `subjectId` copied from each signal.
+
+The provider header says that it does not expose internal IDs for evidence, but these organization and subject identifiers are still present in the result. The capacity projection also omits a capacity-signal reference, while its subject identifier is retained.
+
+The inspected Phase 18.7 handoff establishes Organization as canonical supplier identity and describes the Supplier Network profile as one row per Organization, with `organization_id` as the primary key. That establishes identity ownership, not a public-ID disclosure policy. The available source inspection does not conclusively classify every exposed identifier as sequential, opaque, globally stable, tenant-internal or already public. Do not label them safe or unsafe without tracing their schema generation, lifecycle and existing public-reference contract.
+
+**Required decision:** public Discovery references must be opaque, authority-qualified, non-enumerable and stable for the intended reference lifetime. They must not reveal sequential database keys, tenant internals or private evidence identifiers. Where a canonical public Organization reference already exists, reuse it. Otherwise define a minimal mapping at the owning authority; do not expose raw storage keys merely because they are convenient.
+
+### M.3 Evidence provenance and timestamp semantics
+
+The public provider maps capacity fields including subject type/id, quantity, unit, period, availability, status, observedAt, validUntil and a derived quality label. It does not preserve the full Phase 21.3 evidence projection:
+- capacity record reference;
+- supplier and subject authority-qualified references;
+- evaluation timestamp;
+- derived freshness;
+- consistency;
+- structured provenance and metadata.
+
+The Phase 21.3 projection is already the established vocabulary for these distinctions. It treats capacity period separately from evidence observation/validity, derives freshness only when observation, explicit validity and deterministic evaluation time exist, maps supplier declarations to SELF_REPORTED, preserves consistency, and remains a non-persistent projection. The public provider should reuse this contract or an equivalent pure shared projection, not create another freshness/provenance vocabulary.
+
+The provider's profile evidence method reads `row.profile?.publishedAt` into an `observedAt` field. Profile publication time is not the observation time of a capacity signal, qualification, catalog listing or service-area assertion. In the normalized profile shape, `publishedAt` is not included. Until the provider invocation path and raw store projection are verified together, this value must be treated as unavailable/unknown—not as evidence observation time. Even if populated, it may only describe profile publication.
+
+Required temporal distinctions:
+- `publishedAt`: when a profile or public representation was published;
+- `observedAt`: when a particular evidence assertion was observed/recorded;
+- `validUntil`: evidence expiry/validity boundary;
+- `periodStart/periodEnd`: the declared supply period;
+- `evaluatedAt`: deterministic time at which matching evaluated the evidence.
+
+Never substitute one for another or infer a default TTL.
+
+### M.4 Field-level provenance and visibility
+
+The public projection currently emits catalog entries, capabilities, service areas, capacity signals, commercial terms and qualifications as arrays of normalized values. Those values do not consistently carry their own source record reference, source revision, assertion actor/source, observation time, validity, evidence quality and visibility basis.
+
+A single PUBLIC profile does not prove that every associated child record is public, verified or current. The store must enforce visibility separately for each child record before projection. Public visibility is a disclosure permission, not a verification result.
+
+For each exposed evidence-bearing field or record, the target contract should identify, where applicable:
+- owning authority and entity kind;
+- opaque source reference and source revision/version;
+- visibility decision/basis;
+- assertedBy or source type (without leaking private actor identity);
+- observedAt and validUntil;
+- quality/provenance and consistency where the domain supports them;
+- evaluatedAt for derived freshness;
+- explicit UNKNOWN when a dimension is unavailable.
+
+Do not expose private contact details, relationship state, internal trust evidence, verification documents, internal notes, raw evidence metadata or private actor identifiers. Qualification visibility must be checked per qualification; a public profile cannot override a PRIVATE or CONFIDENTIAL qualification.
+
+### M.5 Existing regression leverage
+
+The current-main Phase 21.20 Procurement RFQ capacity snapshot regression provides useful patterns:
+- only buyer-visible capacity records are captured;
+- PRIVATE evidence is excluded;
+- client-supplied fake evidence is ignored;
+- declared evidence is labelled SELF_REPORTED when observation evidence exists;
+- legacy rows without observation time remain UNKNOWN;
+- the captured evidence snapshot remains immutable after the supplier changes its declaration.
+
+These are relevant reusable test patterns, not proof that the public Supplier Network provider currently passes the same cases. The regression exercises Procurement RFQ snapshot behavior, not the public provider's complete anonymous HTTP and browser path.
+
+### M.6 Required regression matrix
+
+Before treating the public provider as integration-ready, add or adapt tests for:
+
+| Area | Required positive/negative cases |
+|---|---|
+| Identifier safety | Stable public ref resolves; raw sequential/internal key is absent; refs cannot enumerate another tenant's records |
+| Organization authority | Organization remains canonical; no second supplier identity; organization linking is not inferred from display name/email |
+| Capacity references | Public capacity reference is opaque and authority-qualified; subject reference is correctly typed and does not leak raw storage identifiers |
+| Field visibility | PUBLIC child record included; NETWORK/RELATIONSHIP/PRIVATE/CONFIDENTIAL child record excluded even when parent profile is PUBLIC |
+| Provenance | Each evidence-bearing child has source authority/reference and appropriate provenance; missing data remains UNKNOWN |
+| Time semantics | Publication time never becomes capacity observedAt; observedAt, validUntil, period and evaluatedAt remain distinct |
+| Freshness | Current, stale, future-observed, missing-observation and missing-validity cases fail or qualify according to Phase 21.3 semantics |
+| Consistency | CONSISTENT, CONFLICTING and UNKNOWN are preserved; define and test the effect of CONFLICTING on hard temporal eligibility |
+| Qualification | PUBLIC documented/verified claims remain distinct; expired, revoked, private and unverified qualifications are not presented as verified |
+| Lifecycle | Unpublish, visibility downgrade, deletion and source revision change are reflected; cached projections cannot continue disclosing withdrawn data beyond the defined freshness policy |
+| Isolation | Cross-tenant attempts cannot retrieve private records or correlate internal identifiers |
+| End-to-end | Actual public provider output → unified matcher → anonymous HTTP response → #468 Requirement lookup → Android browser journey |
+
+Tests must distinguish provider/store filtering from the final unified matching contract. Reuse Phase 19.7 matching fixtures and Phase 21.3 evidence fixtures; do not duplicate a second matching or evidence engine.
+
+### M.7 Disposition and next bounded tasks
+
+MKT-DISC-03C disposition:
+1. **Do not expose raw storage identifiers by default.** Trace every identifier and adopt existing public references or define a narrow authority-owned opaque reference.
+2. **Reuse Phase 21.3 evidence semantics.** Preserve capacity reference, subject/supplier authority, observation, validity, evaluation, quality, freshness, consistency and provenance.
+3. **Separate profile publication from evidence observation.** A profile publication timestamp is not a capacity observation.
+4. **Make provenance field/record-specific.** PUBLIC visibility is not proof of verification or freshness.
+5. **Reuse existing visibility and snapshot regression patterns**, adding provider-specific public HTTP and browser coverage.
+6. **Revalidate visibility and source lifecycle** at read/projection boundaries; define cache withdrawal/freshness behavior before introducing a persistent public read model.
+7. **Do not add a new identity authority, evidence store, unit conversion engine or matching engine** to solve these projection gaps.
+
+Recommended order:
+- MKT-DISC-03C-1: trace ID generation and public-reference contracts across Organization, Supplier Network profile, capacity, catalog listing, capability, service-area and qualification records.
+- MKT-DISC-03C-2: define the public evidence projection by reusing Phase 21.3 vocabulary and explicit UNKNOWN semantics.
+- MKT-DISC-03C-3: align per-record visibility and lifecycle invalidation.
+- MKT-DISC-03C-4: add provider-to-matcher and anonymous HTTP regression matrix.
+- MKT-DISC-03C-5: verify the #468 Requirement lookup and mobile browser journey, including stale response and withdrawal cases.
+
+No runtime code, schema, migration, authorization, permission, test, deployment or production changes were made. No tests or browser journeys were executed in this audit step. This appendix records source findings and bounded work only.
