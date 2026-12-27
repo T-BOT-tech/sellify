@@ -113,6 +113,7 @@ import {
   getOrCreateUserByTelegram, listUserMemberships, listTenantMemberships, ensureMembership, createTenantForUser,
   getTelegramStorefrontConfig, upsertTelegramStorefrontConfig, verifyTelegramStorefront,
   createSession, authenticateSessionToken, revokeSession, createAuthChallenge, consumeAuthChallenge, getAuthChallengeForTenantCreation,
+  createMarketplaceBuyerSession, authenticateMarketplaceBuyerSession, revokeMarketplaceBuyerSession, listMarketplaceBuyerOrders,
   listOrganizationLocations, createOrganizationLocation, updateOrganizationLocation,
   listCustomers, getCustomer, upsertCustomer, updateCustomer,
   listInventoryMovements, getInventoryBalances, appendInventoryMovement, appendInventoryMovementBatch,
@@ -285,6 +286,7 @@ const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || '');
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_AUTH_MAX_AGE_SEC = Math.max(60, Number(process.env.TELEGRAM_AUTH_MAX_AGE_SEC) || 86400);
 const SESSION_TTL_MS = Math.max(5 * 60_000, Number(process.env.SELLIFY_SESSION_TTL_MS) || 7 * 24 * 60 * 60_000);
+const MARKETPLACE_BUYER_SESSION_TTL_MS = Math.max(5 * 60_000, Number(process.env.SELLIFY_MARKETPLACE_BUYER_SESSION_TTL_MS) || 90 * 24 * 60 * 60_000);
 
 // ---------- tiny request helpers ----------
 
@@ -3124,6 +3126,44 @@ async function handleDiscoveryOrganizations(req, res) {
   sendJSON(res, 200, { deterministic: true, ai: false, provider: provider.providerId, candidates }, req);
 }
 
+async function handleMarketplaceBuyerSession(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
+  if (token) {
+    const existing = await authenticateMarketplaceBuyerSession(token);
+    if (!existing) throw Object.assign(new Error('Marketplace buyer session is invalid or expired'), { statusCode: 401, code: 'MARKETPLACE_BUYER_SESSION_INVALID' });
+    return sendJSON(res, 200, {
+      buyer: { id: existing.buyerPrincipalId, type: 'guest' },
+      session: { type: 'guest', expiresAt: existing.expiresAt },
+    }, req);
+  }
+  const created = await createMarketplaceBuyerSession({ ttlMs: MARKETPLACE_BUYER_SESSION_TTL_MS });
+  return sendJSON(res, 201, {
+    buyer: { id: created.buyerPrincipalId, type: 'guest' },
+    session: { type: 'guest', token: created.token, expiresAt: created.expiresAt },
+  }, req);
+}
+
+async function handleMarketplaceBuyerSessionRevoke(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
+  if (!token) throw Object.assign(new Error('Marketplace buyer session is required'), { statusCode: 400, code: 'MARKETPLACE_BUYER_SESSION_REQUIRED' });
+  const revoked = await revokeMarketplaceBuyerSession(token);
+  return sendJSON(res, 200, { ok: true, revoked }, req);
+}
+
+async function handleMarketplaceBuyerOrders(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const token = String(req.headers['x-marketplace-buyer-session'] || '').trim();
+  const session = await authenticateMarketplaceBuyerSession(token);
+  if (!session) throw Object.assign(new Error('Marketplace buyer session is invalid or expired'), { statusCode: 401, code: 'MARKETPLACE_BUYER_SESSION_INVALID' });
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20)));
+  const orders = await listMarketplaceBuyerOrders(session.buyerPrincipalId, limit);
+  return sendJSON(res, 200, { buyer: { id: session.buyerPrincipalId, type: 'guest' }, orders }, req);
+}
+
 async function handleMarketplaceCheckout(req, res) {
   const body = await readBody(req);
   const bearer = getBearerToken(req);
@@ -3132,11 +3172,15 @@ async function handleMarketplaceCheckout(req, res) {
     session = await authenticateSessionToken(bearer);
     if (!session) throw Object.assign(new Error('Invalid or expired session'), { statusCode: 401 });
   }
+  const buyerSessionToken = String(req.headers['x-marketplace-buyer-session'] || '').trim();
+  const buyerSession = buyerSessionToken ? await authenticateMarketplaceBuyerSession(buyerSessionToken) : null;
+  if (buyerSessionToken && !buyerSession) throw Object.assign(new Error('Marketplace buyer session is invalid or expired'), { statusCode: 401, code: 'MARKETPLACE_BUYER_SESSION_INVALID' });
   const idempotencyKey = String(req.headers['idempotency-key'] || body.idempotency_key || '').trim();
   const telegramChatId = String(body.telegram_storefront_chat_id || '').trim();
   const telegramInitData = String(body.telegram_init_data || req.headers['x-telegram-init-data'] || '').trim();
   let verifiedTelegramBuyer = null;
   if (telegramChatId || telegramInitData) {
+    if (buyerSession) throw Object.assign(new Error('Use one buyer identity context per checkout'), { statusCode: 400, code: 'MARKETPLACE_BUYER_CONTEXT_CONFLICT' });
     if (!telegramChatId || !telegramInitData) throw Object.assign(new Error('Telegram storefront buyer context is incomplete'), { statusCode: 400, code: 'TELEGRAM_BUYER_CONTEXT_INCOMPLETE' });
     const tenant = await getTenant(telegramChatId);
     const config = getTelegramStorefrontConfig(telegramChatId);
@@ -3146,9 +3190,13 @@ async function handleMarketplaceCheckout(req, res) {
     verifiedTelegramBuyer = verifyTelegramBuyerInitDataWithSecret(telegramInitData, secret, TELEGRAM_AUTH_MAX_AGE_SEC);
     if (!Array.isArray(body.items) || body.items.some(item => String(item?.seller_id || '') !== telegramChatId)) throw Object.assign(new Error('Telegram checkout seller scope mismatch'), { statusCode: 403, code: 'TELEGRAM_CHECKOUT_SCOPE_MISMATCH' });
   }
+  const buyerPrincipalId = session || verifiedTelegramBuyer ? null : buyerSession?.buyerPrincipalId || null;
+  const buyerIdentity = session?.userId || verifiedTelegramBuyer?.telegramUserId || (buyerPrincipalId ? 'marketplace_buyer:' + buyerPrincipalId : 'legacy-anonymous');
+  const buyerId = session?.userId || verifiedTelegramBuyer?.telegramUserId || buyerPrincipalId || 'legacy-anonymous';
   const order = await createMarketplaceOrder({
-    buyer_id: verifiedTelegramBuyer?.telegramUserId || body.buyer_id,
-    buyer_identity: session?.userId || verifiedTelegramBuyer?.telegramUserId || body.buyer_id || body.customer_phone || 'anonymous',
+    buyer_id: buyerId,
+    buyer_identity: buyerIdentity,
+    buyer_principal_id: buyerPrincipalId,
     customer_name: body.customer_name,
     customer_phone: body.customer_phone,
     items: body.items,
@@ -4216,6 +4264,9 @@ const ROUTES = [
   { method: 'GET', pattern: /^\/tenants\/([^/]+)\/compliance\/export\/([^/]+)$/, handler: (req, res, m) => handleComplianceExport(req, res, decodeURIComponent(m[1]), decodeURIComponent(m[2])) },
   { method: 'POST', pattern: /^\/admin\/backup$/, handler: (req, res) => handleAdminBackup(req, res) },
   { method: 'GET', pattern: /^\/api\/marketplace\/search$/, handler: (req, res) => handleMarketplaceSearch(req, res) },
+  { method: 'POST', pattern: /^\/api\/marketplace\/buyer-session$/, handler: (req, res) => handleMarketplaceBuyerSession(req, res) },
+  { method: 'POST', pattern: /^\/api\/marketplace\/buyer-session\/revoke$/, handler: (req, res) => handleMarketplaceBuyerSessionRevoke(req, res) },
+  { method: 'GET', pattern: /^\/api\/marketplace\/buyer\/orders$/, handler: (req, res) => handleMarketplaceBuyerOrders(req, res) },
   { method: 'GET', pattern: /^\/api\/discovery\/products$/, handler: (req, res) => handleDiscoveryProducts(req, res) },
   { method: 'GET', pattern: /^\/api\/discovery\/suppliers\/([^/]+)$/, handler: (req, res, m) => handleDiscoverySuppliers(req, res, decodeURIComponent(m[1])) },
   { method: 'POST', pattern: /^\/api\/discovery\/suppliers\/([^/]+)$/, handler: (req, res, m) => handleDiscoverySuppliers(req, res, decodeURIComponent(m[1])) },
@@ -4242,7 +4293,7 @@ const server = createServer(async (req, res) => {
       'X-Request-Id': req._requestId,
       ...(allowOrigin ? { 'Access-Control-Allow-Origin': allowOrigin, 'Vary': 'Origin' } : {}),
       'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Marketplace-Buyer-Session',
     });
     return res.end();
   }

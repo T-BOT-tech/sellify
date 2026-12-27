@@ -2014,3 +2014,22 @@
   .logistics-scheduling-filters { display: grid; grid-template-columns: 1fr 1fr; }
   .logistics-scheduling-filters label { min-width: 0; }
 }
+
+/* Public Marketplace buyer activity */
+.market-buyer-order-card {
+  border: 1px solid var(--line); border-radius: 10px; padding: 11px;
+  margin-top: 9px; background: var(--surface);
+}
+.market-buyer-order-heading, .market-buyer-order-seller {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.market-buyer-order-heading { font-size: 13px; }
+.market-buyer-order-heading span, .market-buyer-order-seller span:last-child {
+  color: var(--ink-soft); font-size: 11px;
+}
+.market-buyer-order-total { font-weight: 700; margin: 7px 0; }
+.market-buyer-order-sellers { display: grid; gap: 5px; }
+.market-buyer-order-seller {
+  border-top: 1px solid var(--line); padding-top: 6px; font-size: 12px;
+}
+.market-buyer-order-seller span:first-child { overflow-wrap: anywhere; }

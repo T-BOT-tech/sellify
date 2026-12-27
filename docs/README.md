@@ -26,6 +26,7 @@ This index separates current operating references from historical evidence. It d
 
 ## Product and engineering entry points
 
+- [Marketplace Channel-Neutral Buyer Principal](architecture/MARKETPLACE_CHANNEL_NEUTRAL_BUYER_PRINCIPAL.md) — guest buyer continuity, session, checkout identity and buyer activity boundary; implementation slice, not full buyer-account certification.
 - [Repository README](../README.md) — project overview, runtime requirements, local development, and deployment.
 - [Frontend README](../app/README.md) — app module map and frontend development guidance.
 - [Phase 0 README](../phase0/README.md) — regression suite entry point and baseline notes.
