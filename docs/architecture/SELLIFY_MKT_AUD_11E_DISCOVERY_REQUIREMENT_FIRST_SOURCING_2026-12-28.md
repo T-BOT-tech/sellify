@@ -1075,3 +1075,102 @@ No AI/agent runtime, universal registry, universal workflow engine, orchestratio
 - This appendix does not authorize implementation.
 
 **Gate:** MKT-DISC-02A is ready for a bounded architecture decision review. MKT-DISC-02B–02E remain dependent tasks, not implementation-ready until 02A is approved and the relevant owner contracts are inspected.
+
+
+---
+
+## Appendix F — MKT-DISC-03 requirement-to-public-supplier discovery integration review (2026-12-28)
+
+**New evidence:** PR #468, `marketplace/requirement-public-supplier-matching`, head `e1c43d383581c345cf3c4d3c7cdfc72e0788be32`, base PR #467 head `d39600b8b014a167810be80e84fe62e8a5d2ea07`. PR #468 is open, draft and reported mergeable; it has not been integrated. Six changed files were returned by GitHub. Review is source/diff inspection; no local test or browser execution.
+
+### F.1 New journey connection
+
+PR #468 adds a `Find public suppliers` action to each locally saved Requirement draft. It:
+- Reads the draft's `need` description.
+- Calls existing `GET /api/discovery` with the explicit public provider allowlist `commerce.marketplace,commerce.organization,supplier-network.public`.
+- Selects results whose legacy `entityType` is `supplier` and source is `supplier-network.public`.
+- Displays public profile, public catalog/capability summaries and public service areas.
+- Keeps results transient in browser state; does not persist them with the local Requirement.
+- Uses request sequencing to ignore stale responses.
+- Retains explicit statements that supplier profiles are public information, not Quotes, availability checks or supply commitments.
+
+The PR's test description reports a focused Node 24 regression. The fetched PR payload includes the test source, but this audit did not execute it or independently verify the workflow run.
+
+### F.2 Architectural value
+
+This closes a meaningful journey gap between local buyer intent and public supply discovery without prematurely creating durable Marketplace Requirement authority.
+
+It creates a reusable composition pattern:
+- Local draft remains buyer/device-owned.
+- Discovery query remains transient.
+- Supplier result remains a read projection from Supplier Network.
+- Public visibility remains enforced by the public provider.
+- Invitation, supplier response, Quote, Order and operational execution remain unavailable until their respective authority gates are satisfied.
+
+**Leverage:** the same pattern can later support local requirement refinement, alternative supplier discovery and buyer-side comparison preparation. It should not be copied into separate matchers for each UI surface; extract shared behavior only after the contract and real consumers stabilize.
+
+### F.3 Contract coupling exposed by PR #468
+
+The new client currently consumes legacy fields directly:
+- `data.candidates`
+- `candidate.entityType`
+- `candidate.source`
+- `candidate.profile`
+- `candidate.organization`
+- `candidate.catalog`
+- `candidate.capabilities`
+- `candidate.serviceAreas`
+
+This is understandable for the current implementation, but it makes the MKT-DISC-02 compatibility decision concrete. The typed result contract must not silently break this consumer or require a premature all-at-once migration.
+
+Required design:
+1. Preserve the existing response during an explicit compatibility window.
+2. Add a typed normalized result alongside the legacy candidate shape, or define a versioned response transition with a migration plan.
+3. Map the public supplier kind explicitly to `SUPPLIER_PROFILE`; do not infer type from presentation fields.
+4. Validate provider identity, source authority and visibility at the server boundary; client-side source filtering is defense-in-depth, not the privacy boundary.
+5. Keep the local Requirement reference separate from the supplier's canonical identity; do not make a local draft ID a server authority or disclose it to providers.
+6. Keep the supplier result transient unless the buyer explicitly saves a separate local comparison artifact. Do not persist public projections as canonical supplier facts.
+
+### F.4 Scope and quality observations
+
+- Matching uses only `draft.need`; quantity, location and needed-by remain display context, not verified predicates. The UI states this clearly. This is acceptable as an initial text-discovery feature, but it must not claim specification fit, geographic eligibility, capacity sufficiency or delivery feasibility.
+- The client limits displayed supplier results to eight, while the API requests up to thirty. This is a presentation limit, not evidence of comprehensive matching.
+- The test asserts legacy result fields and no-action semantics. Extend later contract tests to cover unknown result kinds, source/visibility mismatch, partial provider failure, stale result handling, and the future typed envelope.
+- The local draft is not modified by a discovery error; the UI reports that the buyer can retry.
+- Public supplier results remain informational and no invitation/contact action is introduced. This correctly respects the current identity/OIDC and supplier response authority pause.
+
+### F.5 Updated integration dependency graph
+
+`#465 local drafts → #466 public organization discovery → #467 public Supplier Network provider → #468 local Requirement-to-public-supplier matching`
+
+All four are open draft work, and #466–#468 are stacked on predecessors. The exact branch bases must be rechecked immediately before any future integration. A mergeable flag is not evidence of independent merge safety.
+
+Recommended sequence:
+1. Validate #465 local persistence/recovery in a real browser, including Android.
+2. Integrate #465 only after its own acceptance evidence.
+3. Retarget and verify #466's incremental diff; validate anonymous public discovery and negative tenant-provider authorization.
+4. Integrate #466.
+5. Retarget #467; resolve the Appendix C filter, publication timestamp and public identifier issues; validate privacy and provider behavior.
+6. Integrate #467.
+7. Retarget #468; validate draft-to-discovery behavior, stale request cancellation, empty/error/partial-provider states, XSS-safe rendering, no writes and no action execution.
+8. Integrate #468 only after the typed-contract compatibility path is decided or explicitly documented as a temporary legacy consumer.
+
+If using squash/rebase, rebase each remaining successor so already-integrated predecessor changes are not reintroduced. If using merge commits, preserve the stack and retarget each successor after its predecessor is merged. No rebase, merge or runtime change is authorized by this audit.
+
+### F.6 Revised work packages
+
+| Task | Updated state |
+|---|---|
+| MKT-DISC-01 | #465–#467 reconciliation complete; #468 adds a fourth dependent layer. |
+| MKT-DISC-02A | Contract decision must now explicitly cover the #468 legacy consumer and compatibility path. |
+| MKT-DISC-03 | Local Requirement draft plus transient public supplier matching is proposed across #465/#468; browser/Android preview remains unverified. |
+| MKT-DISC-06 | Initial read-only Requirement-to-Discovery connection is proposed in #468; durable Requirement-to-Invitation flow remains blocked by authority gates. |
+| MKT-DISC-10 | End-to-end journey remains unverified; the local draft and supplier search are not durable sourcing execution. |
+
+### F.7 Gate decision
+
+PR #468 is a useful, correctly bounded incremental journey connection. Its strongest leverage is proving that buyer demand can reuse public Discovery without creating a second supplier directory or turning local preparation into server authority.
+
+It is not ready to be described as an end-to-end sourcing journey. It does not validate buyer identity, durable Requirement submission, invitation, supplier-authored Proposal, comparison, Quote or Order.
+
+**Next bounded task:** MKT-DISC-02A must decide the typed result compatibility contract with the concrete #468 consumer included. Then MKT-DISC-02B can define positive/negative fixtures and migration sequencing. No runtime, schema, permission, authentication, merge, rebase, deployment or production change is authorized by this appendix.
