@@ -935,3 +935,143 @@ Do not break existing consumers or create a new search API solely to improve typ
 **Gate decision:** Gate A for typed result/action design is sufficiently evidenced to proceed to a bounded contract review. Gate B and Gate C are not passed. No implementation, schema, migration, route, permission, merge, rebase, deployment or production activation is authorized by this audit.
 
 **Follow-on task:** MKT-DISC-02A — review and approve the typed result envelope, initial result discriminants, source/freshness semantics and affordance safety rules; reconcile compatibility with the existing Phase 19.2–19.10 subcontracts. Only after approval should a narrowly scoped implementation task be written.
+
+
+---
+
+## Appendix E — MKT-DISC-02A cross-capability leverage and contract review (2026-12-28)
+
+**Purpose:** Connect the typed Discovery contract to existing Sellify capability investments and identify the smallest reusable leverage points. This is a design/review artifact, not implementation authorization.
+
+### E.1 Strategic finding — Discovery is a network entry and coordination surface
+
+The Discovery Fabric should not be optimized only for search relevance. Its higher-value role is to connect a participant's intent to the correct source authority and next governed journey.
+
+A single result contract can support:
+- Public Marketplace supply discovery.
+- Buyer requirement preparation and sourcing.
+- Seller Center visibility into published offers and buyer demand where policy permits.
+- Business Workspace discovery of internal or network capabilities.
+- Partner/API discovery through explicit scopes and contracts.
+- Embedded commerce and future channels without making the channel a new source of commercial truth.
+
+This is a leverage multiplier because each new experience/channel can reuse the same result semantics, while choosing its own navigation, presentation and interaction pattern. It does not require identical screens or a universal UI.
+
+### E.2 Cross-capability leverage map
+
+| Existing or proposed capability | Reuse through Discovery | Authority that must remain separate | Opportunity unlocked |
+|---|---|---|---|
+| Catalog and Marketplace Listings | Product/service candidate projections and safe source references | Catalog owns canonical product/service; Marketplace owns Listing publication | Public and embedded supply discovery |
+| Offering Composition | Versioned proposition references when published and eligible | Offering owns composition/version; Marketplace owns publication eligibility | Bundles, mixed product/service offers and future proposition types |
+| Supplier Network | Public-safe and tenant-scoped supplier projections | Supplier Network owns profile, qualification and capacity evidence | Supplier discovery without forcing Workspace adoption |
+| Discovery matching/ranking | Hard eligibility, deterministic match and explainable factors | Does not own trust, availability or commercial authority | Reuse across buyer, supplier and partner journeys |
+| Marketplace Requirement | Candidate suggestions linked to a buyer-owned revision | Marketplace owns Requirement, Invitation, Proposal and Clarification | Demand-side network liquidity when no Listing fits |
+| Procurement | Explicit internal sourcing handoff only | Procurement owns internal Demand, RFQ, Award and Purchase Order | Avoids collapsing internal procurement into public sourcing |
+| Pricing and Commerce Quote | Quote-preparation affordance with canonical references | Pricing evaluates; Commerce owns seller Quote and acceptance snapshot | Negotiated and complex offers without discovery inventing prices |
+| Payment, Inventory, Booking, Fulfillment and Logistics | Read-only evidence/status references when approved | Each domain retains its own execution authority | End-to-end journey visibility without a monolithic transaction engine |
+| External providers and partners | Provider identity, source authority, safe references and supported handoff | External source remains authoritative for its own records and execution | Replaceable integrations and interoperable network participation |
+| Local-first UI | `PREPARE_LOCAL` affordance and explicit provisional state | Device storage is not server-accepted commercial truth | Low-friction mobile preparation under weak connectivity |
+
+**Reuse rule:** share the envelope, evidence semantics, safe references, validation and compatibility policy. Do not force all result kinds into one payload, all participant journeys into one lifecycle, or all channels into one UI.
+
+### E.3 A higher-leverage participant loop
+
+The combined Marketplace and Requirement-first architecture creates a repeatable network loop:
+
+1. Buyer discovers current supply.
+2. Buyer compares source-backed evidence and fit.
+3. If supply is insufficient, buyer prepares a local Requirement without creating an account or transmitting data prematurely.
+4. After buyer authority and visibility are established, Marketplace accepts a durable Requirement revision.
+5. Buyer explicitly selects eligible suppliers for Invitations.
+6. Suppliers respond through an authorized channel; a response is not itself a Quote.
+7. Buyer compares proposals and clarifications.
+8. Selected proposal is handed to Commerce for canonical Quote preparation and acceptance.
+9. Commerce Order and operational domains coordinate execution.
+10. Verified outcomes and permitted evidence can improve future discovery, without turning derived scores into canonical trust facts.
+
+The loop is intentionally human-controlled at invitations, supplier selection, proposal comparison and commercial acceptance. No AI/agent runtime is needed.
+
+**Network effect:** more published supply improves discovery; more useful buyer Requirements create qualified demand signals; more supplier responses improve choice; successful governed handoffs create repeat participation. This is a plausible leverage path, not a measured network effect. Baselines for discovery-to-contact, Requirement completion, supplier response, Quote conversion and repeat participation must precede numerical claims.
+
+### E.4 Contract design refinements
+
+The Appendix D envelope is retained, with the following refinements before approval:
+
+1. **Separate contract, provider and source versions.** `contractVersion` describes the normalized wire contract; `provider.version` describes adapter behavior; `source.revision` describes the canonical source record. None substitutes for another.
+2. **Freshness belongs to evidence as well as the result.** A result can combine evidence with different observation times and validity windows. Provide an aggregate freshness summary only as a derived conservative summary; never erase per-evidence freshness. Missing evidence timestamps remain `UNKNOWN`.
+3. **Visibility is a label, not an authorization grant.** The normalized result may describe `PUBLIC`, `NETWORK`, `TENANT`, `PRIVATE` or `CONFIDENTIAL`, plus intended audience scope. Provider filtering and server authorization remain mandatory. A client-supplied audience or channel must never widen access.
+4. **Use safe opaque references.** A `resultId` is a presentation identity, not a canonical entity ID. Source references should be stable, authority-qualified, privacy-safe references. Do not leak sequential database IDs merely to make references stable.
+5. **Affordances describe capability, not executable routes.** A semantic affordance can name the owning authority, target reference, participant context, eligible channels and preconditions. It must not hand a client arbitrary HTTP method/path pairs. The owning service exposes and validates the actual command contract.
+6. **Precondition states are three-valued.** `SATISFIED`, `UNSATISFIED`, `UNKNOWN`; discovery-time evaluation is advisory and must be revalidated at execution.
+7. **Partial federation is first-class.** Preserve provider-level `SUCCESS`, `PARTIAL`, `UNAVAILABLE`, `TIMED_OUT` or `NOT_REQUESTED` status and bounded diagnostics. A failed provider must not be interpreted as no supply, and one provider's failure must not silently erase successful results from others.
+8. **No fabricated precision.** If source revision, publication time, evidence issuer, capacity validity or availability cannot be proven, expose `UNKNOWN`/unassessed or omit the field. Do not synthesize freshness from `evaluatedAt`.
+9. **Typed payloads are additive.** Begin with the three implemented result kinds (product, seller organization, supplier profile). Capability, Offering and external offer kinds remain future extensions until their owning source contracts are proven.
+10. **Contract evolution is explicit.** A single JSON Schema/OpenAPI 3.1 contract can define the discriminated result variants and validation boundary. OpenAPI 3.1 aligns Schema Objects with JSON Schema Draft 2020-12 and supports discriminator-based polymorphic payloads; the discriminator must not replace actual schema validation. [OpenAPI 3.1 specification](https://spec.openapis.org/oas/v3.1.0.html).
+
+### E.5 Highest-leverage implementation opportunities
+
+| Opportunity | Value | Dependency / gate | Disposition |
+|---|---|---|---|
+| One schema validated at provider boundary and federation boundary | Prevents drift across providers and clients | MKT-DISC-02A contract approval | **Do first** |
+| Reuse safe references and evidence model across Marketplace and Requirement candidates | Avoids separate candidate identity/provenance models | Source owners expose references/revisions | **Design now; implement incrementally** |
+| Map affordances to existing owner commands instead of inventing discovery commands | Avoids duplicate transaction APIs and bypass risk | Checkout/detail route contract correction | **Correct before exposing actions** |
+| Use provider status to support resilient partial discovery | Better user feedback under external/provider outage | Existing provider result/error handling review | **Add to contract and tests** |
+| Use the same contract in browser, PWA, partner API and future Seller Center | Reduces per-channel integration cost | Contract compatibility and audience enforcement | **Design now; validate in pilot** |
+| Reuse Discovery candidates in buyer Requirement workflow | Connects supply and demand without persisting search results | Marketplace Requirement authority gates | **After buyer/seller authority gates** |
+| Use aggregate journey metrics to identify the next investment | Directs work by commercial outcome, not feature count | Instrumentation/privacy design and baseline | **Measure before optimizing** |
+
+### E.6 Recommended bounded work packages
+
+**MKT-DISC-02A — Contract decision record**
+- Outcome: approved semantics for envelope, initial kinds, source/version distinctions, visibility, evidence freshness, provider status and affordances.
+- Inputs: Appendix D findings, this Appendix E, current Phase 19 discovery subcontracts, public Supplier Network branch defects and current checkout/detail handlers.
+- Non-goals: runtime code, new routes, schema migrations, authentication changes, new provider, persistent index, action registry, workflow engine or AI runtime.
+- Acceptance: every field has one meaning and owner; unknown values are represented honestly; current three result kinds map without fabricated fields; no affordance can be mistaken for authorization or a raw command.
+- Stop conditions: unresolved authority owner, no safe source reference, incompatible legacy consumer, or proposed requirement to weaken public/tenant isolation.
+
+**MKT-DISC-02B — Schema and compatibility test specification**
+- Outcome: one machine-readable contract source with provider and response validation rules.
+- Inputs: approved 02A decision record.
+- Non-goals: generating a broad SDK ecosystem or replacing all existing contracts.
+- Acceptance: positive and negative fixtures for all current kinds; unknown kind rejection; additive compatibility path for `discoveryVersion: 1.0`; provider status and per-evidence freshness fixtures; privacy-safe serialization tests.
+- Stop conditions: schema cannot express actual owner boundaries or would require false source timestamps/revisions.
+
+**MKT-DISC-02C — Affordance-to-owner mapping**
+- Outcome: every currently advertised action is either mapped to a real owner journey/command or removed from actionable presentation until such journey exists.
+- Inputs: actual checkout request contract, Marketplace detail route availability, tenant Procurement RFQ action, public supplier policy.
+- Non-goals: new transaction authority, anonymous command execution, new seller detail subsystem.
+- Acceptance: product checkout mapping matches the canonical command contract; seller organization has a real detail target or no `view` affordance; tenant RFQ remains tenant-authorized; public supplier results remain non-actionable unless an approved response/contact contract exists.
+- Stop conditions: owner command requires unresolved identity/delegation policy or action would cross authority boundaries.
+
+**MKT-DISC-02D — Evidence and freshness source mapping**
+- Outcome: a per-kind map of which source can provide revision, observed time, validity, issuer and status.
+- Inputs: Catalog, Organization, Supplier Network, Listing and future Offering source contracts.
+- Non-goals: inventing a global freshness service or changing canonical evidence ownership.
+- Acceptance: each field has a source owner and derivation rule; missing values remain UNKNOWN; capacity, trust, availability and match remain distinct.
+- Stop conditions: source cannot substantiate claimed freshness or issuer.
+
+**MKT-DISC-02E — Cross-experience compatibility and failure validation**
+- Outcome: evidence that the same contract can be consumed safely by public Marketplace, local-first Requirement preparation, Seller Center, Workspace and partner API.
+- Inputs: 02B schema, 02C affordance mapping, 02D source mapping.
+- Non-goals: shipping all experiences or AI agents in this work package.
+- Acceptance: browser/mobile and API contract tests; visibility and tenant isolation negatives; partial-provider outage, timeout, stale response and retry behavior; Android-accessible preview status honestly classified.
+- Stop conditions: UI infers authority/freshness from presentation, or failure states misrepresent unknown data as absence.
+
+### E.7 Priority and leverage decision
+
+The most leveraged next action is **MKT-DISC-02A**, followed by a single shared schema/validator specification. Do not begin separate provider implementations or client SDKs first.
+
+The 500-supplier candidate ceiling from Appendix C should remain an explicit scale/completeness limitation and be measured with realistic data. It does not currently justify a persistent search index. The existing read/federation architecture should remain the default until measured latency, completeness, freshness or filtering requirements demonstrate otherwise.
+
+No AI/agent runtime, universal registry, universal workflow engine, orchestration platform, new database, persistent Discovery authority or microservice decomposition is justified by this audit.
+
+### E.8 Verification and authorization status
+
+- Source-derived facts: current-main and unmerged-branch inspection recorded in Appendices A–D.
+- Strategic leverage: derived by connecting the uploaded architecture/capability principles to those source facts; not a claim that all target capabilities are implemented.
+- External standards: OpenAPI 3.1 reference used only to validate the feasibility of a discriminated schema contract.
+- No tests, browser preview or production checks were executed for this appendix.
+- No runtime, schema, migration, permission, authentication, route, merge, rebase, deployment or production changes were made.
+- This appendix does not authorize implementation.
+
+**Gate:** MKT-DISC-02A is ready for a bounded architecture decision review. MKT-DISC-02B–02E remain dependent tasks, not implementation-ready until 02A is approved and the relevant owner contracts are inspected.
