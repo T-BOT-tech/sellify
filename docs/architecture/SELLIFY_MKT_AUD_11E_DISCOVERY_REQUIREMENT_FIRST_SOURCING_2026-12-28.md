@@ -684,3 +684,101 @@ The PRs above were open/draft at the time of this audit. The older `a50af24...` 
 ## Appendix B — Audit change classification
 
 Documentation only. No application code, database schema, migration, permission, authentication, provider, workflow, test, deployment or production behavior was changed by this audit.
+
+
+---
+
+## Appendix C — MKT-DISC-01 exact branch reconciliation follow-up (2026-12-28)
+
+**Verification status:** GitHub metadata, exact branch ancestry, PR patches, changed-file lists, branch source and recorded Actions run results inspected. No branch was rebased, retargeted, edited or merged as part of this follow-up. No local browser or Android preview was executed.
+
+### C.1 Exact current-main comparison
+
+Current `main` was re-read at `56ce6332571670af1a42bc9bf952aa28dac81014`.
+
+The three PR branches share base `a50af24f057047a0fdc3a9e5e507fd708d39b7da`. Comparing that base to current main returns exactly three commits ahead and one changed file:
+
+- `docs/architecture/MARKETPLACE_PROPOSAL_AUTHORITY_ENFORCEMENT_DESIGN.md` — 119 additions, no deletions.
+- No application, backend, schema, migration, authorization or test source changed between the shared base and current main.
+
+Therefore the three-commit divergence is documentation-only, not a source-code conflict demonstrated by the comparison. GitHub currently reports each PR as open, draft, unmerged and `mergeable: true`. This is not an independent approval or proof of behavioral readiness.
+
+### C.2 Confirmed linear stack
+
+| PR | Base branch / SHA | Head branch / SHA | Commits in PR |
+|---|---|---|---:|
+| #465 | `main` / `a50af24f057047a0fdc3a9e5e507fd708d39b7da` | `marketplace/local-requirement-drafts` / `f8e89aa526fedb1b8db53813e4dadd57a104e826` | 8 |
+| #466 | `marketplace/local-requirement-drafts` / `f8e89aa526fedb1b8db53813e4dadd57a104e826` | `marketplace/unified-public-seller-discovery` / `23397d1e369a2581467cbdfe0227d6ed4172f013` | 13 |
+| #467 | `marketplace/unified-public-seller-discovery` / `23397d1e369a2581467cbdfe0227d6ed4172f013` | `marketplace/public-supplier-discovery` / `d39600b8b014a167810be80e84fe62e8a5d2ea07` | 12 |
+
+The stack is incremental and ordered #465 → #466 → #467. Comparing each head to current main reports 8, 21 and 33 commits respectively because each later branch includes its predecessor(s). Do not treat those cumulative counts as independent work.
+
+### C.3 Recorded exact-head Actions results
+
+The Actions runs associated with each exact head SHA were retrieved. All returned runs were completed with conclusion `success`.
+
+- #465: Marketplace Local Requirement Drafts, Supplier Network discovery HTTP authorization regression, Marketplace Cart Currency Integrity, Repository Security Checks, Sellify CI and Perplexity audit inventory.
+- #466: Marketplace Public Seller Discovery, Marketplace Local Requirement Drafts, Supplier Network discovery HTTP authorization regression, Marketplace Cart Currency Integrity, Sellify CI and Perplexity audit inventory.
+- #467: Marketplace Public Supplier Discovery, Marketplace Public Seller Discovery, Marketplace Local Requirement Drafts, Supplier Network discovery HTTP authorization regression, Supplier Network activation authorization, Supplier Network capacity evidence lifecycle, Supplier Network performance visibility, Supplier Network trust qualification visibility, Marketplace Cart Currency Integrity, B2B Pricing Regression, Sellify CI and Perplexity audit inventory.
+
+These are recorded CI results for the PR heads, not a fresh rerun by this audit on a post-integration main head. CodeRabbit comments on all three PRs state that draft PRs were not automatically reviewed; no substantive CodeRabbit review was observed in the fetched PR comments.
+
+### C.4 Source-level findings and required corrections
+
+**MKT-DISC-01-F1 — #465 is correctly local-only, but its regression is not a browser persistence test.**
+
+The implementation uses the existing `loadJSONAsync` / `saveJSONAsync` abstraction, IndexedDB with the existing localStorage fallback, a 50-draft cap, edit/resume/delete, and no network submission. The UI explicitly says the draft is local to the browser and is not sent to Sellify or a supplier.
+
+The focused regression exercises the normalizer and source-level assertions. It does not instantiate the browser UI or verify IndexedDB save → reload → resume → edit → delete behavior. Add a browser-level test or an equivalent deterministic storage/DOM harness before describing the complete local draft journey as verified. The `neededBy` normalizer checks the YYYY-MM-DD shape, not calendar validity; browser date input validation helps normal use, but imported/tampered local data should be normalized defensively.
+
+**MKT-DISC-01-F2 — #466 adds discovery cards, not seller detail or contact journeys.**
+
+The UI explicitly selects `commerce.marketplace,commerce.organization`, debounces search, invalidates stale in-flight responses, renders seller organization cards and deliberately does not claim a click-through route. Keep that limitation explicit. A card is a discovery result, not a verified seller detail page, contact channel, invitation or transaction action.
+
+**MKT-DISC-01-F3 — #467 preserves the public/private provider boundary.**
+
+The new `supplier-network.public` provider is separate from tenant-scoped `supplier-network`. The store query requires an ACTIVE supplier participant, `discoverable=1`, PUBLISHED profile and exact `PUBLIC` profile visibility; each nested Catalog, capability, service-area, capacity, commercial-term and qualification record is separately visibility-filtered. The provider emits no actions, marks capacity as declared/unknown, and sets operational availability to UNASSESSED and commitment to false. The branch tests PUBLIC versus NETWORK visibility, non-discoverable suppliers, nested record visibility, read-only behavior and continued tenant-scoped authorization.
+
+Do not collapse these two providers or make the tenant provider anonymous.
+
+**MKT-DISC-01-F4 — public provider filter declaration exceeds the implemented filter behavior.**
+
+The public provider advertises `unit`, `availabilityFrom` and `availabilityTo` filters. The inspected `discoverSupplierNetworkWithVisibility(..., { publicOnly: true })` implementation applies product/capability/geography, minimum quantity, currency, wholesale/bulk and qualification filters, but does not apply the requested unit or availability date window. The tenant discovery audit payload records unit/date fields, but the public path does not execute those predicates. Either implement and test these filters before advertising them, or remove them from the public provider's supported-filter contract until implemented. Do not silently accept a filter that has no effect.
+
+**MKT-DISC-01-F5 — public supplier publication evidence timestamp is currently lost.**
+
+The public provider's `evidence(row)` reads `row.profile?.publishedAt`. The inspected store projection constructs `profile` without `publishedAt`, even though the SQL participant query selects `p.published_at`. Consequently the evidence timestamp is always null in this path. Carry the publication timestamp into the store projection and test it end-to-end, or explicitly use a different source-observation timestamp. This is a provenance defect, not a reason to invent a timestamp.
+
+**MKT-DISC-01-F6 — public capacity projection should review identifier exposure.**
+
+The public capacity mapper retains `subjectId`, while the provider's top-level comment says internal evidence identifiers are not exposed. Product subject IDs may be public product references; capability subject IDs may be internal row IDs. Define the identifier contract by subject type, map to a stable public reference where possible, and test that internal database identifiers are not leaked accidentally. Public visibility of a capacity record does not automatically make every internal identifier a public identifier.
+
+**MKT-DISC-01-F7 — supplier candidate scan has a bounded completeness ceiling.**
+
+The public store query reads at most 500 supplier participants ordered by organization name before matching and ranking, then returns up to the requested result limit. Above that population, eligible suppliers beyond the first 500 are not considered. This is a real completeness boundary for broad discovery, not proof that a persistent index is already required. Document/measure the limit, add pagination or a bounded candidate-selection strategy when justified, and include it in MKT-DISC-09 performance/freshness evaluation.
+
+### C.5 Recommended integration sequence
+
+Do not merge the cumulative #467 branch as if it were a single isolated change while leaving the two predecessor PRs unresolved. The least ambiguous sequence is:
+
+1. Review and strengthen #465's browser-level local draft persistence/recovery coverage.
+2. Integrate #465 into main.
+3. Retarget #466 to main after #465 is integrated; verify its diff contains only its incremental seller-discovery changes, then run exact-head checks.
+4. Integrate #466.
+5. Retarget #467 to main after #466 is integrated; verify its diff contains only its incremental public Supplier Network changes.
+6. Resolve F4–F6, retain F7 as a documented bounded-scale constraint or implement an explicit pagination/candidate-selection solution, then run focused provider, HTTP authorization, privacy, full CI and Android preview validation.
+7. Only then consider #467 for integration.
+
+Because the branches are stacked, preserve the ancestry deliberately. If using merge commits, merge each predecessor in order and retarget the next PR to main after the merge. If using squash/rebase, rebase the remaining stack so predecessor changes are not reintroduced as duplicate PR diffs. Never merge all three by guessing from GitHub's `mergeable` flag.
+
+### C.6 Revised task disposition
+
+| Task | Updated disposition |
+|---|---|
+| MKT-DISC-01 | **Source reconciliation complete; integration not authorized/performed.** Linear stack confirmed; exact-main delta is documentation-only; sequential integration required. |
+| MKT-DISC-03 | **Partially ready.** Local-only implementation is source-inspected and CI passed; browser persistence and Android journey remain unverified. |
+| MKT-DISC-02 | **Still required.** Add source revision/freshness/provenance and action preconditions to typed result contract; include public supplier publication evidence. |
+| MKT-DISC-09 | **Add explicit 500-candidate completeness ceiling** to search-scale and pagination evaluation. |
+| MKT-DISC-10 | **Still unverified.** No functioning Android browser preview was exercised. |
+
+**Follow-up classification:** Documentation-only audit update. No runtime source, schema, migration, permission, authentication, workflow, test, deployment or production behavior was changed by this follow-up.
