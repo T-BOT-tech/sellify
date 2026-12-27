@@ -1,0 +1,686 @@
+# MKT-AUD-11E — Discovery Fabric, Public Marketplace and Requirement-First Sourcing Integration Audit
+
+**Date:** 2026-12-28  
+**Repository:** `T-BOT-tech/sellify`  
+**Audited main baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
+**Audit type:** Cross-workstream architecture, source and unmerged-branch reconciliation  
+**Status:** Focused source audit complete; full mobile/end-to-end runtime validation not performed  
+**Scope:** Public Marketplace discovery, seller/supplier/capability result types, requirement-first buyer journey, Discovery Fabric, Phase 21 sourcing projections, local-first preparation, durable Requirement/Invitation/Proposal lifecycle and Commerce handoff  
+**Related work:** [Issue #463](https://github.com/T-BOT-tech/sellify/issues/463), [Issue #446](https://github.com/T-BOT-tech/sellify/issues/446), [PR #464](https://github.com/T-BOT-tech/sellify/pull/464), [PR #465](https://github.com/T-BOT-tech/sellify/pull/465), [PR #466](https://github.com/T-BOT-tech/sellify/pull/466), [PR #467](https://github.com/T-BOT-tech/sellify/pull/467), [PR #488](https://github.com/T-BOT-tech/sellify/pull/488), [PR #489](https://github.com/T-BOT-tech/sellify/pull/489), [PR #490](https://github.com/T-BOT-tech/sellify/pull/490), [PR #491](https://github.com/T-BOT-tech/sellify/pull/491), [PR #492](https://github.com/T-BOT-tech/sellify/pull/492), [MKT-AUD-11D / PR #494](https://github.com/T-BOT-tech/sellify/pull/494)
+
+---
+
+## 1. Executive conclusion
+
+Sellify's Marketplace must serve both sides of the commercial network:
+
+- **Supply discovery:** find published products, services, sellers, suppliers, capabilities and eligible propositions.
+- **Demand expression:** allow a buyer to describe a need even when no suitable proposition exists.
+- **Coordination:** identify possible suppliers, explain evidence and fit, invite selected participants, receive proposals and clarify.
+- **Commercial commitment:** hand the buyer's explicit selection to canonical Commerce Quote and Order authorities.
+- **Execution:** preserve the separate authorities for Payment, Inventory, Booking, Fulfillment, Logistics and external providers.
+
+The current repository already contains much of the underlying discovery and sourcing intelligence. The missing work is not a second discovery or sourcing engine. It is the complete, independently governed public Marketplace journey that connects these foundations safely.
+
+The most important architecture decision is:
+
+> **Discovery opportunities are derived matches; Marketplace Requirements are buyer-owned commercial intent; Listings are seller-owned publication representations; Proposals are supplier-authored responses; Quotes and Orders remain Commerce authority.**
+
+These objects must be connected by explicit references, provenance and handoffs. They must not be collapsed into one generic Listing, Opportunity, RFQ, Proposal or Order lifecycle.
+
+This audit confirms five distinct layers:
+
+1. Canonical source authorities (Catalog, Marketplace Listing, Supplier Network, Procurement, Commerce and operational domains).
+2. A derived, federated Discovery Fabric.
+3. A rebuildable search/read projection when justified by scale and freshness needs.
+4. Marketplace-owned buyer Requirements, Invitations, Proposals and Clarifications.
+5. Purpose-built public Marketplace and participant experiences.
+
+**No runtime, schema, migration, authentication, policy, production or deployment change is authorized by this audit.** It records evidence, reconciles existing work and defines bounded tasks only.
+
+## 2. Governing product direction
+
+The governing source is Sellify Part 2 (Stages 9B–9G), which supersedes earlier sequencing where they differ. It establishes that Marketplace search is broader than product search and must support intents such as:
+
+- Buy a product.
+- Find a supplier for a specification.
+- Find a service provider in a geography.
+- Compare offers for a quantity.
+- Find a provider with a capability.
+- Request a solution when no Listing exists.
+- Find supply that can reach a delivery destination.
+- Find rental, subscription or recurring-service propositions.
+
+A product, seller, service, supplier capability, sourcing opportunity and ecosystem capability are different result kinds. Search results must identify what kind of object is being shown and what action is actually supported.
+
+Part 2 also establishes requirement-first discovery: when suitable supply is missing, the buyer can express a structured need and choose its visibility/sourcing scope. Sellify can then identify eligible suppliers or invite responses without inventing supply or claiming a commitment.
+
+The Commercial Architecture Refinement v1.1 reinforces that a coherent proposition may span canonical components and multiple operational lifecycles, while each domain retains its own authority.
+
+The working rule remains:
+
+**One governed capability, many purpose-built experiences, multiple interoperable channels, and one consistent source of commercial truth.**
+
+## 3. Evidence baseline and method
+
+### 3.1 Repository baseline
+
+Current `main` was rechecked. The latest main commit returned by repository commit search was:
+
+`56ce6332571670af1a42bc9bf952aa28dac81014`
+
+The source files below were inspected on this baseline. The unmerged PR branches were inspected separately and are labelled as proposals, not current-main implementation.
+
+### 3.2 Main-branch source evidence
+
+| Source | Confirmed responsibility |
+|---|---|
+| [Discovery provider registry](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/provider-registry.js) | Process-local provider registry; no entity persistence or authorization authority. |
+| [Discovery Fabric bootstrap](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/index.js) | Composes Marketplace product, organization and tenant-scoped Supplier Network providers, matching, ranking, opportunity and intent-translation modules. |
+| [Unified Discovery](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/unified-discovery.js) | Federates selected providers, normalizes market context, matches/ranks deterministically and returns derived non-persistent opportunities. |
+| [Marketplace product provider](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/marketplace-product-provider.js) | Read-only Catalog-backed Marketplace discovery projection, with source authority and action links. |
+| [Marketplace organization provider](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/marketplace-organization-provider.js) | Read-only discovery of canonical Organizations with current Catalog Marketplace presence. |
+| [Tenant Supplier Network provider](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/supplier-network-provider.js) | Federates existing Supplier Network discovery; requires tenant context and actor; its request-quote action targets Procurement RFQ. |
+| [Opportunity model](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/opportunity-model.js) | Deterministic, provenance-bearing derived opportunity; no persistence and no action execution. |
+| [AI intent translation boundary](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/ai-intent-translation.js) | Injected translator boundary only; AI can translate natural language to allowlisted structured intent, not generate candidates, rank, score trust, authorize or execute. |
+| [Discovery matching](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/matching-contract.js) | Hard eligibility constraints before soft deterministic match score; score is distinct from trust. |
+| [Explainable ranking](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/backend/lib/discovery/explainable-ranking.js) | Ranks eligible candidates and explains factors; does not own trust, source truth or execution. |
+| [Phase 19.12 handoff](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/PHASE19.12_IMPLEMENTATION_HANDOFF.md) | Discovery Fabric cumulative exit record; read-only, derived, non-persistent, non-executing. |
+| [Phase 19.12 structural regression](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/phase0/phase19.12-full-ecosystem-discovery-exit-regression.mjs) | Structural assertions for provider, matching, ranking, opportunity, unified API and AI boundary. |
+| [Phase 21 sourcing opportunity](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/app/src/phase21-sourcing-opportunity.js) | Derived opportunity over Agriculture commodity, Procurement demand and Supplier Network capability/supply. |
+| [Phase 21 supply gap](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/app/src/phase21-supply-gap-alternative-sourcing.js) | Derived supply-gap and alternative-sourcing projection; no Inventory fact, reservation, award or transaction authority. |
+| [Phase 21 handoff](https://github.com/T-BOT-tech/sellify/blob/56ce6332571670af1a42bc9bf952aa28dac81014/PHASE21.9_IMPLEMENTATION_HANDOFF.md) | Delegation-only handoff to existing Procurement and Commerce authorities. |
+
+### 3.3 Unmerged work inspected
+
+The following work is open/draft and must not be described as shipped:
+
+| PR | Branch / relationship | Current proposal |
+|---|---|---|
+| #464 | Direct from older main baseline `a50af24...` | Marketplace Buyer Requirement and Sourcing Journey contract. |
+| #465 | Direct from older main baseline `a50af24...` | Local-first buyer requirement drafts in the existing public Marketplace. |
+| #466 | Stacked on #465 | Public seller/organization discovery in Marketplace buyer search. |
+| #467 | Stacked on #466 | Public-safe Supplier Network discovery provider and Marketplace supplier cards. |
+| #484–#485 | Earlier sourcing-response branch chain | Buyer-private sourcing decision dossier and buyer-recorded response evidence follow-up. |
+| #486 | Stacked on #485 | Supplier Proposal authority readiness audit. |
+| #487 | Stacked on #486 | Proposed purpose-specific connected-seller Proposal-submit authorization. |
+| #488 | Stacked on #487 | Requirement → Invitation → Proposal → Clarification → comparison → Commerce Quote handoff lifecycle contract. |
+| #489 | Stacked on #488 | Lifecycle implementation-readiness matrix. |
+| #490 | Stacked on #489 | Policy decision register and recommended defaults. |
+| #491 | Direct from current main baseline | Proposal authority acceptance criteria; policy proposal, not implementation. |
+| #492 | Direct from current main baseline | Contextual-role mutation/audit atomicity implementation with reported exact-head CI validation; still open/draft/unmerged. |
+| #493 | Direct from current main baseline | Current-versus-target Listing projection correction. |
+| #494 | Direct from current main baseline | MKT-AUD-11D Listing target and Offering lifecycle audit. |
+
+### 3.4 Verification limits
+
+This audit inspected current-main source, regression definitions, relevant unmerged PR diffs and branch contents. It did not run these regressions, browser tests, live HTTP journeys, a mobile preview or production checks. PR descriptions and existing handoff reports are not a substitute for re-running tests on an accepted integration head.
+
+## 4. Current-state findings
+
+### MKT-11E-01 — Discovery Fabric is already a reusable federation and matching layer
+
+**Status:** Implemented on current main; Phase 19.12 handoff reports cumulative exit PASS.
+
+The Discovery Fabric currently composes:
+- `commerce.marketplace` product discovery.
+- `commerce.organization` discovery for organizations with public Marketplace presence.
+- `supplier-network` tenant-scoped Supplier Network discovery.
+
+It normalizes market context, applies hard eligibility constraints before ranking, ranks deterministically, explains the factors, preserves source authority/evidence/action references and derives opportunity objects.
+
+The Discovery Opportunity model explicitly declares:
+- `derived: true`
+- `persistent: false`
+- `executableHere: false`
+- `owningDomainRequired: true`
+- AI ranking disabled.
+
+**Leverage:** Reuse this fabric as the common discovery composition and match layer. Do not create a second Marketplace search/ranking/sourcing engine.
+
+**Boundary:** Discovery does not own canonical Listings, supplier profiles, requirements, proposals, Quotes, Orders or operational commitments.
+
+### MKT-11E-02 — Public and tenant-scoped Supplier Network discovery must remain separate providers
+
+**Status:** Tenant-scoped provider is current main; public-safe provider is proposed in PR #467.
+
+The current `supplier-network` provider requires `chatId` and an actor, delegates to existing tenant-scoped Supplier Network discovery, and returns a request-quote action targeting the tenant Procurement RFQ route. It is not an anonymous public supplier search endpoint.
+
+The server's unified discovery handler checks whether the requested provider set includes `supplier-network`. When it does, the handler requires a tenant, session and `supplier-network:discovery:discover` permission. The default unified provider set includes this provider. Consequently, public Marketplace callers must pass an explicit public provider allowlist rather than call the default provider set.
+
+PR #466 already proposes an explicit allowlist of:
+- `commerce.marketplace`
+- `commerce.organization`
+
+PR #467 adds a distinct `supplier-network.public` provider. Its inspected branch source:
+- Reads through `discoverPublicSupplierNetwork()`.
+- Requires the supplier to be active/discoverable and the profile to be explicitly `PUBLIC`.
+- Filters each supplier-owned Catalog/capability/service-area record by its own public visibility.
+- Uses a buyer-safe field projection.
+- Omits private relationship data, private contact references, supplier SKU and private evidence identifiers.
+- Exposes declared capacity as `DECLARED`/self-reported or `UNKNOWN`, not operational availability.
+- Sets `operationalAvailability: 'UNASSESSED'` and `commitment: false`.
+- Exposes no actions from the public supplier provider.
+
+The branch regression specifically tests PUBLIC versus NETWORK visibility, inactive discoverability, record-level visibility filtering, private-field leakage, read-only behavior and continued tenant-scoped discovery requirements.
+
+**Disposition:** KEEP the two Supplier Network providers separate. REUSE the new public-safe projection if its branch is reviewed, rebased, tested and accepted. Never remove tenant authorization to make the private provider appear public.
+
+### MKT-11E-03 — Public Marketplace search currently has more than one discovery surface
+
+**Status:** Current main has separate listing and Discovery endpoints; public seller/supplier experience enhancements are unmerged.
+
+Current public product search remains `GET /api/marketplace/search`, which reads Catalog-flag-backed Marketplace listings.
+
+The Discovery Fabric has a separate `/api/discovery` route and provider selection. Public product/organization discovery can be composed without tenant authentication by selecting only public providers. Supplier Network federation requires an authenticated tenant context unless the separate public provider is used.
+
+PR #466 proposes a public Marketplace UI integration:
+- Explicit public provider allowlist.
+- Debounced search.
+- Stale-response protection.
+- Seller organization cards.
+- Clear description that these are organizations with Catalog items currently marked for Marketplace presence.
+- No unsupported seller click-through route.
+- No transaction or identity side effect.
+
+PR #467 extends this with public Supplier Network profile cards and a distinct public provider.
+
+**Gap:** These public seller/supplier cards are additional discovery result sections; they do not yet establish a complete unified result experience for every target result kind or a canonical detail/action journey.
+
+**Disposition:** ADAPT the existing Marketplace search experience and Discovery Fabric composition. Do not replace the current listing endpoint or add a duplicate search engine.
+
+### MKT-11E-04 — Marketplace Requirement is a separate durable buyer-intent authority, not a Discovery Opportunity
+
+**Status:** Target contract in PR #464 and #488; no durable public Marketplace Requirement runtime established on current main by this review.
+
+PR #464 defines a Marketplace-owned Requirement resource and lifecycle. PR #488 refines the complete Requirement/Invitation/Proposal/Clarification model and distinguishes:
+- `DRAFT_LOCAL`: unsent browser/device-local state.
+- `SUBMITTED`: server-accepted Requirement under verified buyer authority.
+- `OPEN`, `PAUSED`, `CLOSED`, `CANCELLED`, and an informational `FULFILLED` state.
+- Separate Invitation and Proposal lifecycles.
+- Exact Requirement revisions answered by Proposals.
+- Buyer-controlled visibility and invitation.
+- Explicit, immutable Proposal versions and clarifications.
+- Selection as a precondition to Quote preparation, not Quote acceptance.
+
+The current Discovery Opportunity is a derived, non-persistent match between an intent and a candidate. It is not a buyer-authored request, a durable Requirement, an Invitation, a Proposal, a Quote or a commitment.
+
+**Critical distinction:**
+
+| Object | Meaning | Persistence / owner |
+|---|---|---|
+| Search intent | What the buyer is asking the search system to find now | Transient query context |
+| Discovery candidate | A source-backed seller, product, supplier or other result | Read projection from source authority |
+| Discovery Opportunity | A deterministic eligible match with evidence and action links | Derived/non-persistent Discovery Fabric output |
+| Local Requirement draft | Buyer-prepared need not yet submitted | Device-local provisional state |
+| Marketplace Requirement | Buyer-owned durable sourcing request and visibility | Marketplace |
+| Invitation | Buyer-controlled request to a named eligible supplier | Marketplace |
+| Supplier Proposal | Supplier-authored response under proven authority | Marketplace |
+| Commerce Quote | Canonical seller-issued commercial offer | Commerce |
+| Order | Accepted commercial transaction | Commerce |
+
+**Leverage:** Reuse Discovery Fabric outputs to help populate and explain candidates for a Requirement. Preserve the original buyer Requirement as its own immutable/revisioned intent record. Do not persist every search query or derived opportunity as a Requirement.
+
+### MKT-11E-05 — Local-first Requirement preparation is a valuable low-friction first stage
+
+**Status:** Proposed implementation in PR #465; not on current main.
+
+PR #465 adds a requirement recovery composer directly into the existing Marketplace buyer surface:
+- Appears when no Listings match.
+- Remains available even when Listings exist, because a buyer may need more specific terms.
+- Captures a human description, quantity/scale, location, needed-by date and optional details.
+- Saves locally through existing asynchronous IndexedDB storage with the existing localStorage fallback.
+- Allows resume/edit/delete.
+- Caps stored drafts and does not silently discard older drafts.
+- Does not collect contact details or infer channel identity.
+- Clearly says the draft is private to the browser/device and is not sent to Sellify or a supplier; it is not an RFQ, Quote or Order.
+
+Its regression checks local-only behavior, input normalization, bounds, storage hydration, no network call, no contact/identity capture and both no-results and results-present entry points.
+
+**Leverage:** This is a strong first-release capability because it captures unmet demand without waiting for durable buyer identity, supplier invitations or moderation authority.
+
+**Limit:** Device-local drafts do not automatically synchronize across devices, browser profiles or channels. They are not server-accepted Requirements. UI must preserve this truth and must not label a saved local draft as submitted.
+
+**Disposition:** REUSE the existing Marketplace surface and IndexedDB abstraction. Avoid a parallel local draft store or premature server submission.
+
+### MKT-11E-06 — Phase 21 is useful but specialized; it is not the generic Marketplace Requirement engine
+
+**Status:** Implemented derived sourcing modules on current main.
+
+Phase 21 provides:
+- Demand/requirement projections.
+- Deterministic commodity matching.
+- Sourcing opportunities.
+- Supply-gap and alternative-sourcing projections.
+- Discovery ranking integration.
+- Delegation-only Procurement and Commerce handoff contracts.
+
+However, its canonical references are explicitly specialized:
+- Demand reference authority: `procurement`.
+- Commodity reference authority: `agriculture`.
+- Supplier/capability reference authority: `supplier_network`.
+
+Phase 21's `deriveSupplyGap()` and `createSourcingOpportunity()` are pure derived projections with no persistence, authorization, award, inventory reservation, order, payment or provider execution authority. Its handoff contract delegates to existing Procurement or Commerce authorities and creates no records itself.
+
+**Conclusion:** Phase 21 is a reusable pattern and a specialized sourcing capability, not a generic Marketplace buyer Requirement or RFQ authority.
+
+**Leverage:** Reuse its deterministic matching, evidence, alternative-sourcing, supply-gap and safe handoff patterns where relevant. For agriculture/commodity scenarios, a Marketplace Requirement may reference or adapt the specialized capability through an explicit contract. Do not rewrite its Procurement/Agriculture references into generic Marketplace semantics or force every service/product/rental requirement through commodity matching.
+
+### MKT-11E-07 — Requirement → Invitation → Proposal is a Marketplace lifecycle, not Procurement RFQ
+
+**Status:** Architecture contract in PR #488; runtime not established on current main.
+
+PR #488 defines:
+- Marketplace Requirement and revision lifecycle.
+- Buyer-controlled Invitation lifecycle.
+- Supplier-authored, immutable Proposal versions.
+- Clarification linked to Requirement and Proposal revisions.
+- Proposal expiry, withdrawal, supersession and buyer selection.
+- Public, invited-supplier and private-buyer visibility.
+- Offline/provisional states, idempotency, concurrency and conflict behavior.
+- Explicit handoff to canonical seller-side Commerce Quote.
+
+The contract explicitly says:
+- A local buyer response note or manually recorded external response is not a supplier-authored Proposal.
+- A Proposal is not a Quote, accepted offer, Order, Procurement Award, PO, reservation, inventory commitment or payment instruction.
+- A Marketplace Requirement is not Procurement Demand/RFQ.
+- Supplier response is not Procurement Award.
+- The buyer's selection does not automatically create a Quote or Order.
+
+**Disposition:** REUSE PR #488 as the lifecycle contract after its dependency stack and policy decisions are reconciled. Do not create another RFQ or proposal engine.
+
+### MKT-11E-08 — Durable buyer Requirement and connected-seller Proposal submission are blocked by real authority gates
+
+**Status:** Confirmed readiness blockers in PRs #486, #489, #490 and #491; authentication/provider implementation remains paused.
+
+The buyer must have a server-verifiable ownership authority before Sellify accepts a durable Requirement, private activity or confidential sourcing request. A device ID, name, email, phone, Telegram identifier or arbitrary client-supplied buyer ID is not proof of buyer authority.
+
+The current project boundary explicitly pauses OIDC/provider/session implementation. This audit does not resume it or introduce another identity system.
+
+Connected seller Proposal submission is also not ready merely because a user has a seller role:
+- Current `marketplace_seller_admin` and `marketplace_seller_staff` contextual roles grant existing Marketplace order operations, not Proposal authorship.
+- No current-main `marketplace_proposals:submit` permission is established.
+- Existing contextual-role assignment/revocation allows active owners and managers through the generic membership-role management path.
+- Granting Proposal submission to seller-admin without considering delegation would allow managers to indirectly delegate that capability.
+- PR #487 proposes a purpose-specific permission and a decision on owner-only versus owner/manager delegation.
+- PR #490 recommends conservative policy defaults but does not approve them.
+- PR #491 converts the proposed rule into acceptance criteria; it does not implement the policy.
+
+PR #492 addresses a separate integrity issue: contextual-role mutation and audit append atomicity. Its issue update reports full Sellify CI and focused checks passing on exact head `dd039b715e912032ef5530fd3e2d594b4fa8cff0`. The PR remains open/draft/unmerged and preserves current owner/manager authorization behavior; it does not implement owner-only delegation or Proposal-submit permission.
+
+Independent sellers remain on an approved external inquiry path until a separately reviewed proof-of-control and seller-authorship contract exists. Buyer-entered notes or manually received messages must remain clearly unverified.
+
+**Disposition:** Keep durable Requirement submission and supplier-authored Proposal runtime gated. Do not use spoofable actor IDs, static reviewer allowlists, tenant roles as platform authority or workarounds to the paused identity track.
+
+### MKT-11E-09 — Public supplier evidence must be presented without turning declarations into verified capacity
+
+**Status:** Existing Supplier Network evidence plus proposed public-safe projection.
+
+PR #467's public supplier projection intentionally preserves:
+- Supplier profile and capability source authority.
+- Public record visibility.
+- Capacity quantity/unit/period where explicitly public.
+- Declared evidence quality and observation/validity times.
+- `operationalAvailability: 'UNASSESSED'`.
+- `commitment: false`.
+- No direct transaction actions.
+
+This aligns with Part 2's requirement to distinguish evidence, availability, seller verification, Listing publication and operational commitment.
+
+**Required UI language:** Public profile, declared capability, supplier-stated capacity, stale/unknown evidence, and verified evidence must be visibly distinct. A verified qualification does not verify every product or capacity claim. A published profile does not establish active Marketplace seller participation or Listing approval.
+
+**Disposition:** REUSE source provenance and field allowlists. Never collapse Supplier Network qualification, seller verification, public profile visibility, Marketplace participation and Listing publication into one badge or status.
+
+### MKT-11E-10 — Discovery action links must be target- and authority-aware
+
+**Status:** Existing source action links; target contract must be extended for the broader Marketplace model.
+
+Current Marketplace Product provider returns a `checkout` action to the existing Marketplace checkout path. The tenant Supplier Network provider returns a Procurement RFQ action. The proposed public Supplier Network provider returns no action.
+
+These are not interchangeable:
+- A Catalog Product/Service result may offer the existing checkout route, subject to server-side revalidation.
+- An Offering-version Listing needs a version-aware configure/Quote action before direct purchase can be claimed.
+- An external offer snapshot may support inquiry or a governed handoff, not necessarily checkout.
+- A public Supplier Network profile may be informational only until a valid inquiry/invitation path exists.
+- A derived Opportunity can link to an owning-domain action but cannot execute it.
+- A Marketplace Requirement invitation is a buyer-controlled Marketplace command, not a Procurement RFQ action.
+
+**Required contract:** Each candidate/result must carry a typed result kind, source authority, source entity reference, evidence/provenance, freshness, visibility, and a list of actions with explicit preconditions and owning authority. The client must render only actions returned by the trusted server contract and must not infer them from card type or URL availability.
+
+**Disposition:** ADAPT action contracts as typed targets and lifecycle capabilities are introduced. Never attach a generic `checkout` or `request-quote` action to every discovery candidate.
+
+### MKT-11E-11 — Search/read model and Discovery Fabric are complementary, not competing systems
+
+**Status:** Part 2 target architecture; current main Discovery Fabric is live provider composition, not a dedicated persisted search index.
+
+Part 2 calls for a dedicated Marketplace search/read model separated from canonical business records. It is a derived, rebuildable representation and must not mutate canonical Product, Seller, Price or Availability truth.
+
+Current Phase 19 is a process-level provider registry and live federated composition. It declares no Discovery Opportunity persistence. These statements do not conflict:
+- Discovery Fabric composes providers, evaluates intent, matches, ranks and derives current opportunities.
+- A future search/read projection may provide fast, filtered retrieval from approved public source projections.
+- The search/read projection is derived and rebuildable, not a canonical authority.
+- Discovery Opportunity remains ephemeral unless a separate domain has a reason to persist a business record.
+- Marketplace Requirement/Invitation/Proposal are durable Marketplace-owned business records.
+
+**Recommendation:** Do not add a dedicated index just because Part 2 describes the target. First validate scale, latency, filtering, geography, freshness, pagination and operational cost against the current provider model. When justified, add a rebuildable projection behind existing provider contracts, with source revision, publication visibility and invalidation semantics. Do not add a second registry, ranking stack or authority.
+
+### MKT-11E-12 — Current public Marketplace UI integration is incomplete as an end-to-end journey
+
+**Status:** Main has product Listing search/cart/checkout; local Requirement drafts and public seller/supplier cards are proposed on stacked unmerged branches.
+
+The proposed #465–#467 work provides valuable entry points:
+- Search existing Listings.
+- Describe unmet need.
+- Save a private local draft.
+- Discover seller organizations.
+- Discover public Supplier Network profiles.
+
+But it does not yet prove:
+- A public buyer can submit a durable Requirement.
+- Supplier candidates can be invited through a trusted Marketplace command.
+- A supplier can authenticate/prove authorship and submit a durable Proposal.
+- Clarification, comparison and revision can be completed.
+- A selected Proposal can become a canonical Commerce Quote.
+- The Quote can be accepted into an Order and followed through Payment/operational outcomes.
+- The whole journey works in an Android browser with offline, timeout, retry, stale-data and identity continuity behavior.
+
+**Disposition:** Keep the existing Marketplace experience as the public entry point; add progressive requirement-first capability without forcing Workspace. Build and verify the full journey as a functioning mobile preview before claiming completion.
+
+## 5. Unified target model and journey
+
+### 5.1 Authority chain
+
+`Canonical source domains → governed public projections → Discovery Fabric → buyer decision → Marketplace Requirement/Invitation/Proposal → Commerce Quote → accepted Commerce Order → owning operational domains`
+
+Each arrow is a typed, validated handoff. A downstream object must preserve references to the exact upstream source revisions that informed it.
+
+### 5.2 Distinct aggregates
+
+| Aggregate / projection | Owner | Lifecycle |
+|---|---|---|
+| Catalog Product/Service | Catalog | Canonical item lifecycle |
+| Offering and immutable Offering version | Offering Composition | Draft, publish, supersede, suspend, retire |
+| Marketplace Listing | Marketplace | Draft, submit, review, publish, withdraw, suspend, retire |
+| Supplier profile/capability/qualification/capacity | Supplier Network | Source-owned lifecycle and evidence status |
+| External offer snapshot | Marketplace adapter / external source | Immutable captured revisions, refresh, expiry, withdrawal |
+| Discovery candidate/opportunity | Discovery Fabric | Derived per query/evaluation; non-persistent |
+| Search/read projection | Discovery/search infrastructure | Rebuildable derived projection |
+| Buyer Requirement | Marketplace | Local draft then durable submitted/open/paused/closed/cancelled lifecycle |
+| Invitation | Marketplace | Draft/sent/delivered/viewed/accepted/declined/expired/withdrawn/closed |
+| Supplier Proposal | Marketplace | Draft/submitted/clarification/superseded/withdrawn/expired/selected/closed |
+| Clarification | Marketplace | Version-linked question/answer lifecycle |
+| Quote and accepted commercial snapshot | Commerce | Seller-issued Quote and explicit acceptance |
+| Order | Commerce | Canonical accepted transaction |
+| Payment/Inventory/Booking/Fulfillment/Logistics | Respective domains | Independent execution and evidence |
+
+### 5.3 End-to-end buyer journey
+
+1. Buyer searches public Marketplace without a mandatory account.
+2. Search returns typed results: product/service Listing, seller organization, public supplier profile/capability and other eligible result kinds.
+3. Result cards show source, seller, commercial meaning, provenance, freshness and action eligibility.
+4. If supply is absent or unsuitable, buyer opens the Requirement composer.
+5. Buyer saves a local-only draft; UI clearly states that it has not been sent.
+6. When trusted buyer ownership and policy gates are satisfied, buyer may submit a durable Requirement with explicit visibility.
+7. Discovery Fabric identifies candidates using only providers allowed for the Requirement's visibility and buyer authority.
+8. Buyer reviews match explanations, evidence and unknowns; no automatic invitation or supplier commitment.
+9. Buyer chooses recipients and sends governed Invitations.
+10. Connected sellers respond only under approved seller participation and Proposal-submit authority. Independent sellers may respond through a separately approved external inquiry path; manually recorded external replies remain unverified.
+11. Proposals preserve exact Requirement revisions, supplier identity, authorship, evidence and commercial basis.
+12. Buyer requests clarifications and compares comparable fields; unknown or stale evidence remains explicit.
+13. Buyer selects an exact Proposal version for Quote preparation.
+14. Authorized seller creates a canonical Commerce Quote through existing Pricing and Commerce authorities.
+15. Buyer explicitly accepts the Quote; Commerce creates the canonical accepted commercial snapshot and Order.
+16. Payment, Inventory, Booking, Fulfillment and Logistics proceed only through their owning authorities.
+17. Buyer and seller experiences display progress from canonical source records and preserve unknown/pending/reconciliation states.
+
+## 6. Public and private provider policy
+
+The public Marketplace must use an explicit public provider set. The tenant-scoped Supplier Network provider must never be included in an anonymous request.
+
+Recommended public provider policy:
+
+| Provider | Public Marketplace | Authenticated Workspace |
+|---|---|---|
+| `commerce.marketplace` | Yes, subject to public Listing visibility | Yes, with contextual access policy |
+| `commerce.organization` | Yes, only organizations with public Marketplace presence | Yes, subject to scope |
+| `supplier-network.public` | Yes, only explicitly PUBLIC supplier/profile/record fields | Yes, as public projection where useful |
+| `supplier-network` | No | Yes, with tenant session and explicit discovery permission |
+| Future external-offer provider | Only if source and participant visibility permit | Only within granted integration scope |
+
+Do not use the Discovery Fabric's default provider set for anonymous public browsing if that set includes the tenant-scoped provider. Continue to pass explicit provider IDs from public UI and validate provider selection server-side.
+
+## 7. Reuse and leverage opportunities
+
+### LVR-11E-01 — One Discovery Fabric, multiple purpose-built result experiences
+
+Reuse provider registry, canonical market context, deterministic matching, explainable ranking and derived opportunities. Public Marketplace, Workspace sourcing and partner experiences can request different provider sets and render different journeys without creating new discovery engines.
+
+### LVR-11E-02 — One public-safe Supplier Network projection
+
+Reuse the exact PUBLIC visibility filter and field allowlist from the proposed `supplier-network.public` adapter. This enables independent supplier discovery without exposing tenant relationships or weakening private Supplier Network authorization.
+
+### LVR-11E-03 — Requirement capture at the moment of unmet demand
+
+Reuse the Marketplace surface and IndexedDB storage for local drafts. This captures demand while the buyer is already searching, including when Listings exist but do not satisfy exact specifications.
+
+### LVR-11E-04 — One Marketplace Requirement lifecycle across categories
+
+A single Marketplace Requirement aggregate can support product, service, capability and mixed intent through typed requirement lines and contextual attributes. It must not require every business model to use Agriculture commodity semantics or Procurement records.
+
+### LVR-11E-05 — Specialized capability adapters
+
+Phase 21's commodity/supply-gap logic can remain a specialized provider/adapter for Agriculture and other matching domains can be added only when justified. This expands coverage without turning Phase 21 into the generic requirement engine.
+
+### LVR-11E-06 — One proposal-to-Quote handoff
+
+Reuse the existing seller-side Commerce Quote authority and accepted Quote → Order conversion. A selected Proposal is a preflight input, not a Quote. Preserve the exact Proposal revision and commercial basis through Quote creation.
+
+### LVR-11E-07 — One source evidence model across UI and AI-agent-ready engineering records
+
+Each result, Requirement, Invitation, Proposal and handoff can be represented with stable IDs, source authority, revision, evidence, visibility, actor/authority and action eligibility. This supports later audit automation and agent-ready tasks without shipping an AI runtime to customers.
+
+### LVR-11E-08 — A progressive search read model
+
+Start with existing provider composition. If measured scale requires it, add a derived/rebuildable index behind the same provider contract. This avoids prematurely adopting a second search stack while preserving the 2033 architecture direction.
+
+## 8. Required invariants and regression matrix
+
+| Area | Required cases |
+|---|---|
+| Public provider selection | Anonymous public request includes only public providers; private tenant provider is rejected or requires tenant session and permission |
+| Provider privacy | PUBLIC vs NETWORK/PRIVATE/CONFIDENTIAL profile and record; private contacts, evidence, relationship IDs and SKU never leak |
+| Result typing | Product, seller, supplier, capability, sourcing opportunity and future result kinds remain distinguishable |
+| Action eligibility | Catalog checkout, Offering configure/Quote, supplier inquiry, invitation and Procurement RFQ actions are not conflated |
+| Discovery provenance | Source authority, entity reference, source revision/time and evidence quality are preserved |
+| Availability | Declared capacity is not operational availability; stale/unknown evidence cannot satisfy hard constraints |
+| Local Requirement draft | IndexedDB persistence, localStorage fallback, resume/edit/delete, size limits, offline reload, device-local disclaimer, no network writes |
+| Durable Requirement | Buyer principal ownership, server-side visibility, privacy, revision, idempotency, concurrency, cancellation and abuse policy |
+| Invitation | Buyer authority, selected recipient, visibility, delivery evidence, idempotency, withdrawal and expiry |
+| Proposal | Connected seller actor/participation/permission, immutable revision, exact Requirement/Invitation scope, no cross-supplier leakage |
+| Independent seller | External inquiry path, no fake tenant/user/customer/Catalog identity, buyer-recorded reply never mislabelled supplier-authored |
+| Clarification/comparison | Proposal revision binding, comparable basis, unknowns/stale evidence, correction and withdrawal |
+| Commerce handoff | Seller authority, customer relationship, Pricing evaluation, exact Proposal lineage, idempotency, explicit acceptance, immutable Quote/Order snapshot |
+| Procurement separation | No automatic Procurement Demand/RFQ/Award/PO from Marketplace Requirement or Proposal |
+| Operations | No Inventory/Booking/Payment/Fulfillment/Logistics mutation from discovery, invitation or Proposal selection |
+| Mobile journey | Android viewport/touch, responsive UI, keyboard, accessibility, loading/empty/error states, offline drafts, stale responses, retry and recovery |
+| End-to-end | Anonymous browse → local draft → durable Requirement when authorized → invite → Proposal → clarification → comparison → Quote → accepted Order |
+
+## 9. Prioritized implementation-ready tasks
+
+These tasks are recommendations, not implementation authorization.
+
+### MKT-DISC-01 — Reconcile and integrate the public discovery branch stack
+
+**Outcome:** One accepted public Marketplace provider/UI change based on current main.
+
+**Work:** Reconcile PR #465 → #466 → #467 against current main `56ce6332571670af1a42bc9bf952aa28dac81014`. PR #465 and #464 are based on older `a50af24...`; #466 is stacked on #465; #467 is stacked on #466. Preserve the exact provider allowlist, stale-response handling, PUBLIC record filtering, field allowlist and local-only semantics.
+
+**Acceptance:** Clean current-main ancestry; no duplicate UI handlers or providers; focused regression and HTTP authorization tests run on exact final head; public requests do not invoke tenant-only provider; all public supplier data is allowlisted.
+
+**Non-goals:** No durable Requirement, invitation, Proposal, auth/OIDC or platform moderation implementation.
+
+### MKT-DISC-02 — Finalize typed Discovery result and action contract
+
+**Outcome:** A versioned, typed candidate/result contract that safely supports current and future result kinds.
+
+**Work:** Specify result kind, source authority, source entity/revision, provenance, visibility, freshness, evidence quality, match explanation and supported actions/preconditions. Ensure actions are target-aware.
+
+**Acceptance:** Tests prove no generic checkout/quote action leaks to suppliers, capabilities, external offers or derived opportunities; every action routes to the owning authority and revalidates at execution.
+
+**Dependency:** MKT-DISC-01 and MKT-AUD-11D.
+
+### MKT-DISC-03 — Preserve and complete the local-first Requirement entry
+
+**Outcome:** A buyer can save and resume an unsent Requirement draft in the public Marketplace.
+
+**Work:** Review PR #465's implementation and regression, reconcile on current main, then verify in a functioning Android browser preview. Keep no-results and results-present entry points.
+
+**Acceptance:** Device-local state is resilient, clearly provisional, accessible, and never represented as submitted or shared.
+
+**Dependency:** MKT-DISC-01.
+
+### MKT-DISC-04 — Reconcile Requirement lifecycle contracts and policy decisions
+
+**Outcome:** One canonical Marketplace Requirement/Invitation/Proposal/Clarification contract without duplicate documents or contradictory state semantics.
+
+**Work:** Reconcile #464, #488, #489 and #490; confirm which document is the canonical current contract and link the others as evidence/decision history. Resolve material amendments, deadlines, retention, attachments, moderation, contact disclosure, mixed requirements and independent-seller response rules.
+
+**Acceptance:** One agreed lifecycle/state model, visibility matrix, source/actor authority matrix, privacy policy, error/recovery contract and versioned handoff to Commerce. Recommendations are explicitly accepted or rejected by the appropriate authority; no silent policy activation.
+
+**Dependency:** MKT-DISC-02 and separate policy approval.
+
+### MKT-DISC-05 — Close the buyer-ownership and seller-authorship authority gates
+
+**Outcome:** Trusted buyer Requirement submission and connected-seller Proposal authorship become implementable without identity shortcuts.
+
+**Work:** Respect the paused authentication/OIDC boundary. Reconcile PR #491 policy proposal, PR #492 atomicity change and the current role assignment behavior. Do not widen Marketplace order roles or use client-supplied actor IDs.
+
+**Acceptance:** Server-derived actor and represented-party authority, scope, purpose, delegation, revocation and audit are explicitly governed and adversarially tested. Independent seller proof-of-control remains separately designed.
+
+**Dependency:** Explicit policy and identity/platform authority authorization. Until then, durable Requirement and Proposal commands remain gated.
+
+### MKT-DISC-06 — Integrate discovery candidates with Marketplace Requirements
+
+**Outcome:** A durable Requirement can invoke public-safe Discovery with its visibility and context applied.
+
+**Work:** Reuse Discovery Fabric; map typed Requirement intent into normalized market context; select public/private provider sets; preserve match factors, exclusions, evidence freshness and candidate references; let the buyer choose invitations.
+
+**Acceptance:** No hidden supplier is revealed; no automatic invitation; no source evidence becomes a commitment; no persistent Opportunity is created merely by a search. Requirement and candidate snapshots remain traceable.
+
+**Dependency:** MKT-DISC-02, MKT-DISC-04 and MKT-DISC-05 for durable/private requests.
+
+### MKT-DISC-07 — Implement Invitation and Proposal runtime only after authority gates
+
+**Outcome:** Buyer-controlled Invitations and supplier-authored immutable Proposals.
+
+**Work:** Use the #488 lifecycle; connected sellers require approved participation and purpose-specific Proposal permission; external sellers use a separately approved channel/proof path. Preserve delivery evidence, revisions, expiry, clarification and confidentiality.
+
+**Acceptance:** Idempotent, auditable state transitions; no false delivery/view claims; no cross-supplier disclosure; buyer-recorded external replies never become verified Proposals.
+
+**Dependency:** MKT-DISC-04 and MKT-DISC-05.
+
+### MKT-DISC-08 — Complete Proposal comparison and canonical Commerce Quote handoff
+
+**Outcome:** Explicit buyer selection of an exact Proposal version leads to authorized seller-side Quote preparation.
+
+**Work:** Reuse shared Pricing and canonical Commerce Quote/Order; map customer relationship and commercial basis; preserve Proposal and Requirement revision references; do not route Marketplace sourcing into Procurement Award/PO.
+
+**Acceptance:** No client-trusted total, automatic acceptance or Order creation; immutable accepted commercial snapshot; retries and unknown outcomes recover safely.
+
+**Dependency:** MKT-DISC-07.
+
+### MKT-DISC-09 — Decide whether/when a persistent search read model is justified
+
+**Outcome:** Evidence-based decision on live provider composition versus a derived search index.
+
+**Work:** Measure query latency, candidate volume, filter complexity, geography, freshness, provider failure, pagination, rebuild and operational cost. If required, define a rebuildable read projection behind existing provider contracts.
+
+**Acceptance:** Decision supported by measured thresholds and recovery design. No new search/index authority or duplicated ranking stack.
+
+**Dependency:** MKT-DISC-01 and real scale/performance evidence.
+
+### MKT-DISC-10 — Deliver complete Android-accessible end-to-end preview
+
+**Outcome:** Working public buyer and seller sourcing experience with isolated test data.
+
+**Work:** Exercise browse, seller/supplier discovery, local draft, authorized Requirement, invitation, Proposal, clarification, comparison, Quote, accepted Order and canonical downstream status. Include disconnected, stale, timeout, retry, revoked authority and partial outcome paths.
+
+**Acceptance:** Source-connected, responsive, accessible preview; actual journey evidence; accurate distinction between local, server-accepted, pending, unknown and completed states.
+
+**Dependency:** MKT-DISC-01 through MKT-DISC-08 as each gated capability becomes available.
+
+## 10. Readiness assessment
+
+| Gate | Result | Reason |
+|---|---|---|
+| Discovery Fabric foundation | **Passed as source-inspected current-main capability** | Phase 19 provider/matching/ranking/opportunity source and exit artifacts exist. This audit did not rerun tests. |
+| Public seller discovery | **Proposed / not on main** | PR #466 adds public organization cards; PR #467 adds public-safe Supplier Network projection. |
+| Local Requirement capture | **Proposed / not on main** | PR #465 adds device-local draft capture; no server submission. |
+| Durable Marketplace Requirement | **Not ready** | Buyer ownership, policy and server-side lifecycle gates remain. |
+| Connected seller Proposal | **Not ready** | Purpose-specific permission and delegation policy not approved/implemented. |
+| Independent seller Proposal | **Not ready** | External proof-of-control and authored-response authority remain unresolved. |
+| Commerce Quote handoff | **Contracted, not end-to-end verified here** | Existing Quote authority is reusable; complete Marketplace Proposal preflight is not verified by this audit. |
+| Dedicated search/read index | **Defer pending evidence** | Current live Discovery Fabric exists; no measured need for another persistent projection established. |
+| Android end-to-end preview | **Not verified** | No phone-accessible full-stack journey was exercised. |
+| Implementation readiness (Gate C) | **Not passed** | Current-main integration/rebase, policy and actor authority, complete action contract and end-to-end proof remain outstanding. |
+
+## 11. Explicit non-goals and stop conditions
+
+Do not:
+- Create a second search, ranking, matching, sourcing, Supplier Network, Procurement RFQ, Proposal, Quote or Order engine.
+- Treat Discovery Opportunity as a durable Requirement or business commitment.
+- Treat a local draft as a submitted Requirement.
+- Include tenant-scoped `supplier-network` in anonymous public discovery.
+- Expose NETWORK/PRIVATE/CONFIDENTIAL supplier records through a public profile.
+- Treat declared capacity, qualification, public profile or Listing publication as operational availability or commitment.
+- Reuse Agriculture/Procurement-specific Phase 21 models as the universal Marketplace Requirement model.
+- Add AI/agent runtime to R1/R2; the existing injected AI intent boundary does not require activation.
+- Resume OIDC/provider/session implementation or invent buyer/seller authority shortcuts.
+- Merge stacked PRs without exact current-main rebase, dependency order, source review and exact-head checks.
+- Add a persistent search index without measured scale/freshness need.
+- Claim the complete Marketplace buyer journey or Android preview works without end-to-end evidence.
+
+Stop implementation when participant authority, Requirement visibility, public data allowlists, seller authorship, policy, Quote mapping or migration/branch ancestry remains unresolved.
+
+## 12. Final disposition
+
+| Capability | Disposition |
+|---|---|
+| Phase 19 Discovery Fabric | KEEP and REUSE |
+| Phase 21 sourcing/supply-gap modules | KEEP as specialized, derived capability; ADAPT through explicit domain adapter where relevant |
+| Public Marketplace Listing search | KEEP; evolve through governed Listing projection from MKT-AUD-11D |
+| Public seller organization discovery | REUSE PR #466 proposal after branch reconciliation and validation |
+| Public Supplier Network discovery | REUSE PR #467 public-safe provider; preserve tenant-scoped provider separately |
+| Local Requirement drafts | REUSE PR #465 proposal and existing IndexedDB abstraction |
+| Marketplace Requirement lifecycle | REUSE #464/#488 contracts after policy reconciliation |
+| Invitations/Proposals/Clarifications | BUILD only after buyer/seller authority and policy gates |
+| Commerce Quote handoff | REUSE canonical Commerce and Pricing |
+| Search index | DEFER until measured need |
+| AI intent translation | KEEP as optional injected boundary; no R1/R2 runtime dependency |
+| Mobile end-to-end preview | BUILD and verify progressively |
+
+**Governing conclusion:** Sellify should let a buyer begin with a need, not only with an existing Listing. Discovery helps the buyer find possible supply; a Requirement records the buyer's actual intent; Invitations and Proposals coordinate the network; Commerce owns accepted commercial terms. One connected architecture can support products, services, capabilities, sourcing, rentals, subscriptions and future propositions without duplicating the authorities that make them real.
+
+---
+
+## Appendix A — Exact branch ancestry observed
+
+| PR | Base branch | Base SHA | Head branch | Head SHA |
+|---|---|---|---|---|
+| #464 | `main` | `a50af24f057047a0fdc3a9e5e507fd708d39b7da` | `architecture/marketplace-buyer-requirement-contract` | `0157394efa6c79d7edf118be947abfe849204549` |
+| #465 | `main` | `a50af24f057047a0fdc3a9e5e507fd708d39b7da` | `marketplace/local-requirement-drafts` | `f8e89aa526fedb1b8db53813e4dadd57a104e826` |
+| #466 | `marketplace/local-requirement-drafts` | `f8e89aa526fedb1b8db53813e4dadd57a104e826` | `marketplace/unified-public-seller-discovery` | `23397d1e369a2581467cbdfe0227d6ed4172f013` |
+| #467 | `marketplace/unified-public-seller-discovery` | `23397d1e369a2581467cbdfe0227d6ed4172f013` | `marketplace/public-supplier-discovery` | `d39600b8b014a167810be80e84fe62e8a5d2ea07` |
+| #488 | `architecture/marketplace-proposal-submit-authorization` | `58cbb31a49ff92a9585b23e79795cb6a6113e7e6` | `architecture/marketplace-requirement-proposal-lifecycle` | `436cd1fc047f22b84c7c4be8fe44f1eb0f42a5f3` |
+| #489 | `architecture/marketplace-requirement-proposal-lifecycle` | `436cd1fc047f22b84c7c4be8fe44f1eb0f42a5f3` | `architecture/marketplace-lifecycle-implementation-readiness` | `d08c7cbc28c8f47db0c13650201dd6a2d309c1bf` |
+| #490 | `architecture/marketplace-lifecycle-implementation-readiness` | `d08c7cbc28c8f47db0c13650201dd6a2d309c1bf` | `architecture/marketplace-lifecycle-policy-decision-register` | `f5a18f3636d985158a1991997dfa19ce57eee27b` |
+| #491 | `main` | `56ce6332571670af1a42bc9bf952aa28dac81014` | `architecture/marketplace-proposal-authority-acceptance` | `687ac2e80180832f8b09ba4058c8331c5c44f5f7` |
+| #492 | `main` | `56ce6332571670af1a42bc9bf952aa28dac81014` | `fix/contextual-role-audit-atomicity` | `dd039b715e912032ef5530fd3e2d594b4fa8cff0` |
+| #493 | `main` | `56ce6332571670af1a42bc9bf952aa28dac81014` | `docs/marketplace-listing-projection-current-vs-target` | `eacc7894543b912f7737a7c84952f11a37738c13` |
+| #494 | `main` | `56ce6332571670af1a42bc9bf952aa28dac81014` | `docs/marketplace-target-offering-audit-20261228` | `a4ecf0e2a4d43027a73203a5d2f3534cf8a4ad30` |
+
+The PRs above were open/draft at the time of this audit. The older `a50af24...` base must be reconciled against current main before integration. PR branch ancestry is evidence, not proof of merge readiness.
+
+## Appendix B — Audit change classification
+
+Documentation only. No application code, database schema, migration, permission, authentication, provider, workflow, test, deployment or production behavior was changed by this audit.
