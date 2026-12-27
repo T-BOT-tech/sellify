@@ -1296,3 +1296,74 @@ This was source inspection of current `main`, not an HTTP runtime test. The #468
 - No change to authentication policy, identity provider, tenant roles or existing authorization was made or authorized.
 
 **Next bounded task:** inspect the provider registry and public provider implementation across #467's stacked branch, then specify a provider access-class matrix and HTTP regression fixtures. Avoid changing server authorization in the absence of a complete provider inventory and exact branch validation.
+
+
+---
+
+## Appendix I — Public Supplier provider contract audit and PR #495 status reconciliation (2026-12-28)
+
+### I.1 Corrected HTTP regression assessment
+
+The previous Appendix G described an anonymous HTTP regression as still missing. That statement was too broad and is corrected here.
+
+PR #467 already adds/extends `phase0/supplier-network-discovery-http-authorization-regression.mjs`. Its source starts a real backend process and exercises:
+- Anonymous direct tenant Supplier Network discovery denial.
+- Cross-tenant session denial.
+- Viewer-without-permission denial.
+- Client-supplied actor spoofing denial.
+- Authorized buyer access to tenant-scoped direct and unified discovery.
+- Anonymous GET to `/api/discovery` with explicit public provider IDs including `supplier-network.public`, asserting a public supplier candidate, `PUBLIC` visibility, `UNASSESSED` operational availability, no commitment and no actions.
+
+This is meaningful HTTP-level source test coverage in the #465–#467 stack. It does not prove the test has been executed successfully in this audit. The #468-specific Requirement-to-supplier request is a GET using the same provider set, but the #468 regression itself checks source wiring rather than launching that exact browser journey. Add a focused assertion for the Requirement search term and query path if needed; do not describe the general anonymous HTTP boundary as wholly untested.
+
+### I.2 Provider registry: current structure and limitation
+
+Inspected `backend/lib/discovery/provider-registry.js` from PR #467. The registry validates and stores provider ID, version, entity types, capabilities, filters and the required search/normalize/evidence/actions functions. It does not declare an access class or authorization requirements.
+
+The public/tenant split is currently enforced in `backend/server.js` by the explicit `supplier-network` provider check, while `supplier-network.public` is a distinct provider ID with a public-only store query. This is source-supported for the present pair.
+
+Recommended, not yet approved: introduce a small trusted provider access declaration (PUBLIC, TENANT, PARTNER or INTERNAL plus required context/permission where applicable) when the provider inventory expands. The server must derive authorization from registered provider metadata, not caller-supplied claims. Unknown providers should fail closed. This is a bounded extension to the existing registry, not a reason to build a generic policy engine.
+
+### I.3 Public projection and filter findings
+
+Inspected the full PR #467 public provider and the corresponding `discoverSupplierNetworkWithVisibility()` store path.
+
+**Positive controls confirmed in source:**
+- Supplier must be ACTIVE and discoverable.
+- Profile must be PUBLISHED and visibility exactly PUBLIC.
+- Each supplier-owned catalog, capability, service-area, capacity, commercial-term and qualification record is separately visibility-filtered.
+- Public projection omits Marketplace stock/price projection, supplier SKU, relationship state, trust evidence and actions.
+- Expired qualifications are filtered out by the store query.
+- Public discovery avoids tenant relationship lookup and audit writes in the public-only path.
+- Capacity remains declared evidence; provider explicitly sets operational availability to UNASSESSED and commitment false.
+
+**Concrete contract defects / gaps:**
+
+1. **Advertised filters not applied.** Provider metadata and normalized context include `unit`, `availabilityFrom` and `availabilityTo`, but the inspected store matching path does not use these values as predicates. The dates and unit appear in the tenant discovery audit payload only; the public path does not write that audit. A caller can therefore request a unit/date-constrained search without those constraints being enforced. The provider must either implement them with correct unit/time semantics or stop advertising them as supported filters. Do not imply a match is quantity/date feasible while they are ignored.
+
+2. **Quantity without unit can mislead.** `minimumQuantity` compares numeric capacity quantities, but `unit` is not checked. Comparing 500 kg with a 500-tonne request would be semantically invalid. Until canonical unit normalization/conversion is available and verified, require exact compatible units for quantity matching or return the result as unassessed rather than a verified match.
+
+3. **Publication timestamp is dropped.** The SQL query selects `p.published_at`, but the profile object passed to the provider normalizer does not include `publishedAt`. The provider's evidence function reads `row.profile?.publishedAt`, so its `observedAt` becomes null. This prevents the published-profile evidence from carrying the available publication timestamp. Preserve the timestamp in the store projection and define whether it means publication time or evidence observation time; these are not interchangeable.
+
+4. **Identifier classification is incomplete.** The public provider emits `organizationId`, `sourceEntityId`, `organization.id`, and capacity `subjectId`. For capacity records, `subjectId` can represent a product identifier or a capability record identifier. The audit has not established that every emitted identifier is a safe public reference rather than an internal database key. Define an explicit public reference contract and avoid exposing sequential/internal identifiers. Preserve the source authority and a resolvable, opaque reference where public navigation is intended.
+
+5. **Evidence granularity is limited.** The provider returns a profile-level evidence item and qualification projections, but it does not provide a complete field-level provenance/validity model for every catalog, capability, capacity and commercial assertion. Consumers must not treat the profile's PUBLIC visibility as verification of every claim.
+
+These are source-derived findings. No runtime test was executed here, and no exploit or data breach is asserted.
+
+### I.4 Updated bounded work package
+
+- **MKT-DISC-03A — Provider access inventory:** enumerate all registered providers, their authority, access class, required context/permission, data visibility and failure behavior.
+- **MKT-DISC-03B — Filter correctness:** implement or remove advertised unit/date filters; specify exact quantity/unit semantics; add positive and negative fixtures for incompatible units and time windows.
+- **MKT-DISC-03C — Public reference contract:** classify each outward identifier; define opaque public references and source-authority resolution without exposing internal keys.
+- **MKT-DISC-03D — Evidence timestamps and provenance:** carry publication time accurately and separate publishedAt, observedAt, verifiedAt and validUntil.
+- **MKT-DISC-03E — HTTP and Requirement journey regression:** retain #467's real HTTP authorization regression; add #468's exact Requirement query path, provider error/partial states, stale-response handling and browser rendering tests.
+- **MKT-DISC-03F — Preview:** validate responsive Marketplace buyer flow on Android and record the actual preview level; do not claim this from source inspection.
+
+Dependencies: #465–#468 remain a stacked draft sequence; test the combined target branch after ancestry is reconciled. No merge, rebase, runtime change or authorization-policy change is authorized by this audit.
+
+### I.5 PR #495 mergeability status
+
+A fresh read now reports PR #495 as open, draft, unmerged and `mergeable: true`. GitHub comparison reports seven commits ahead and zero behind current `main`; the PR changes one added documentation file. This supersedes the earlier transient `mergeable: false` observations. It does not mean the PR is approved or should be merged. Its commit status response was not established as passing by this check.
+
+**Decision:** prioritize MKT-DISC-03B through 03D before adding more Discovery result kinds or ranking sophistication. The highest-value improvement is to make every declared filter, identifier and evidence timestamp truthful. A wider network with misleading matching semantics or ambiguous public references would reduce trust rather than increase interoperability.
