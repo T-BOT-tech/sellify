@@ -1247,3 +1247,52 @@ Before integrating #468:
 - No runtime changes, tests, browser preview, Android validation, merge, rebase, deployment or production changes were performed in this audit step.
 
 **Decision:** continue with a bounded source inspection of the actual `/api/discovery` server boundary and its provider allowlist, then specify the missing HTTP-level regression. Do not expand matching semantics or integrate #468 until this security boundary is proven.
+
+
+---
+
+## Appendix H — MKT-DISC-03 server-side public/tenant provider boundary inspection (2026-12-28)
+
+### H.1 Current-main server behavior observed
+
+Fetched `backend/server.js` from current `main` (blob SHA `3a9eb659639604d015e1e9456aa5c04ccaf7dce5`) and inspected `handleUnifiedDiscovery()`.
+
+Observed behavior:
+- The handler parses requested providers from the GET query or POST body.
+- If the request includes the tenant-scoped provider ID `supplier-network`, it requires a `chatId`, resolves the tenant, requires a session and checks `supplier_network_discovery` / `supplier-network:discovery:discover`.
+- If the request uses only `commerce.marketplace`, `commerce.organization` and `supplier-network.public`, the current handler does not require a tenant session.
+- The tenant-scoped `handleDiscoverySuppliers()` separately requires a tenant, session and authorization.
+- The unified handler removes caller-supplied `providers` and `actor` from the intent before calling `discoverUnified()`, then supplies the server-derived actor.
+
+This supports the intended current distinction: the public Supplier Network provider is not the tenant-scoped Supplier Network provider. The #468 public-provider selection is not, by itself, an authorization bypass into `supplier-network`.
+
+### H.2 Important architectural hardening opportunity
+
+The server's tenant-authentication decision currently identifies the protected provider through a hardcoded comparison with the string `supplier-network`. That is adequate for the inspected current provider set, but it is not a complete long-term provider security model.
+
+As providers expand, a future private, partner-scoped or tenant-scoped provider could be added without being included in this hardcoded condition. If so, a caller might reach it through the unified endpoint without the correct context unless another layer independently blocks it.
+
+Recommended design:
+- Provider registration declares its access class and required context/permission, e.g. PUBLIC, TENANT, PARTNER or INTERNAL.
+- Unified Discovery resolves requested providers against that trusted server-side registration.
+- The handler derives required authentication and authorization from provider metadata, never from client-supplied visibility or provider claims.
+- Every provider is deny-by-default until its access class and authorization contract are declared.
+- The server enforces that a public request cannot widen into a protected provider; unknown provider IDs fail closed.
+- Provider-level data filtering remains mandatory even after endpoint authorization.
+- Tests cover every provider's access class and negative combinations, including public + tenant, public + partner and unknown provider IDs.
+
+Do not build a generic policy engine or provider marketplace for this. A small typed access declaration in the existing provider registry is the proportional solution if and when provider count or access variation justifies it.
+
+### H.3 Verification boundary
+
+This was source inspection of current `main`, not an HTTP runtime test. The #468 PR branch is stacked on #467 and contains provider changes not present on current main, so the exact final integration must test the combined branch stack. The current-main handler evidence cannot certify the new public provider route or its projection behavior in runtime.
+
+### H.4 Updated decision
+
+- Current public-vs-tenant distinction: **source-supported**.
+- Actual anonymous HTTP behavior for the combined #465–#468 branch: **not runtime-verified**.
+- Future provider access-class metadata: **recommended hardening opportunity**, not a present demonstrated vulnerability.
+- #468 can proceed to integration review only after public HTTP, tenant exclusion, unknown-provider and provider failure tests are added to the combined stack.
+- No change to authentication policy, identity provider, tenant roles or existing authorization was made or authorized.
+
+**Next bounded task:** inspect the provider registry and public provider implementation across #467's stacked branch, then specify a provider access-class matrix and HTTP regression fixtures. Avoid changing server authorization in the absence of a complete provider inventory and exact branch validation.
