@@ -1367,3 +1367,87 @@ Dependencies: #465–#468 remain a stacked draft sequence; test the combined tar
 A fresh read now reports PR #495 as open, draft, unmerged and `mergeable: true`. GitHub comparison reports seven commits ahead and zero behind current `main`; the PR changes one added documentation file. This supersedes the earlier transient `mergeable: false` observations. It does not mean the PR is approved or should be merged. Its commit status response was not established as passing by this check.
 
 **Decision:** prioritize MKT-DISC-03B through 03D before adding more Discovery result kinds or ranking sophistication. The highest-value improvement is to make every declared filter, identifier and evidence timestamp truthful. A wider network with misleading matching semantics or ambiguous public references would reduce trust rather than increase interoperability.
+
+
+---
+
+## Appendix J — MKT-DISC-03B precise capacity matching semantics and regression design (2026-12-28)
+
+### J.1 Source evidence
+
+Reviewed the complete `discoverSupplierNetworkWithVisibility()` implementation in `backend/lib/store-sqlite.js` on branch `marketplace/public-supplier-discovery` (source range approximately lines 5332–5502 at this branch revision), the capacity input/row contract (approximately lines 4491–4585), and `phase0/marketplace-public-supplier-discovery-regression.mjs`.
+
+The capacity record has meaningful fields: subject type/reference, numeric quantity, mandatory unit, period type/start/end, availability state, observation timestamp and optional validity deadline. Its allowed availability states include AVAILABLE, LIMITED, UNAVAILABLE and ON_REQUEST.
+
+The current matching path:
+- Selects active, visibility-permitted capacity rows.
+- Narrows by product/capability subject only when those filters are supplied.
+- For a requested minimum quantity, compares only `Number(r.quantity) >= minQty`.
+- Does not compare capacity unit with a requested unit.
+- Does not test requested availability dates against periodStart/periodEnd.
+- Does not exclude UNAVAILABLE or ON_REQUEST capacity from a positive minimum-quantity match.
+- Does not exclude expired `valid_until` capacity from that match.
+- Does not use capacity availability state as a matching predicate.
+- Does not apply `availabilityFrom` or `availabilityTo` to capacity selection.
+
+The public provider advertises `unit`, `availabilityFrom` and `availabilityTo` in its filter metadata. The shared market-context normalizer accepts those fields. The store's non-public audit payload records them, but that is not filtering. The public provider has no such audit write.
+
+The existing public supplier regression seeds a 500 kg capacity signal for a December 2026 period, but it does not assert behavior for requested unit, date range, unavailable state, expired validity or incompatible capacity periods. It validates visibility, read-only behavior and the conservative public projection. This is useful baseline coverage, but not a capacity-match correctness suite.
+
+### J.2 Correct interpretation of the current result
+
+A current result satisfying `minimumQuantity` means only that at least one visible active capacity record has a numeric quantity at or above the requested number, after optional product/capability subject narrowing. It does **not** establish:
+- Unit compatibility or convertibility.
+- That the capacity applies to the requested delivery/availability window.
+- That the capacity is presently available.
+- That its validity deadline has not passed.
+- That the supplier has committed to provide the quantity.
+
+This is a source-level interpretation, not a claim that every consumer currently labels the result as a confirmed match. UI and API language must preserve these unknowns.
+
+### J.3 Required semantic decisions before implementation
+
+1. **Unit semantics:** use a governed unit identifier and dimension. Exact string equality may be an interim safe rule only if unit codes are normalized and unambiguous. Conversion requires a governed conversion authority and explicit precision/rounding rules. Unknown or incompatible units must not satisfy a hard quantity constraint.
+2. **Availability semantics:** define whether AVAILABLE, LIMITED, ON_REQUEST and UNAVAILABLE are hard filters, descriptive signals or request-specific outcomes. At minimum, UNAVAILABLE must never count as positive available capacity. ON_REQUEST must remain conditional, not equivalent to available.
+3. **Period semantics:** define period type and interval inclusivity. For requested interval [from,to], a capacity interval should be considered only under an explicit coverage/overlap policy. Partial overlap must not be presented as full coverage. An ON_DEMAND record without dates must not silently satisfy a dated request.
+4. **Evidence validity:** apply `validUntil` to matching or clearly mark expired evidence as stale/non-qualifying. Distinguish the evidence observation time from the capacity period.
+5. **Quantity semantics:** distinguish capacity quantity from minimum order quantity. They are different facts and must not be compared as if interchangeable.
+6. **No false commitments:** even a fully matching declared capacity remains supplier-declared evidence, not a reservation, Quote, accepted commitment or inventory allocation.
+
+### J.4 Regression matrix required
+
+| Fixture | Expected behavior |
+|---|---|
+| Requested 500 kg; declared 500 kg, AVAILABLE, matching period | Candidate may satisfy declared-capacity constraint; still no commitment |
+| Requested 500 kg; declared 500 tonnes | Must not satisfy absent governed conversion |
+| Requested 500 kg; declared 500 kg, UNAVAILABLE | Must not satisfy available-capacity constraint |
+| Requested 500 kg; declared 500 kg, ON_REQUEST | Conditional/unknown, not AVAILABLE |
+| Requested period wholly inside declared period | May satisfy period coverage rule |
+| Requested period only partly overlaps declared period | Must not claim full coverage |
+| Requested period outside declared period | Must not satisfy |
+| Requested period but capacity period is ON_DEMAND/no dates | Must remain unknown unless explicit semantics establish applicability |
+| `validUntil` in the past | Must not count as current evidence |
+| Missing `validUntil` | Validity unknown or governed default; never silently claim fresh |
+| Quantity request without product/capability subject | Must not imply a product-specific match |
+| Missing/unknown unit code | Must not satisfy a hard quantity constraint |
+| Multiple capacity rows with mixed statuses/periods | Explain which specific evidence supports the result; don't aggregate blindly |
+
+Tests must exercise both store/provider behavior and anonymous HTTP discovery for the public provider, then the exact #468 Requirement request path. Add negative cases and verify returned evidence explains the constraint outcome.
+
+### J.5 Proportional implementation options
+
+Preferred sequence:
+- First, correct the provider's declared filter contract: do not advertise a filter as supported until it is enforced.
+- Decide whether to temporarily remove unit/date filter declarations or implement their semantics before enabling them in UI/API.
+- For minimum quantity, require a relevant product/capability subject and compatible unit; otherwise return an explicit UNKNOWN/UNASSESSED match dimension rather than a positive capacity match.
+- Filter expired and UNAVAILABLE records from positive availability claims; preserve ON_REQUEST and LIMITED as distinct conditional states.
+- Keep declared capacity separate from Inventory availability and transactional reservation.
+- Avoid introducing a universal unit-conversion engine or scheduling subsystem solely for this provider. Reuse a governed unit contract if one exists; otherwise use exact normalized units and report unknown conversion.
+
+### J.6 Updated disposition
+
+MKT-DISC-03B is now a correctness gate, not a cosmetic filter enhancement. The present source can produce positive numeric-capacity matching without unit, period, availability-state or validity proof. No runtime implementation or test execution was performed in this audit.
+
+**Acceptance condition:** every advertised hard filter is enforced with positive and negative regression cases; every unsupported/unknown dimension is represented as unknown rather than silently treated as satisfied; no public Discovery result implies inventory, reservation or supplier commitment.
+
+The next task after this specification is a source-wide search for an existing governed unit-of-measure contract and any existing availability/period semantics before proposing new abstractions.
