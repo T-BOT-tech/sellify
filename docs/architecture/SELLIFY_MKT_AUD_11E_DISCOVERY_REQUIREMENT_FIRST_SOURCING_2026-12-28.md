@@ -1525,3 +1525,89 @@ Recommended order:
 5. Only then consider any narrowly scoped implementation task.
 
 No runtime changes or tests were executed during this audit step.
+
+
+---
+
+## Appendix L — Reconcile existing Phase 21 capacity evidence and unit semantics (2026-12-28)
+
+### L.1 Existing source-of-truth decisions already documented
+
+A source-wide search found the existing current-main document `docs/SELLIFY_SERVICE_CAPABILITY_COMPOSITION_MAP_AND_GAP_REGISTER_2026-11-19.md`. It already establishes several governing decisions relevant to MKT-DISC-03B:
+
+- `periodStart/periodEnd` describe the declared supply window; `observedAt/validUntil` describe evidence observation and reliability. They are separate dimensions.
+- Declared capacity is not verified supply, reservation, selection, procurement award or authorization.
+- UNKNOWN is not success.
+- No parallel capacity/inventory/procurement authority should be introduced.
+- Unit normalization must not compare unlike units without an existing explicit conversion authority.
+- Do not invent a default evidence TTL or equate supply period end with evidence expiry.
+- Supplier Network remains the source authority for canonical capacity signals.
+- Existing Phase 21.3 evidence projection is a projection only, not a second capacity store.
+
+These decisions predate this Marketplace audit and should be reused rather than rewritten as new policy.
+
+### L.2 Phase 21.3 reusable evidence projection
+
+Inspected current-main:
+- `app/src/phase21-capacity-availability-evidence.js` (blob `ecf38e7da902c3f82d636eeb585d61c3c9412b31`).
+- `phase0/phase21.3-capacity-availability-regression.mjs` (blob `90aa9e8f202336835f94f1936e092f612fc2505c`).
+
+The projection:
+- References the existing Supplier Network capacity signal and preserves subject/supplier references, quantity and unit.
+- Separates availabilityWindow observation/validity/evaluation timestamps from capacity period.
+- Derives CURRENT/STALE/UNKNOWN only when observation, explicit validity and deterministic evaluation time are available.
+- Maps DECLARED/Supplier Network source to SELF_REPORTED and refuses supplier self-asserted OBSERVED/VERIFIED quality.
+- Preserves consistency as a separate dimension.
+- Is immutable and non-persistent; does not mutate, reserve or execute.
+
+This is a reusable contract, but the existing gap register explicitly says it is not integrated into the Supplier Network or Logistics candidate projection paths it inspected. Do not claim that the projection currently governs every Discovery path.
+
+### L.3 Unit model finding
+
+No dedicated governed unit-of-measure or conversion authority was located in the inspected current-main source and targeted repository searches. The existing contracts carry unit as a normalized free-text/string field (examples include `kg`, `bags`, and `parcel`); normalization is case/whitespace comparison in Discovery, not dimensional validation or conversion.
+
+Therefore:
+- Exact normalized equality is the only currently evidenced safe comparison.
+- It is not a general unit-conversion system and does not prove dimensional equivalence.
+- Unknown, missing or incompatible unit must not satisfy a hard quantity constraint.
+- Do not create a unit registry/conversion engine solely to complete this Marketplace audit; first assess whether the wider Catalog, Offering, Logistics and procurement quantity contracts need a shared governed unit capability.
+
+### L.4 Precise current matching behavior after reconciling main and branch evidence
+
+For the current-main shared matcher and the public-provider branch projection, the end-to-end contract should be described as follows:
+
+| Request shape | Shared matcher behavior | Remaining concern |
+|---|---|---|
+| No quantity or dates; unit only | Capacity constraint is not activated; unit is ignored | Unit-only filter is not a hard filter |
+| Minimum quantity + unit, no dates | Numeric threshold and exact normalized unit are checked | Does not require ACTIVE status, availability state, freshness, validity or period |
+| Minimum quantity, no unit, no dates | Numeric threshold only | Unit comparability is unproven |
+| Complete date window + subject | Requires subject-bound ACTIVE, SELF_REPORTED, fresh/valid evidence, overlapping period and AVAILABLE/LIMITED state; checks quantity/unit when supplied | Period overlap is not full coverage |
+| Incomplete/malformed date window | Fails closed | API/context normalization should preserve a clear validation error |
+| Date window without product/capability subject | Fails closed | This is intentional protection against unbound capacity evidence |
+
+The public Supplier Network store prefilter is not the final eligibility authority. The unified Discovery path subsequently invokes the shared matcher. Cross-layer tests must prove that the store prefilter is a safe superset and that the final result obeys the shared contract.
+
+### L.5 Additional integration gap: consistency and evidence projection
+
+The Phase 21.3 projection preserves `consistency` as CONSISTENT/CONFLICTING/UNKNOWN, but the shared Discovery matcher currently does not inspect a consistency field. The public supplier provider's capacity normalization also does not currently carry the Phase 21.3 projection as its canonical evidence object.
+
+This does not mean every capacity row is inconsistent. It means the existing evidence contract has a dimension that is not yet connected to the matching decision. Before time-sensitive results are treated as reliable:
+- Define whether CONFLICTING is a hard exclusion for a requested availability constraint.
+- Define whether UNKNOWN consistency remains eligible but visibly qualified, or fails closed for a given constraint.
+- Preserve the evidence object or equivalent fields through public Supplier Network and Logistics projections.
+- Do not accept caller-supplied quality or consistency as proof of independent verification.
+
+### L.6 Updated task sequence
+
+1. Reuse the existing Phase 21.3 semantics and regression fixtures; do not invent another freshness vocabulary.
+2. Decide consistency behavior for hard temporal eligibility.
+3. Decide whether temporal matching requires full coverage or whether partial overlap can qualify with an explicit partial-coverage result.
+4. Keep quantity-only declared-capacity semantics distinct from current availability; expose the distinction in result labels.
+5. Keep exact normalized unit equality as the current safe bound; defer conversion pending a wider shared unit contract decision.
+6. Correct unit-only filter metadata/behavior.
+7. Prove public store prefilter parity with the shared matcher.
+8. Add public provider + shared matcher + HTTP + browser regression coverage.
+
+**Disposition:** MKT-DISC-03B should reuse Phase 21.3's existing evidence model and Discovery's existing matching engine. The remaining work is integration, consistency semantics and contract clarity—not new capacity authority, new evidence vocabulary or a duplicate matcher.
+
+No runtime code changes or test executions were performed for this appendix.
