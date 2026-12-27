@@ -1611,3 +1611,14 @@ This does not mean every capacity row is inconsistent. It means the existing evi
 **Disposition:** MKT-DISC-03B should reuse Phase 21.3's existing evidence model and Discovery's existing matching engine. The remaining work is integration, consistency semantics and contract clarity—not new capacity authority, new evidence vocabulary or a duplicate matcher.
 
 No runtime code changes or test executions were performed for this appendix.
+
+
+### L.7 Current-source correction to the November 19 gap register
+
+The November 19 composition/gap document is valuable prior evidence, but it is not current authority. Its statement that freshness fields are not carried into the inspected Supplier Network candidate path is now too broad for the current-main files reviewed here.
+
+Current-main `backend/lib/discovery/supplier-network-provider.js` does carry `observedAt` and `validUntil` from the Supplier Network row into normalized capacity signals, derives `quality` as SELF_REPORTED when an observation timestamp exists (otherwise UNKNOWN), and supplies those signals to the shared matcher. For complete temporal requests, the matcher enforces those fields. The Logistics normalizer also preserves observation, validity and quality fields, and its regression exercises time-bound matching.
+
+The precise remaining gap is therefore **not absence of all freshness enforcement**. It is that the Phase 21.3 projection is not the shared projection boundary, its richer consistency/provenance/freshness semantics are not uniformly composed, and the public Supplier Network provider branch requires its own cross-layer verification. The November document's integration status should be refreshed when that separate composition audit is next maintained.
+
+This correction is based on source inspection only; no regression was executed during this audit.
