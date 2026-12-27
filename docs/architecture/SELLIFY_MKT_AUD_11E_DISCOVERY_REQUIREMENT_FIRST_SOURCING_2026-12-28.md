@@ -1451,3 +1451,77 @@ MKT-DISC-03B is now a correctness gate, not a cosmetic filter enhancement. The p
 **Acceptance condition:** every advertised hard filter is enforced with positive and negative regression cases; every unsupported/unknown dimension is represented as unknown rather than silently treated as satisfied; no public Discovery result implies inventory, reservation or supplier commitment.
 
 The next task after this specification is a source-wide search for an existing governed unit-of-measure contract and any existing availability/period semantics before proposing new abstractions.
+
+
+---
+
+## Appendix K — End-to-end matching authority reconciliation and correction (2026-12-28)
+
+### K.1 Correction to Appendices I and J
+
+Appendix I/J correctly identify that the Supplier Network store query itself does not apply unit, date-window, availability-state or validity predicates. However, those appendices did not fully trace the final unified Discovery response through the existing Phase 19.7 matching layer. Their broad wording could be read as claiming that all those defects necessarily reach the final `/api/discovery` result. That is not established and is corrected here.
+
+Current `main` `backend/lib/discovery/unified-discovery.js` imports and invokes `matchDiscoveryCandidates()` after provider normalization. The public-provider branch adds `supplier-network.public` to the existing registry, and its normalizer projects capacity quantity, unit, subject, period, availability, status, observedAt and validUntil. Therefore the final unified path can apply the shared matching contract after the store's coarse prefilter.
+
+The existing `backend/lib/discovery/matching-contract.js` is already the canonical hard-constraint-before-ranking layer. It is also reused by Logistics provider suitability through `backend/lib/discovery/logistics-provider-matching.js`. This is a significant reuse opportunity: do not create a second supplier-specific matcher.
+
+### K.2 What the canonical matcher already enforces
+
+When a complete temporal request is supplied (both `availabilityFrom` and `availabilityTo`):
+- Requires a product or capability subject.
+- Requires a valid server evaluation timestamp.
+- Requires ACTIVE capacity status.
+- Requires SELF_REPORTED quality; it does not trust provider self-assertion of independent OBSERVED/VERIFIED status.
+- Requires parseable observation and validity timestamps.
+- Rejects future observations and evidence that expires before the requested window ends.
+- Requires a valid capacity period that overlaps the requested window.
+- Accepts AVAILABLE or LIMITED; rejects UNAVAILABLE and ON_REQUEST.
+- Applies exact normalized unit equality when a unit is requested.
+- Applies the numeric minimum quantity when requested.
+- Returns hard eligibility before ranking.
+
+When a quantity is requested without a temporal window:
+- Numeric quantity is checked.
+- Unit equality is checked if a unit is supplied.
+- The temporal-only checks for ACTIVE status, availability, observation freshness, validity and period do not run.
+
+When only a unit is requested without quantity or temporal window:
+- The current matcher returns before inspecting unit, so unit-only filtering is not enforced.
+
+### K.3 Remaining precise gaps and design decisions
+
+1. **Quantity-only semantics:** decide whether a minimum quantity request means declared capacity irrespective of availability, or capacity currently available. If the latter, require an evaluation time and explicit availability evidence; do not silently reuse the weaker legacy quantity-only path.
+2. **Unit-only request:** either reject/ignore it explicitly as non-filtering metadata or update the shared matcher to define a useful unit-only behavior. Do not advertise it as an enforced hard constraint while it is ignored.
+3. **Temporal overlap vs full coverage:** current matcher accepts any overlap between capacity period and requested interval. Decide whether a sourcing requirement needs full coverage (`periodStart <= requestedFrom` and `periodEnd >= requestedTo`) or whether partial overlap is useful and must be labelled as partial. Do not equate overlap with full fulfilment.
+4. **Subject binding:** for temporal matching, the matcher binds capacity to the requested product or capability. For quantity-only matching, capability-only subject binding is not equivalently enforced; add a capability-bound negative/positive fixture and decide whether product/capability binding is mandatory for all capacity constraints.
+5. **Store prefilter vs canonical matcher:** the store's numeric quantity prefilter may reduce candidates before canonical evaluation. Ensure its prefilter is a safe superset of the canonical eligible set; otherwise a valid candidate could be dropped before the canonical matcher can evaluate unit/time semantics. Prove this with fixtures, including compatible units and any supported conversion.
+6. **Direct store API vs unified API:** direct `discoverPublicSupplierNetwork()` returns supplier rows and is not the final canonical matching/ranking contract. Public consumers should use the unified endpoint when they need typed matching semantics. Document or enforce that boundary.
+7. **Filter metadata:** provider `filters` should describe effective end-to-end semantics, not merely accepted request fields. The registry contract should distinguish supported, advisory/display-only and unsupported filters.
+
+### K.4 Existing regression leverage
+
+`phase0/phase19.7-deterministic-matching-regression.mjs` already tests:
+- Unit mismatch rejection for a temporal request.
+- Active status and availability states.
+- Observation/validity timestamps and stale evidence.
+- Time-window overlap and missing period rejection.
+- Quantity threshold and capability-subject matching in temporal cases.
+- Fail-closed behavior for missing or malformed timestamps.
+- No AI ranking, persistence or transaction execution.
+
+The public Supplier Network regression does not yet run its provider result through this matching contract for a complete filter matrix. Add cross-layer tests that combine actual public provider output with `matchDiscoveryCandidates()`, plus an HTTP test against the combined public-provider branch.
+
+Do not duplicate all Phase 19.7 fixtures. Reuse its tests and add only provider projection, prefilter parity, quantity-only capability binding, unit-only behavior and overlap-versus-coverage cases.
+
+### K.5 Updated decision and priority
+
+The correct next task is not to implement a new matching engine or simply add unit/date filtering to the Supplier Network store. It is to **prove and close the contract between the public Supplier Network source projection, its coarse prefilter and the existing canonical Discovery matcher**.
+
+Recommended order:
+1. Reconcile semantics for quantity-only availability, unit-only requests and temporal overlap/full coverage.
+2. Add cross-layer fixtures proving provider output and store prefilter preserve canonical eligible candidates.
+3. Align provider filter metadata with effective end-to-end behavior.
+4. Preserve Logistics reuse and avoid a parallel matcher.
+5. Only then consider any narrowly scoped implementation task.
+
+No runtime changes or tests were executed during this audit step.
