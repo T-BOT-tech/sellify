@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sellify WebAuthn isolated lab</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/client.bundle.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Sellify passkey proof of concept</h1>
+    <p>This isolated lab uses a synthetic user and temporary memory storage. It is not connected to Sellify accounts or production routes.</p>
+    <p><strong>Test identity:</strong> synthetic-user-001</p>
+    <div class="actions">
+      <button id="register" type="button">Register passkey</button>
+      <button id="authenticate" type="button">Sign in with passkey</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">Ready for an isolated test.</p>
+  </main>
+</body>
+</html>
