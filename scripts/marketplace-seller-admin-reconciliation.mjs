@@ -51,8 +51,9 @@ function verifyAuditChainThrough(db, organizationId, eventId) {
     const canonical = [
       previousHash || '', event.organization_id || '', String(event.chat_id ?? ''),
       String(event.location_id ?? ''), String(event.actor_id ?? ''), String(event.device_id ?? ''),
-      event.action, event.entity_type, event.entity_id || '', String(event.reason || ''),
-      event.result, event.metadata_json, event.created_at, event.lineage_type || '', event.lineage_id || '',
+      String(event.action || ''), String(event.entity_type || ''), event.entity_id || '', String(event.reason || ''),
+      String(event.result || 'success'), event.metadata_json || '{}', String(event.created_at || ''),
+      event.lineage_type || '', event.lineage_id || '',
     ].join('|');
     const expectedHash = createHash('sha256').update(canonical).digest('hex');
     if (expectedHash !== event.event_hash) {
