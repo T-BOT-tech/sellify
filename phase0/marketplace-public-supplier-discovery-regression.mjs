@@ -164,6 +164,7 @@ await upsertSupplierNetworkQualification(publicSupplier.tenant.chatId, {
   validUntil: '2027-12-31T23:59:59.999Z',
   visibility: 'PRIVATE',
   status: 'VERIFIED',
+  verifiedByUserId: publicSupplier.user.id,
 }, publicSupplier.actor);
 await refreshSupplierNetworkTrustEvidence(
   publicSupplier.tenant.chatId,
