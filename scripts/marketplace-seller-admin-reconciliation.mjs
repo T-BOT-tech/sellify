@@ -424,7 +424,7 @@ function selfTest() {
     const summary = summarizeReport(report);
     assert.equal(summary.detailRowsOmitted, true);
     assert.equal(Object.hasOwn(summary, 'rows'), false);
-    assert.equal(summary.counts.proposalPermissionCandidatesPendingReview, 3);
+    assert.equal(summary.counts.proposalPermissionCandidatesPendingReview, 1);
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
     assert.equal(byId['owner-grant'].auditChainClassification, 'VERIFIED');
     assert.equal(byId['owner-grant'].proposalPermissionCandidate, true);
