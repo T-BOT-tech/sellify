@@ -5360,10 +5360,6 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
   // names are neither skipped nor duplicated between pages.
   const participantSelect = `SELECT sp.organization_id,sp.discoverable,o.name AS organization_name,o.country,o.currency,o.timezone,p.display_name,p.description,p.business_categories_json,p.service_summary,p.visibility AS profile_visibility,p.status AS profile_status,p.published_at FROM procurement_supplier_participants sp JOIN organizations o ON o.id=sp.organization_id JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id WHERE sp.status='ACTIVE' AND sp.discoverable=1 AND p.status='PUBLISHED' AND p.visibility='PUBLIC'`;
   const participantParams = [];
-  if (!publicOnly) {
-    // Preserve the existing tenant-scoped self-exclusion behavior.
-    participantSelect;
-  }
   const participantBase = publicOnly
     ? participantSelect
     : participantSelect.replace("p.visibility='PUBLIC'", "sp.organization_id<>? AND p.visibility IN ('PUBLIC','NETWORK','RELATIONSHIP')");
