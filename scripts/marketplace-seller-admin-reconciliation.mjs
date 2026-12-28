@@ -73,7 +73,7 @@ function reconstructActorRole(db, actorUserId, chatId, organizationId, beforeEve
   if (!actor) return { classification: 'UNKNOWN', reason: 'ACTOR_MEMBERSHIP_NOT_FOUND' };
 
   const events = db.prepare(
-    "SELECT id, action, entity_id, metadata_json, organization_id FROM audit_events " +
+    "SELECT id, action, entity_id, metadata_json, organization_id, event_hash FROM audit_events " +
     "WHERE chat_id = ? AND entity_type = 'membership' AND entity_id = ? AND id < ? " +
     "AND action IN (?, ?) ORDER BY id"
   ).all(chatId, actor.id, beforeEventId, CREATED, ROLE_CHANGED);
@@ -81,8 +81,14 @@ function reconstructActorRole(db, actorUserId, chatId, organizationId, beforeEve
   let role = null;
   let sawHistory = false;
   for (const event of events) {
-    if (event.organization_id && organizationId && !same(event.organization_id, organizationId)) {
+    if (!event.organization_id) {
+      return { classification: 'UNKNOWN', reason: 'ACTOR_HISTORY_ORGANIZATION_PROVENANCE_MISSING' };
+    }
+    if (organizationId && !same(event.organization_id, organizationId)) {
       return { classification: 'INCONSISTENT', reason: 'ACTOR_HISTORY_ORGANIZATION_MISMATCH' };
+    }
+    if (!event.event_hash) {
+      return { classification: 'UNKNOWN', reason: 'ACTOR_ROLE_HISTORY_HASH_MISSING' };
     }
     const meta = parseMetadata(event.metadata_json);
     if (!meta || !same(meta.userId, actorUserId)) {
@@ -301,6 +307,13 @@ function changeFixtureMemberRole(db, membershipId, userId, from, to) {
   });
 }
 
+function addMemberWithUnhashedCreation(db, id, userId, role) {
+  db.prepare('INSERT INTO memberships VALUES (?, ?, ?, ?, ?)').run(id, userId, 'chat-1', role, 'active');
+  db.prepare(
+    'INSERT INTO audit_events (chat_id, organization_id, action, entity_type, entity_id, metadata_json, created_at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run('chat-1', 'org-1', CREATED, 'membership', id, JSON.stringify({ userId, role }), new Date(Date.UTC(2026, 0, 3)).toISOString(), 'success');
+}
+
 function addLegacyUnhashedAssignment(db, id, targetMembershipId, targetUserId, actorUserId) {
   db.prepare('INSERT INTO membership_roles VALUES (?, ?, ?, ?, ?, ?)').run(id, targetMembershipId, ROLE, 'active', 'ORGANIZATION', null);
   db.prepare(
@@ -333,6 +346,7 @@ function selfTest() {
   addMember(seed, 'manager-membership', 'manager-user', 'manager');
   addMember(seed, 'demoted-membership', 'demoted-user', 'owner');
   addMember(seed, 'promoted-membership', 'promoted-user', 'manager');
+  addMemberWithUnhashedCreation(seed, 'unhashed-history-membership', 'unhashed-history-user', 'owner');
   changeFixtureMemberRole(seed, 'demoted-membership', 'demoted-user', 'owner', 'manager');
   changeFixtureMemberRole(seed, 'promoted-membership', 'promoted-user', 'manager', 'owner');
   addAssignment(seed, 'owner-grant', 'target', 'target-user', 'owner-user');
@@ -343,6 +357,7 @@ function selfTest() {
   addAssignment(seed, 'demoted-grant', 'target', 'target-user', 'demoted-user');
   addAssignment(seed, 'promoted-grant', 'target', 'target-user', 'promoted-user');
   addLegacyUnhashedAssignment(seed, 'legacy-unhashed-grant', 'target', 'target-user', 'owner-user');
+  addAssignment(seed, 'unhashed-history-grant', 'target', 'target-user', 'unhashed-history-user');
   addAssignment(seed, 'tampered-grant', 'target', 'target-user', 'owner-user');
   seed.prepare("UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'").run();
   seed.close();
@@ -364,7 +379,9 @@ function selfTest() {
     assert.equal(byId['tampered-grant'].reasonCodes[0], 'AUDIT_EVENT_HASH_MISMATCH');
     assert.equal(byId['legacy-unhashed-grant'].authorityClassification, 'UNKNOWN');
     assert.equal(byId['legacy-unhashed-grant'].auditChainClassification, 'UNKNOWN');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 16);
+    assert.equal(byId['unhashed-history-grant'].authorityClassification, 'UNKNOWN');
+    assert.equal(byId['unhashed-history-grant'].reasonCodes[0], 'ACTOR_ROLE_HISTORY_HASH_MISSING');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 18);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
       /readonly|read-only/i,
@@ -374,7 +391,7 @@ function selfTest() {
     console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
     console.log('SQLite read-only open and write rejection: PASS');
     console.log('Historical owner promotion/demotion reconstruction: PASS');
-    console.log('Legacy unhashed audit evidence remains UNKNOWN: PASS');
+    console.log('Legacy unhashed assignment and actor-history evidence remains UNKNOWN: PASS');
     console.log('Append-only audit hash-chain verification and tamper detection: PASS');
   } finally {
     db.close();
