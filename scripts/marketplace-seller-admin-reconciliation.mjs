@@ -4,7 +4,8 @@
 // This tool never runs migrations and opens the supplied database read-only.
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const ROLE = 'marketplace_seller_admin';
@@ -209,8 +210,8 @@ function analyzeDatabase(db) {
   };
 }
 
-function createFixture() {
-  const db = new DatabaseSync(':memory:');
+function createFixture(location = ':memory:') {
+  const db = new DatabaseSync(location);
   db.exec(
     'CREATE TABLE memberships (id TEXT PRIMARY KEY, user_id TEXT, chat_id TEXT, role TEXT, status TEXT);' +
     'CREATE TABLE tenants (chat_id TEXT PRIMARY KEY, organization_id TEXT);' +
@@ -237,17 +238,23 @@ function addAssignment(db, id, targetMembershipId, targetUserId, actorUserId, ac
 }
 
 function selfTest() {
-  const db = createFixture();
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'sellify-seller-admin-reconciliation-'));
+  const databasePath = path.join(directory, 'fixture.sqlite');
+  const seed = createFixture(databasePath);
+  seed.prepare('INSERT INTO tenants VALUES (?, ?)').run('chat-1', 'org-1');
+  addMember(seed, 'target', 'target-user', 'staff');
+  addMember(seed, 'owner-membership', 'owner-user', 'owner');
+  addMember(seed, 'manager-membership', 'manager-user', 'manager');
+  addAssignment(seed, 'owner-grant', 'target', 'target-user', 'owner-user');
+  addAssignment(seed, 'manager-grant', 'target', 'target-user', 'manager-user');
+  addAssignment(seed, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
+  addAssignment(seed, 'conflict-grant', 'target', 'target-user', 'owner-user', 'different-actor');
+  addAssignment(seed, 'location-grant', 'target', 'target-user', 'owner-user', null, 'LOCATION', 'loc-1');
+  seed.close();
+
+  const db = new DatabaseSync(databasePath, { readOnly: true });
   try {
-    db.prepare('INSERT INTO tenants VALUES (?, ?)').run('chat-1', 'org-1');
-    addMember(db, 'target', 'target-user', 'staff');
-    addMember(db, 'owner-membership', 'owner-user', 'owner');
-    addMember(db, 'manager-membership', 'manager-user', 'manager');
-    addAssignment(db, 'owner-grant', 'target', 'target-user', 'owner-user');
-    addAssignment(db, 'manager-grant', 'target', 'target-user', 'manager-user');
-    addAssignment(db, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
-    addAssignment(db, 'conflict-grant', 'target', 'target-user', 'owner-user', 'different-actor');
-    addAssignment(db, 'location-grant', 'target', 'target-user', 'owner-user', null, 'LOCATION', 'loc-1');
+    db.exec('PRAGMA query_only = ON;');
     const rows = analyzeDatabase(db).rows;
     const byId = Object.fromEntries(rows.map(row => [row.assignmentId, row]));
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
@@ -255,12 +262,18 @@ function selfTest() {
     assert.equal(byId['unknown-grant'].authorityClassification, 'UNKNOWN');
     assert.equal(byId['conflict-grant'].authorityClassification, 'INCONSISTENT');
     assert.equal(byId['location-grant'].scopeClassification, 'INVALID_SCOPE');
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit_events").get().count, 8);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 8);
+    assert.throws(
+      () => db.prepare('DELETE FROM audit_events').run(),
+      /readonly|read-only/i,
+      'read-only database handle must reject attempted writes',
+    );
     console.log('Seller-admin reconciliation classification fixtures: PASS');
     console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
-    console.log('Analyzer performs no database writes: PASS');
+    console.log('SQLite read-only open and write rejection: PASS');
   } finally {
     db.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
