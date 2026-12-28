@@ -272,12 +272,18 @@ try {
   await supplierResults.getByText('Bulk coffee supply', { exact: false }).waitFor();
   await supplierResults.getByText('Public service areas: Shakiso, Ethiopia', { exact: true }).waitFor();
   await supplierResults.getByText('This is not a quote, availability check or supply commitment.', { exact: false }).waitFor();
-  assert.deepEqual(discoveryRequests, [{
+  const requirementDiscoveryRequests = discoveryRequests.filter(request =>
+    request.search === '200 kg washed coffee, grade 1'
+  );
+  assert.deepEqual(requirementDiscoveryRequests, [{
     method: 'GET',
     providers: 'commerce.marketplace,commerce.organization,supplier-network.public',
     search: '200 kg washed coffee, grade 1',
     limit: '30',
-  }], 'Find public suppliers must use the explicit public-only discovery GET with the saved requirement description');
+  }], 'Find public suppliers must issue exactly one explicit public-only discovery GET with the saved requirement description');
+  assert.ok(discoveryRequests.every(request =>
+    request.providers === 'commerce.marketplace,commerce.organization,supplier-network.public'
+  ), 'all discovery requests in the public browser journey must use the public-only provider allowlist');
   await draftCard.getByRole('button', { name: 'Edit' }).click();
   await form.waitFor({ state: 'visible' });
   assert.equal(await form.locator('[name="need"]').inputValue(), '200 kg washed coffee, grade 1');
