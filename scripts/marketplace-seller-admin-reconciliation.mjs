@@ -301,6 +301,17 @@ function changeFixtureMemberRole(db, membershipId, userId, from, to) {
   });
 }
 
+function addLegacyUnhashedAssignment(db, id, targetMembershipId, targetUserId, actorUserId) {
+  db.prepare('INSERT INTO membership_roles VALUES (?, ?, ?, ?, ?, ?)').run(id, targetMembershipId, ROLE, 'active', 'ORGANIZATION', null);
+  db.prepare(
+    'INSERT INTO audit_events (chat_id, organization_id, action, entity_type, entity_id, metadata_json, created_at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    'chat-1', 'org-1', ASSIGN, 'membership_role', id,
+    JSON.stringify({ membershipId: targetMembershipId, userId: targetUserId, role: ROLE, scopeType: 'ORGANIZATION', scopeId: null, changedByUserId: actorUserId }),
+    new Date(Date.UTC(2026, 0, 2)).toISOString(), 'success',
+  );
+}
+
 function addAssignment(db, id, targetMembershipId, targetUserId, actorUserId, actorColumn = null, scopeType = 'ORGANIZATION', scopeId = null) {
   db.prepare('INSERT INTO membership_roles VALUES (?, ?, ?, ?, ?, ?)').run(id, targetMembershipId, ROLE, 'active', scopeType, scopeId);
   insertFixtureAudit(db, {
@@ -332,6 +343,7 @@ function selfTest() {
   addAssignment(seed, 'demoted-grant', 'target', 'target-user', 'demoted-user');
   addAssignment(seed, 'promoted-grant', 'target', 'target-user', 'promoted-user');
   addAssignment(seed, 'tampered-grant', 'target', 'target-user', 'owner-user');
+  addLegacyUnhashedAssignment(seed, 'legacy-unhashed-grant', 'target', 'target-user', 'owner-user');
   seed.prepare("UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'").run();
   seed.close();
 
@@ -350,7 +362,9 @@ function selfTest() {
     assert.equal(byId['promoted-grant'].authorityClassification, 'OWNER_CONFIRMED');
     assert.equal(byId['tampered-grant'].authorityClassification, 'INCONSISTENT');
     assert.equal(byId['tampered-grant'].reasonCodes[0], 'AUDIT_EVENT_HASH_MISMATCH');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 15);
+    assert.equal(byId['legacy-unhashed-grant'].authorityClassification, 'UNKNOWN');
+    assert.equal(byId['legacy-unhashed-grant'].auditChainClassification, 'UNKNOWN');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 16);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
       /readonly|read-only/i,
@@ -360,6 +374,7 @@ function selfTest() {
     console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
     console.log('SQLite read-only open and write rejection: PASS');
     console.log('Historical owner promotion/demotion reconstruction: PASS');
+    console.log('Legacy unhashed audit evidence remains UNKNOWN: PASS');
     console.log('Append-only audit hash-chain verification and tamper detection: PASS');
   } finally {
     db.close();
