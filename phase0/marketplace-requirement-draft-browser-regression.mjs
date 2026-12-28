@@ -73,6 +73,9 @@ async function enterMarketplace(page) {
     await page.evaluate(() => window.switchTab('marketplace'));
   }
   await page.locator('#tab-marketplace').waitFor({ state: 'visible', timeout: 15000 });
+  // Guest-mode boot may open Settings to prompt for optional workspace setup.
+  // Close that unrelated modal so it cannot block the public Marketplace journey.
+  await page.evaluate(() => document.getElementById('settingsModal')?.classList.remove('open'));
   await page.getByRole('button', { name: 'Describe what you need' }).waitFor({ state: 'visible', timeout: 15000 });
 }
 
