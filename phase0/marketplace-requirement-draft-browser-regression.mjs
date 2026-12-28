@@ -101,6 +101,7 @@ try {
   const page = await context.newPage();
   const pageErrors = [];
   const requirementWrites = [];
+  const discoveryRequests = [];
   page.on('pageerror', error => pageErrors.push(error.stack || error.message));
   page.on('request', request => {
     if (/requirement|rfq|supplier-invitation/i.test(new URL(request.url()).pathname)
@@ -111,11 +112,39 @@ try {
   // Exercise the public browser/web experience, not Telegram's silent-auth
   // branch. A public Marketplace visitor must be able to browse and prepare
   // a local Requirement without a Telegram identity or tenant session.
-  await page.route(baseUrl + '/api/**', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ results: [], listings: [], candidates: [] }),
-  }));
+  await page.route(baseUrl + '/api/**', route => {
+    const requestUrl = new URL(route.request().url());
+    if (requestUrl.pathname === '/api/discovery') {
+      discoveryRequests.push({
+        method: route.request().method(),
+        providers: requestUrl.searchParams.get('providers'),
+        search: requestUrl.searchParams.get('search'),
+        limit: requestUrl.searchParams.get('limit'),
+      });
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          candidates: [{
+            entityType: 'supplier',
+            source: 'supplier-network.public',
+            profile: {
+              displayName: 'Public Coffee Supplier Test',
+              description: 'Published supplier profile for browser journey verification.',
+            },
+            catalog: [{ productName: 'Washed Coffee Grade 1' }],
+            capabilities: [{ name: 'Bulk coffee supply' }],
+            serviceAreas: [{ displayName: 'Shakiso, Ethiopia' }],
+          }],
+        }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ results: [], listings: [], candidates: [] }),
+    });
+  });
 
   const response = await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
   assert.equal(response?.status(), 200, 'real Sellify PWA must load in the mobile-sized browser');
@@ -212,6 +241,19 @@ try {
   const draftCard = page.locator('.market-requirement-draft').filter({
     hasText: '200 kg washed coffee, grade 1',
   });
+  await draftCard.getByRole('button', { name: 'Find public suppliers' }).click();
+  const supplierResults = page.locator('.market-requirement-supplier-results');
+  await supplierResults.getByText('Public Coffee Supplier Test', { exact: true }).waitFor();
+  await supplierResults.getByText('Washed Coffee Grade 1', { exact: false }).waitFor();
+  await supplierResults.getByText('Bulk coffee supply', { exact: false }).waitFor();
+  await supplierResults.getByText('Public service areas: Shakiso, Ethiopia', { exact: true }).waitFor();
+  await supplierResults.getByText('This is not a quote, availability check or supply commitment.', { exact: false }).waitFor();
+  assert.deepEqual(discoveryRequests, [{
+    method: 'GET',
+    providers: 'commerce.marketplace,commerce.organization,supplier-network.public',
+    search: '200 kg washed coffee, grade 1',
+    limit: '30',
+  }], 'Find public suppliers must use the explicit public-only discovery GET with the saved requirement description');
   await draftCard.getByRole('button', { name: 'Edit' }).click();
   await form.waitFor({ state: 'visible' });
   assert.equal(await form.locator('[name="need"]').inputValue(), '200 kg washed coffee, grade 1');
@@ -239,8 +281,8 @@ try {
   assert.deepEqual(requirementWrites, [],
     'local requirement save/resume/delete must not submit a Requirement, RFQ or supplier invitation');
   assert.deepEqual(pageErrors, [], 'mobile-sized local draft journey must not throw uncaught browser errors');
-  console.log('Marketplace local Requirement save → IndexedDB → reload → resume/edit → delete: PASS');
-  console.log('Mobile viewport 390×844; no Requirement/RFQ/invitation write requests: PASS');
+  console.log('Marketplace local Requirement save → IndexedDB → reload → public supplier discovery → resume/edit → delete: PASS');
+  console.log('Public supplier browser results; explicit public-only GET; no Requirement/RFQ/invitation writes; mobile viewport 390×844: PASS');
 } catch (error) {
   console.error(error);
   if (output) console.error('Frontend server output:\n' + output);
