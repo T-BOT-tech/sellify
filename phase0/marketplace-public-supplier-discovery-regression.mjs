@@ -239,4 +239,48 @@ assert.equal(beyondFirstPage.length, 1,
   'a matching public supplier beyond the first 500 alphabetical participants must remain discoverable');
 assert.equal(beyondFirstPage[0].organizationId, 'scale_target_' + scaleSuffix);
 
+// Measure the current per-candidate query/statement cost at the >500-supplier
+// fixture. This is a baseline, not a performance threshold: child collections
+// are empty here, so real populated suppliers may cost more to hydrate.
+const eligibleCount = db.prepare(`
+  SELECT COUNT(*) AS count
+  FROM procurement_supplier_participants sp
+  JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id
+  WHERE sp.status='ACTIVE' AND sp.discoverable=1
+    AND p.status='PUBLISHED' AND p.visibility='PUBLIC'
+`).get().count;
+const originalPrepare = db.prepare;
+const benchmarkSamples = [];
+const preparedStatementSamples = [];
+db.prepare = function (...args) {
+  preparedStatementSamples[preparedStatementSamples.length - 1] += 1;
+  return originalPrepare.apply(this, args);
+};
+try {
+  // One warm-up followed by three measured passes over the same fixture.
+  preparedStatementSamples.push(0);
+  await discoverPublicSupplierNetwork({ search: 'Rare Industrial Catalyst', limit: 5 });
+  for (let sample = 0; sample < 3; sample += 1) {
+    preparedStatementSamples.push(0);
+    const startedAt = performance.now();
+    const measured = await discoverPublicSupplierNetwork({
+      search: 'Rare Industrial Catalyst',
+      limit: 5,
+    });
+    benchmarkSamples.push(performance.now() - startedAt);
+    assert.equal(measured.length, 1);
+    assert.equal(measured[0].organizationId, 'scale_target_' + scaleSuffix);
+  }
+} finally {
+  db.prepare = originalPrepare;
+}
+const sortedBenchmarkSamples = [...benchmarkSamples].sort((a, b) => a - b);
+const medianBenchmarkMs = sortedBenchmarkSamples[1];
+console.log(
+  'Public Supplier Network baseline: eligible=' + eligibleCount +
+  ', preparedStatementsPerMeasuredPass=' + preparedStatementSamples.slice(1).join(',') +
+  ', medianMs=' + medianBenchmarkMs.toFixed(2) +
+  ', samplesMs=' + benchmarkSamples.map(value => value.toFixed(2)).join(',')
+);
+
 console.log('Marketplace public Supplier Network discovery regression: PASS');
