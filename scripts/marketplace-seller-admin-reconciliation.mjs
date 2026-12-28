@@ -172,6 +172,8 @@ function analyzeDatabase(db) {
       latestAuditAction: latest?.action ?? null,
       actorUserId: null,
       actorRoleAtAssignment: null,
+      proposalPermissionCandidate: false,
+      proposalPermissionCandidateReason: 'NOT_ASSESSED',
     };
 
     if (!row.organization_id) {
@@ -238,6 +240,16 @@ function analyzeDatabase(db) {
     result.authorityClassification = actorRole.classification;
     result.actorRoleAtAssignment = actorRole.roleAtAssignment || null;
     result.reasonCodes.push(actorRole.reason);
+    if (result.authorityClassification !== 'OWNER_CONFIRMED') {
+      result.proposalPermissionCandidateReason = 'ASSIGNING_OWNER_NOT_CONFIRMED';
+    } else if (result.scopeClassification !== 'VALID_ORGANIZATION_SCOPE') {
+      result.proposalPermissionCandidateReason = 'SELLER_ADMIN_SCOPE_NOT_ORGANIZATION';
+    } else if (row.target_membership_status !== 'active') {
+      result.proposalPermissionCandidateReason = 'TARGET_MEMBERSHIP_NOT_ACTIVE';
+    } else {
+      result.proposalPermissionCandidate = true;
+      result.proposalPermissionCandidateReason = 'CANDIDATE_PENDING_GLOBAL_REVIEW_AND_EXPLICIT_ENABLEMENT';
+    }
     return result;
   });
 
@@ -250,6 +262,8 @@ function analyzeDatabase(db) {
     validOrganizationScope: rows.filter(r => r.scopeClassification === 'VALID_ORGANIZATION_SCOPE').length,
     auditChainUnverified: rows.filter(r => r.auditChainClassification !== 'VERIFIED').length,
     invalidScope: rows.filter(r => r.scopeClassification === 'INVALID_SCOPE').length,
+    proposalPermissionCandidatesPendingReview: rows.filter(r => r.proposalPermissionCandidate).length,
+    blockedInactiveTargetMembership: rows.filter(r => r.proposalPermissionCandidateReason === 'TARGET_MEMBERSHIP_NOT_ACTIVE').length,
   };
   return {
     reportType: 'SELLIFY_MARKETPLACE_SELLER_ADMIN_LEGACY_RECONCILIATION',
@@ -258,7 +272,8 @@ function analyzeDatabase(db) {
     counts,
     rows,
     policy: {
-      proposalPermissionEligibleOnlyWhen: 'OWNER_CONFIRMED and VALID_ORGANIZATION_SCOPE, followed by command-time policy checks',
+      proposalPermissionCandidateOnlyWhen: 'OWNER_CONFIRMED, VERIFIED audit chain, VALID_ORGANIZATION_SCOPE and active target membership',
+      candidateMeaning: 'A candidate is not an authorization grant; global reconciliation review and explicit enablement remain separate gates',
       unknownOrInconsistent: 'Do not enable Proposal permission; require evidence review and explicit owner ratification',
       mutationsPerformed: false,
     },
@@ -294,8 +309,8 @@ function insertFixtureAudit(db, { actorId = null, action, entityType, entityId, 
   ).run('chat-1', 'org-1', actorId, action, entityType, entityId, metadataJson, createdAt, previousHash, eventHash, result);
 }
 
-function addMember(db, id, userId, role) {
-  db.prepare('INSERT INTO memberships VALUES (?, ?, ?, ?, ?)').run(id, userId, 'chat-1', role, 'active');
+function addMember(db, id, userId, role, status = 'active') {
+  db.prepare('INSERT INTO memberships VALUES (?, ?, ?, ?, ?)').run(id, userId, 'chat-1', role, status);
   insertFixtureAudit(db, { action: CREATED, entityType: 'membership', entityId: id, metadata: { userId, role } });
 }
 
@@ -344,6 +359,7 @@ function selfTest() {
   const seed = createFixture(databasePath);
   seed.prepare('INSERT INTO tenants VALUES (?, ?)').run('chat-1', 'org-1');
   addMember(seed, 'target', 'target-user', 'staff');
+  addMember(seed, 'inactive-target', 'inactive-target-user', 'staff', 'inactive');
   addMember(seed, 'owner-membership', 'owner-user', 'owner');
   addMember(seed, 'manager-membership', 'manager-user', 'manager');
   addMember(seed, 'demoted-membership', 'demoted-user', 'owner');
@@ -360,6 +376,7 @@ function selfTest() {
     result: 'failure',
   });
   addAssignment(seed, 'owner-grant', 'target', 'target-user', 'owner-user');
+  addAssignment(seed, 'inactive-target-grant', 'inactive-target', 'inactive-target-user', 'owner-user');
   addAssignment(seed, 'manager-grant', 'target', 'target-user', 'manager-user');
   addAssignment(seed, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
   addAssignment(seed, 'conflict-grant', 'target', 'target-user', 'owner-user', 'different-actor');
@@ -380,6 +397,11 @@ function selfTest() {
     const byId = Object.fromEntries(rows.map(row => [row.assignmentId, row]));
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
     assert.equal(byId['owner-grant'].auditChainClassification, 'VERIFIED');
+    assert.equal(byId['owner-grant'].proposalPermissionCandidate, true);
+    assert.equal(byId['owner-grant'].proposalPermissionCandidateReason, 'CANDIDATE_PENDING_GLOBAL_REVIEW_AND_EXPLICIT_ENABLEMENT');
+    assert.equal(byId['inactive-target-grant'].authorityClassification, 'OWNER_CONFIRMED');
+    assert.equal(byId['inactive-target-grant'].proposalPermissionCandidate, false);
+    assert.equal(byId['inactive-target-grant'].proposalPermissionCandidateReason, 'TARGET_MEMBERSHIP_NOT_ACTIVE');
     assert.equal(byId['manager-grant'].authorityClassification, 'NON_OWNER_CONFIRMED');
     assert.equal(byId['unknown-grant'].authorityClassification, 'UNKNOWN');
     assert.equal(byId['conflict-grant'].authorityClassification, 'INCONSISTENT');
@@ -394,7 +416,7 @@ function selfTest() {
     assert.equal(byId['unhashed-history-grant'].reasonCodes[0], 'ACTOR_ROLE_HISTORY_HASH_MISSING');
     assert.equal(byId['failed-transition-grant'].authorityClassification, 'OWNER_CONFIRMED', JSON.stringify(byId['failed-transition-grant']));
     assert.equal(byId['failed-transition-grant'].actorRoleAtAssignment, 'owner');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 21);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 23);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
       /readonly|read-only/i,
@@ -402,6 +424,8 @@ function selfTest() {
     );
     console.log('Seller-admin reconciliation classification fixtures: PASS');
     console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
+    console.log('Inactive target memberships cannot become Proposal permission candidates: PASS');
+    console.log('Candidate classification remains separate from permission enablement: PASS');
     console.log('SQLite read-only open and write rejection: PASS');
     console.log('Historical owner promotion/demotion reconstruction: PASS');
     console.log('Failed role-transition events do not change reconstructed authority: PASS');
