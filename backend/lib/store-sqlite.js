@@ -5345,6 +5345,14 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
   const wholesale=input.wholesale===true||String(input.wholesale||'').toLowerCase()==='true';
   const bulk=input.bulkOrder===true||String(input.bulkOrder||'').toLowerCase()==='true';
   const qualificationType=String(input.qualificationType||input.qualification_type||'').trim();
+  const unit=String(input.unit||'').trim().toLowerCase();
+  const availabilityFrom=String(input.availabilityFrom??input.availability_from??'').trim();
+  const availabilityTo=String(input.availabilityTo??input.availability_to??'').trim();
+  const availabilityFromMs=availabilityFrom ? Date.parse(availabilityFrom) : null;
+  const availabilityToMs=availabilityTo ? Date.parse(availabilityTo) : null;
+  if((availabilityFrom && !Number.isFinite(availabilityFromMs)) || (availabilityTo && !Number.isFinite(availabilityToMs)) || (availabilityFromMs!=null && availabilityToMs!=null && availabilityFromMs>availabilityToMs)){
+    throw Object.assign(new Error('availabilityFrom and availabilityTo must define a valid ordered date range'),{statusCode:400,code:'INVALID_DISCOVERY_AVAILABILITY_WINDOW'});
+  }
   const n=Math.min(100,Math.max(1,Number(input.limit)||25));
   const participants = publicOnly
     ? db.prepare(`SELECT sp.organization_id,sp.discoverable,o.name AS organization_name,o.country,o.currency,o.timezone,p.display_name,p.description,p.business_categories_json,p.service_summary,p.visibility AS profile_visibility,p.status AS profile_status,p.published_at FROM procurement_supplier_participants sp JOIN organizations o ON o.id=sp.organization_id JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id WHERE sp.status='ACTIVE' AND sp.discoverable=1 AND p.status='PUBLISHED' AND p.visibility='PUBLIC' ORDER BY o.name COLLATE NOCASE ASC,sp.organization_id ASC LIMIT 500`).all()
@@ -5378,6 +5386,7 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
     let score=0;
     let productMatches=catalog;
     if(productId){productMatches=catalog.filter(r=>String(r.product_id)===productId); if(productMatches.length){score+=30;matches.push({dimension:'PRODUCT',reason:'Canonical product match',productId});}}
+    if(unit) productMatches=productMatches.filter(r=>String(r.unit||'').trim().toLowerCase()===unit);
     let capabilityMatches=capabilities;
     if(capabilityCode){capabilityMatches=capabilities.filter(r=>String(r.code).toUpperCase()===capabilityCode); if(capabilityMatches.length){score+=20;matches.push({dimension:'CAPABILITY',reason:'Capability match',code:capabilityCode});}}
     let areaMatches=areas;
@@ -5393,6 +5402,18 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
         || (requestedCapability && r.subject_type === 'CAPABILITY' && String(r.subject_id) === String(requestedCapability.id))
       );
     }
+    if(unit) capacityMatches=capacityMatches.filter(r=>String(r.unit||'').trim().toLowerCase()===unit);
+    if(availabilityFromMs!=null || availabilityToMs!=null){
+      capacityMatches=capacityMatches.filter(r=>{
+        const periodStartMs=Date.parse(r.period_start);
+        const periodEndMs=Date.parse(r.period_end);
+        return Number.isFinite(periodStartMs) && Number.isFinite(periodEndMs)
+          && (availabilityFromMs==null || periodStartMs<=availabilityFromMs)
+          && (availabilityToMs==null || periodEndMs>=availabilityToMs);
+      });
+      if(capacityMatches.length) matches.push({dimension:'AVAILABILITY_WINDOW',reason:'Declared capacity covers requested date window'});
+    }
+    if(unit && (productMatches.length || capacityMatches.length)){score+=5;matches.push({dimension:'UNIT',reason:'Supplier listing or capacity uses requested unit',unit});}
     if(minQty!=null){capacityMatches=capacityMatches.filter(r=>Number(r.quantity)>=minQty); if(capacityMatches.length){score+=10;matches.push({dimension:'CAPACITY',reason:'Declared capacity meets requested minimum',minimumQuantity:minQty});}}
     else if(capacities.length){score+=5;matches.push({dimension:'CAPACITY',reason:'Declared capacity signal available'});}
     let commercialMatches=commercial;
@@ -5404,6 +5425,8 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
     else if(qualifications.some(r=>r.status==='VERIFIED')){score+=5;matches.push({dimension:'QUALIFICATION',reason:'Verified qualification evidence available'});}
     if(relationship){score+=5;matches.push({dimension:'RELATIONSHIP',reason:'Active procurement relationship exists'});}
     if(productId && !productMatches.length) continue;
+    if(unit && !productMatches.length && !capacityMatches.length) continue;
+    if((availabilityFromMs!=null || availabilityToMs!=null) && !capacityMatches.length) continue;
     if(capabilityCode && !capabilityMatches.length) continue;
     if(countryCode && !areaMatches.length) continue;
     if(geoCode && !areaMatches.length) continue;
