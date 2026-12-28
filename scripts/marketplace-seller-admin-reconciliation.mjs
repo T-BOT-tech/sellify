@@ -408,11 +408,11 @@ function selfTest() {
   addAssignment(seed, 'location-grant', 'target', 'target-user', 'owner-user', null, 'LOCATION', 'loc-1');
   addAssignment(seed, 'demoted-grant', 'target', 'target-user', 'demoted-user');
   addAssignment(seed, 'promoted-grant', 'target', 'target-user', 'promoted-user');
-  addLegacyUnhashedAssignment(seed, 'legacy-unhashed-grant', 'target', 'target-user', 'owner-user');
   addAssignment(seed, 'unhashed-history-grant', 'target', 'target-user', 'unhashed-history-user');
   addAssignment(seed, 'failed-transition-grant', 'target', 'target-user', 'failed-transition-user');
   addAssignment(seed, 'tampered-grant', 'target', 'target-user', 'owner-user');
   seed.prepare("UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'").run();
+  addLegacyUnhashedAssignment(seed, 'legacy-unhashed-grant', 'target', 'target-user', 'owner-user');
   addLegacyUnhashedAuditGap(seed);
   addAssignment(seed, 'hash-gap-grant', 'target', 'target-user', 'owner-user');
   seed.close();
