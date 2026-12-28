@@ -4263,3 +4263,8 @@ The same browser run logged: `Marketplace local Requirement save → IndexedDB �
 Targeted workflows on the same exact head also passed: Requirement-to-public-supplier matching `52381716306`, Supplier Network discovery HTTP authorization `52381716293`, Marketplace Public Seller Discovery `52381716297`, Marketplace Cart Currency Integrity `52381716269`, and Marketplace Local Requirement Drafts `52381716354`.
 
 Full Sellify CI run `52381716311` was still **in progress** when this appendix was recorded: four of five jobs had completed successfully, while the Node 24 baseline job was executing its long regression sequence. Do not infer full-CI completion from the targeted workflows. PR #468 remains draft and unmerged; no deployment, production transaction or `main` change is implied. Existing evidence limits in AB.7.4 remain in force.
+
+
+### Full Sellify CI completion — exact latest head
+
+The previously pending full Sellify CI run `52381716311` has completed successfully on exact PR #468 head `d9c570d6434dbb4e5e310dc7861429f7695984a6`: **PASS — all five jobs succeeded**, including the Node 24 baseline job. The expanded browser journey `52381716302` and the targeted workflows recorded in AB.7.7 also passed on this exact head. This closes the CI-pending status stated in AB.7.7. PR #468 remains draft and unmerged; no production deployment, physical Android certification, durable server-side Requirement submission, verified buyer authority, supplier operational availability or complete sourcing-to-Quote transaction is established by these tests.
