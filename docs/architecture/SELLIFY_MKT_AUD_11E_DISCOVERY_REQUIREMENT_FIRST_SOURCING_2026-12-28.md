@@ -2971,3 +2971,197 @@ No evidence in this appendix proves an attacker has exploited these issues. The 
 **Decision:** treat the current Marketplace tenant/chat identifier projection as the first public-reference correction priority. In parallel, measure provider work before choosing limits. Preserve PR #468's exact-PUBLIC filtering, but do not treat that alone as sufficient public API certification.
 
 **Appendix T is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior were changed.
+
+
+---
+
+## Appendix U — Public seller/listing reference lineage, checkout compatibility and Marketplace-owned resolution
+
+**Audit date:** 2026-12-28  
+**Baseline:** `main` at `56ce6332571670af1a42bc9bf952aa28dac81014`  
+**Audit branch:** `docs/marketplace-discovery-requirement-first-audit-20261228`  
+**Audit status:** Source-path trace complete for the inspected public Marketplace and Discovery routes; no runtime journey was executed.  
+**Related appendices:** T (public identifier lineage and provider bounds), S (Discovery validator boundary), Q (typed Discovery candidate contract).  
+**Related design:** Issue #446 (Marketplace Listing foundation), MKT-AUD-11D / PR #494 (Listing target and Offering publication).
+
+### U.1 Executive finding
+
+The public identifier concern in Appendix T is not confined to the Discovery candidate serializer. The current-main public product path carries the tenant's `chat_id` from the Catalog/tenant join through multiple outward-facing surfaces and into the checkout request contract:
+
+1. The legacy Marketplace search endpoint returns `searchMarketplaceListings()` output directly.
+2. The Marketplace product Discovery provider copies that value into `sellerId`, `productReference.sellerId`, and a composite `sourceEntityId`.
+3. The provider's checkout affordance embeds the same value in its `requires.sellerId`.
+4. The current public storefront checkout client submits it as `items[].seller_id`.
+5. The canonical checkout store resolves the Catalog row using `catalog_products.chat_id + product_id`, then resolves the seller tenant using `tenants.chat_id`.
+
+This proves a **channel-identity coupling across public discovery and the current checkout contract**. It does not prove account compromise or that every UI currently exposes every route. It does mean a superficial response-field rename would break or misroute checkout unless the server-side resolver and legacy channel adapter are designed together.
+
+**Primary decision:** public seller/listing references must be Marketplace-owned, non-authorizing references. The owning Commerce/Catalog resolver must translate a valid Listing reference into the canonical seller and item references internally, then revalidate publication, participation and commercial eligibility. The public reference must never be accepted as proof of seller authority.
+
+### U.2 Exact current-main outward paths
+
+Inspected source SHAs:
+
+| Source | Main SHA | Relevant responsibility |
+|---|---|---|
+| `backend/server.js` | `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Public route handlers and checkout request boundary |
+| `backend/lib/store-sqlite.js` | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | Listing projection and canonical Catalog/tenant lookup |
+| `backend/lib/discovery/marketplace-product-provider.js` | `0e8d29c633eb562ebc6eebd6eb5713b779222ae1` | Public product candidate normalization and affordances |
+| `backend/lib/discovery/unified-discovery.js` | `436401c246aa2dae9b000bc9df49126b5585049d` | Provider composition and derived result envelope |
+| `app/store.js` | `2398f2d62125a03a53b671e703e2fda3663ba7a1` | Existing storefront checkout client |
+
+**A. Legacy Marketplace search — `GET /api/marketplace/search`**
+
+The route calls `searchMarketplaceListings()` and returns `{ results }` without an authentication or projection step in the inspected handler.
+
+The store projection currently emits:
+
+- `seller_id = row.chat_id`
+- `listing_id = row.chat_id + "_" + row.product_id`
+- `item_id = row.product_id`
+- seller display name and vendor code
+- availability as `UNASSESSED`, with `is_available: null`
+
+The query joins `catalog_products` to `tenants` on `chat_id`, filters `marketplace_listed = 1`, and maps the raw tenant/channel key into the returned seller and listing references.
+
+**B. Direct product Discovery — `GET /api/discovery/products`**
+
+The inspected handler calls the `commerce.marketplace` provider, normalizes each row, attaches evidence and actions, and returns the candidates. No tenant-session authorization is present in this handler.
+
+The provider copies the legacy references into the candidate:
+
+- `sourceEntityId = row.listing_id`
+- `productReference.sellerId = row.seller_id`
+- `seller.sellerId = row.seller_id`
+- `productReference.productId = row.item_id`
+- checkout affordance `requires.sellerId = row.seller_id`
+
+Thus the composite listing reference and raw seller/channel identifier are present in the normalized public candidate, not only in the legacy endpoint.
+
+**C. Unified Discovery — `GET/POST /api/discovery`**
+
+The handler allows Marketplace and Organization discovery without tenant context when the caller explicitly selects public providers. The default provider set also includes tenant-scoped `supplier-network`; that default path requires tenant context, session and authorization. The public caller must therefore use an explicit provider allowlist.
+
+When `commerce.marketplace` is selected, the unified Discovery path uses the same provider normalization described above. It does not independently replace the provider's seller/listing references.
+
+**D. Storefront checkout — `POST /api/marketplace/checkout`**
+
+The current `app/store.js` client submits each line as:
+
+- `seller_id: chatId`
+- `item_id: product.id`
+
+The backend handler accepts an optional bearer session and separately verifies Telegram buyer context when Telegram fields are supplied. In either case, the canonical store contract still receives seller/item pairs.
+
+The store's `createMarketplaceOrder()` reads each Catalog product by `catalog_products.chat_id = seller_id AND product_id = item_id`, and later reads the seller tenant by `tenants.chat_id = seller_id`. This makes the current `seller_id` a canonical tenant lookup key, not a channel-neutral public seller reference.
+
+**E. Vendor code is not a safe substitute**
+
+The current `defaultVendorCode(chatId)` derives a display code from the last six alphanumeric characters of the tenant chat ID. The code is not an owner-approved public identity contract, can change if the underlying channel identifier changes, and can collide. It must not be promoted into a canonical seller reference or used as an authorization input.
+
+### U.3 Identifier classification
+
+| Identifier | Current meaning in inspected path | Public-reference disposition |
+|---|---|---|
+| `tenants.chat_id` / `seller_id` | Tenant/channel lookup key; used to resolve seller and Catalog rows | INTERNAL ONLY for new public contracts; do not emit as public seller identity |
+| `listing_id` | Composite of `chat_id` and Catalog `product_id` | INTERNAL/LEGACY composite; replace in new public projections |
+| `product_id` / `item_id` | Catalog product key, resolved together with tenant chat ID | Owner-scoped reference; do not assume globally unique or public-stable |
+| `organization_id` | Canonical organization reference enriched by the Discovery provider | PUBLIC STATUS UNRESOLVED; owner must explicitly classify its audience, stability and correlation risk |
+| `vendor_code` | Display value derived from chat ID | DISPLAY ONLY; not unique/stable enough to serve as the public key |
+| `seller_name` | Human-readable display label | DISPLAY ONLY; not an identifier |
+| Future Marketplace Seller Participation reference | Marketplace-owned seller relationship/participation identity | Candidate public seller reference after owner-approved lifecycle and visibility contract |
+| Future Marketplace Listing reference | Marketplace-owned publication identity | Candidate public offer/listing reference after owner-approved lifecycle and visibility contract |
+
+The same string must not be assumed to have the same meaning across tenant, organization, Catalog, Marketplace and external provider domains. A public reference identifies a discoverable resource; it does not authorize reading private data, submitting a Proposal, issuing a Quote or acting for a seller.
+
+### U.4 Compatibility and regression implications
+
+The current storefront client and regression fixtures encode `seller_id = seller.chatId`. Examples found in current-main test sources include:
+
+- `phase0/phase11.4-marketplace-integrity-regression.mjs`
+- `phase0/service-resource-migration-80-81-compatibility-regression.mjs`
+- `phase0/sc-03.5-buyer-appointment-order-regression.mjs`
+- `phase0/service-booking-persistence-regression.mjs`
+- `phase0/first-experience-service-catalog-contract-regression.mjs`
+
+These references show that the existing store contract is depended upon by test fixtures and service/product checkout paths. They do not establish that all of these tests exercise the public HTTP route or that a replacement has been validated.
+
+Therefore:
+
+1. Do not globally rename `seller_id` or change its meaning in place without a compatibility plan.
+2. Do not break existing Telegram storefront checkout while introducing browser/PWA, partner or external-seller channels.
+3. Preserve a channel-specific compatibility adapter that verifies its channel context and maps legacy seller identifiers to canonical internal references.
+4. New channel-neutral clients should submit a Marketplace Listing reference (and quantity/selection intent), not a tenant chat ID or an arbitrary Catalog key.
+5. The server must resolve the Listing reference to the correct canonical seller and Catalog/Offering source, and re-check current publication, seller participation, item/Offering version, pricing and any required availability/fulfillment conditions.
+6. A stale, unpublished, revoked or mismatched reference must fail closed. A client must not be able to substitute a different seller or tenant by editing a public reference.
+
+### U.5 Target resolution contract and connected opportunities
+
+**Recommended direction — Marketplace-owned public references, owner-domain resolution**
+
+- Marketplace Seller Participation owns the public seller relationship/reference for both connected organizations and independent external sellers. A connected tenant is a linked authority, not the public identity itself.
+- Marketplace Listing owns the public offer/listing reference and publication lifecycle. A Listing points to a governed target such as a Catalog item, immutable Offering version or external-offer snapshot; it does not copy the target's authority.
+- The public Listing reference resolves through the Marketplace Listing authority. The resolver then delegates to the correct owning domain for Catalog, Offering, external offer, Pricing and Commerce validation.
+- The resolver returns only the minimum current public projection needed by the requesting experience. Private seller contact details, tenant keys, internal notes and evidence remain behind their owner policies.
+- A public reference is opaque, non-authorizing and revocable through its owning lifecycle. It is not a session, API key, seller delegation or permission token.
+- Partner APIs receive partner-scoped references and must separately prove the represented party, purpose, scope and delegation. Public IDs and API keys alone do not confer seller authority.
+- External sellers retain their own source authority. Do not fabricate a tenant or Catalog row to make their offer fit the connected-seller checkout path. Route their selected offer through the explicitly supported external Quote/Commerce adapter.
+- Do not create a universal identifier registry merely to solve this Marketplace problem. Keep reference ownership with Marketplace Seller Participation and Listing, and use explicit owner adapters for the underlying target.
+
+**Commercial and product leverage**
+
+1. **Channel independence:** a buyer can move from public web to PWA, embedded storefront or partner application without a Telegram identifier embedded in the resource identity.
+2. **Seller portability:** a seller can change its connected channel or integration without changing the public seller relationship or losing listing history.
+3. **Independent seller onboarding:** external sellers can receive a Marketplace identity and publish eligible external offers without fake tenant/Catalog ownership.
+4. **One canonical offer journey:** the same Listing reference can support search, detail, sharing, saved items, invitations and a later Quote handoff.
+5. **Safer caching and SEO:** public pages can use stable, non-authorizing links while server resolution re-checks current visibility and freshness.
+6. **Lower integration coupling:** adapters translate channel-specific identifiers at the edge instead of spreading Telegram assumptions through Marketplace, Discovery and Commerce.
+7. **Trust and governance:** revocation, seller participation suspension and Listing unpublication can invalidate public resolution without relying on identifier secrecy.
+
+### U.6 Bounded implementation task — MKT-REF-01
+
+**Outcome:** introduce a channel-neutral, owner-governed public seller and Listing reference contract while preserving existing checkout behavior during migration.
+
+**Prerequisites:**
+- Confirm the Seller Participation and Listing persistence/lifecycle contract from Issue #446 and the accepted Listing design.
+- Obtain explicit owner decisions for Organization and Catalog reference visibility.
+- Reconcile the current migration ledger and branch ancestry before proposing any migration number.
+- Keep the identity/OIDC implementation pause intact; this task does not authorize identity-provider or session work.
+
+**Work sequence:**
+1. Produce a complete identifier inventory for public search, product Discovery, unified Discovery, seller detail, Listing detail, checkout affordances, external offers and public Supplier Network.
+2. Define Marketplace-owned public Seller Participation and Listing references, including uniqueness, lifecycle, visibility, revocation, resolution and privacy rules.
+3. Define a server-side Listing resolver contract that returns canonical owner references only to authorized internal callers and revalidates publication and source eligibility on every consequential operation.
+4. Define a legacy adapter for existing Telegram/storefront clients. Keep legacy `seller_id` interpretation explicit and isolated; do not let new clients depend on it.
+5. Define the new public checkout/Quote preparation input around a Listing reference and buyer intent. The owning Commerce path remains responsible for canonical Quote/Order creation and pricing.
+6. Add regression coverage for connected sellers, independent sellers, Telegram legacy checkout, browser/PWA checkout, partner delegation, stale references, cross-seller substitution, unpublished Listing, suspended participation and external-offer handoff.
+7. Verify public response allowlists across legacy Marketplace search, direct product Discovery, unified Discovery and public Supplier Network.
+8. Only after the contract is accepted, implement in a separately authorized bounded change and validate Android/mobile journeys plus existing checkout regressions.
+
+**Acceptance criteria:**
+- New public responses contain no tenant chat IDs, private tenant keys or composite identifiers that embed them.
+- New public seller and Listing references are non-authorizing and resolve only through their owning domain.
+- The same public Listing reference is usable across supported channels without a tenant account or Telegram context.
+- Existing Telegram storefront checkout continues through an explicit compatibility adapter.
+- A public reference cannot bypass seller authority, participation status, Listing publication, Catalog/Offering ownership, pricing or Commerce checks.
+- External seller offers do not require fabricated connected-tenant identities.
+- All legacy and new paths have negative tests for stale, revoked, cross-seller and unpublished references.
+- No universal ID registry, duplicate Catalog, parallel checkout engine or new authentication provider is introduced.
+
+**Stop conditions:**
+- Stop if the Listing/Seller Participation owner contract is not accepted.
+- Stop if a proposed public reference is actually an authorization credential or exposes an internal tenant key.
+- Stop if the migration plan conflicts with the current main migration ledger.
+- Stop if preserving Telegram checkout requires weakening buyer verification or seller scoping.
+- Stop if external-offer checkout is not supported by a real owner adapter; use an explicit Quote handoff instead.
+- Do not activate identity/OIDC work, reviewer roles, new platform authority or automated seller approval under this task.
+
+### U.7 Evidence and validation boundary
+
+This appendix is based on source inspection of the exact SHAs listed in U.2 and targeted searches of current-main test sources. The handler and store paths were traced statically. No HTTP requests, browser sessions, checkout transactions, database mutations, automated tests or Android previews were run for this appendix.
+
+The finding is therefore **source-confirmed, runtime-unverified**. It establishes current identifier flow and compatibility dependencies, not a demonstrated exploit or production incident.
+
+**Decision:** elevate MKT-REF-01 to the first bounded Marketplace integration task after the Listing/Seller Participation contracts are accepted. It should precede broad public Discovery validation because public result validation cannot finalize safe identifier allowlists while the current seller/listing key semantics remain unresolved.
+
+**Appendix U is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior were changed.
