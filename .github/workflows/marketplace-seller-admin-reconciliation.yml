@@ -25,4 +25,6 @@ jobs:
         with:
           node-version: 24
       - name: Verify read-only reconciliation classifications
-        run: node scripts/marketplace-seller-admin-reconciliation.mjs --self-test
+        run: |
+          node --check scripts/marketplace-seller-admin-reconciliation.mjs
+          node scripts/marketplace-seller-admin-reconciliation.mjs --self-test
