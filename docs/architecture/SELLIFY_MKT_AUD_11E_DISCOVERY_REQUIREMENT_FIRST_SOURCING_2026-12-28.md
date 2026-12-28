@@ -4136,8 +4136,26 @@ Before making further performance changes, measure representative participant co
 
 ### AB.4 PR and release boundary
 
-PR #467 remains draft and unmerged. PR #468's browser persistence regression passed on its own earlier merge ref, but its base still points to the earlier #467 head and must be restacked and revalidated against the updated #467 branch before the stacked work can be considered jointly validated.
+- PR #467 remains draft and unmerged at head `247106b6c364f1c03e588f8df9a29e6678a994bf`.
+- PR #468 remains draft and unmerged. Its base now points to the exact current #467 head `247106b6c364f1c03e588f8df9a29e6678a994bf`; its current head is `c5f590d65188aa6a10f0e2c711447bf728c8933b`.
+- The stacked history was integrated using clean two-parent merge commits after comparing both branch diffs from their shared merge base and confirming disjoint changed paths. The resulting #468 comparison is 0 commits behind its base. This is a merge-based integration, not a linear rebase.
+- The #467 public Supplier Network discovery benchmark workflow passed on #467 head. Full Sellify CI run `52372793340` was still in progress when this audit update was prepared.
+- PR #468's earlier mobile-viewport browser persistence workflow passed on its pre-restack head `c996f6465076ef5b43ed1fb675eb77700e2e9871`. A new assertion now checks that the merged public supplier evidence preserves publication time without mislabeling it as observation time. A full exact-head Actions run for the new combined #468 head remains outstanding.
 
 No merge, deployment, production transaction, schema migration or main-branch change is implied by these test results.
 
-**Status:** implementation and targeted regression are present on the draft PR #467 branch; the >500 completeness case and full CI are verified on the cited head. Performance benchmarking, concurrent consistency and downstream PR #468 restacking remain open.
+### AB.5 Measured query-count and latency baseline
+
+A test-only benchmark was added to the existing public Supplier Network regression; no production instrumentation or runtime behavior was added.
+
+On PR #467 head `247106b6c364f1c03e588f8df9a29e6678a994bf`:
+
+- Workflow `52372793419` — **PASS**.
+- Eligible public suppliers in the fixture: **502**.
+- Prepared SQL statements per discovery pass: **3,516** in each of three measured passes.
+- Measured durations: **95.30 ms**, **71.94 ms**, **97.76 ms**; median **95.30 ms**.
+- The observed statement count matches the current source structure: seven child-collection reads per eligible supplier, plus two participant-page reads for this 502-row fixture.
+
+The fixture deliberately gives the 502 suppliers empty child collections. It isolates the per-participant query overhead but does not represent populated supplier records, production data volume, concurrent requests, cold-start effects or a production database. The timing is a CI-runner baseline, not an SLO or a capacity claim. The result confirms that the >500 pagination correction does not reduce candidate hydration work.
+
+Next performance work should compare the baseline with a measured batched-read design while preserving public visibility, evidence provenance, ranking, filter semantics, deterministic ordering and the existing Discovery Fabric consumer contract. Concurrent-write consistency remains untested.
