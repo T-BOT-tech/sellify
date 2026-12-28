@@ -99,6 +99,8 @@ Under the proposed default, `marketplace_seller_admin` must use `scope_type = OR
 
 Implementation must introduce or reuse an explicit SQLite transaction around the role mutation and its audit insert. The current source does not provide this guarantee. If the audit insert fails, the role mutation must roll back; if the role mutation fails, no success audit may remain. Tests must inject or simulate audit failure and verify the persisted role row and audit ledger both remain unchanged. Do not claim this is already atomic.
 
+**Implementation cross-reference (not yet merged):** PR #492 (`fix(iam): make contextual role audit mutations atomic`, head `dd039b715e912032ef5530fd3e2d594b4fa8cff0`) implements this transaction boundary for the existing assignment, reactivation and revocation commands. Its SQLite regression injects audit-table failures and verifies role-row rollback and audit hash-chain stability; it also covers successful reactivation and idempotent no-ops. Exact-head validation recorded full Sellify CI run `51647675708` and the dedicated `Contextual Role Audit Atomicity` workflow `51647675738` as successful. PR #492 remains draft/open/unmerged, and its change deliberately preserves current owner/manager authorization. Therefore AC-S8 is **implemented and tested on the PR #492 branch only**, not yet satisfied by `main`; retain this as a dependency/checkpoint rather than reimplementing the transaction work in the Proposal-authority change. The Proposal command will still need its own atomic Proposal-version-plus-audit transaction.
+
 ## 5. Authorization acceptance criteria
 
 ### AC-A1 — purpose-specific permission
