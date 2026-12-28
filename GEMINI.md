@@ -68,3 +68,8 @@ These holds do not prohibit unrelated new branches and PRs. Never merge any PR u
 - For financial changes, validate immutable snapshots, exact minor-unit arithmetic, provider/account scoping, append-only evidence, and reconciliation semantics.
 - For migrations, validate fresh install, upgrade from prior schema, backup/restore, SQLite integrity and foreign-key integrity.
 - For UI changes, validate responsive browser flows and backend authorization; do not substitute static screenshots for behavior tests.
+
+## Binding product and channel decisions
+- Before any product/channel/release planning or implementation, read root `AGENTS.md` and the accepted decision records it identifies.
+- [ADR-001: Sellify Channel Independence and Telegram Scope](docs/architecture/decisions/ADR-001-SELLIFY-CHANNEL-INDEPENDENCE-AND-TELEGRAM-SCOPE.md) is binding: Telegram Bot and Telegram Mini App are excluded from Releases 1 and 2; Sellify's independently maintained web application is primary; a future Mini App may only be an optional access surface to that same web experience; messaging is a separate optional channel.
+- Do not reopen or propose Telegram scope for Releases 1 or 2 unless the product owner explicitly directs reconsideration and a superseding decision is recorded. Historical plans and existing code do not override ADR-001.
