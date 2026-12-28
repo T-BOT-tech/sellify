@@ -132,7 +132,56 @@ try {
     const hit = t ? document.elementFromPoint(t.x + t.width / 2, t.y + t.height / 2) : null;
     return { viewport: { width: innerWidth, height: innerHeight }, target: t, navAdd: rect(nav), tabbar: rect(document.querySelector('nav.tabbar')), hitTarget: hit?.outerHTML?.slice(0, 240) || null };
   });
+  const playwrightBox = await openRequirement.boundingBox();
+  const extendedHitTest = await page.evaluate(box => {
+    const point = box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+    const describe = element => {
+      if (!element) return null;
+      const r = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return {
+        tag: element.tagName,
+        id: element.id || null,
+        className: typeof element.className === 'string' ? element.className : null,
+        rect: { x: r.x, y: r.y, width: r.width, height: r.height, top: r.top, bottom: r.bottom },
+        position: style.position,
+        zIndex: style.zIndex,
+        display: style.display,
+        visibility: style.visibility,
+        pointerEvents: style.pointerEvents,
+        transform: style.transform,
+      };
+    };
+    const backdrops = [...document.querySelectorAll('.modal-backdrop, .img-modal-backdrop')]
+      .map(describe);
+    const topAtPlaywrightPoint = point
+      ? document.elementsFromPoint(point.x, point.y).slice(0, 8).map(describe)
+      : [];
+    return {
+      inner: { width: innerWidth, height: innerHeight, scrollX, scrollY },
+      visualViewport: window.visualViewport ? {
+        width: visualViewport.width, height: visualViewport.height,
+        offsetLeft: visualViewport.offsetLeft, offsetTop: visualViewport.offsetTop,
+        pageLeft: visualViewport.pageLeft, pageTop: visualViewport.pageTop,
+        scale: visualViewport.scale,
+      } : null,
+      playwrightPoint: point,
+      topAtPlaywrightPoint,
+      backdrops,
+      scrollingElement: {
+        tag: document.scrollingElement?.tagName,
+        scrollTop: document.scrollingElement?.scrollTop,
+        clientHeight: document.scrollingElement?.clientHeight,
+        scrollHeight: document.scrollingElement?.scrollHeight,
+      },
+    };
+  }, playwrightBox);
   console.log('Requirement CTA mobile hit-test geometry:', JSON.stringify(tapGeometry));
+  console.log('Requirement CTA Playwright-coordinate diagnostics:', JSON.stringify({
+    playwrightBox,
+    extendedHitTest,
+  }));
+  await page.screenshot({ path: 'marketplace-requirement-before-click.png', fullPage: true });
   await openRequirement.click();
   const form = page.locator('[data-requirement-form]');
   await form.waitFor({ state: 'visible' });
