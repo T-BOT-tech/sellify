@@ -1925,3 +1925,120 @@ No source code, schema, migration, permissions, tests, runtime behavior, deploym
 6. **Only after a concrete consumer requires durable public references:** create a narrowly scoped reference contract at the owning authority. Do not start with a cross-platform identifier service.
 
 **Disposition:** Reuse canonical Organization, Catalog, Supplier Network and Commerce authorities. Keep current internal keys and existing read paths. Adapt the Discovery envelope and public projections to distinguish owner references, provider locators, external identifiers and evidence provenance. Do not add a universal identity/reference subsystem.
+
+
+---
+
+## Appendix O — Public supplier visibility lifecycle, withdrawal and cache boundary (MKT-DISC-03C-3, 2026-12-28)
+
+### O.1 Scope and source revisions
+
+This is a source-level audit of the proposed public Supplier Network discovery path. It checks the full read eligibility chain, profile and child-record withdrawal controls, source revisions, HTTP cache behavior and provider registration. It does not claim a live anonymous endpoint or browser journey has been exercised.
+
+| Source | Branch/blob |
+|---|---|
+| `backend/lib/store-sqlite.js` | `marketplace/public-supplier-discovery`, `b44df0aee55cb685c803656fe8f3b2fbb8ff5c12` |
+| `backend/lib/discovery/public-supplier-network-provider.js` | `marketplace/public-supplier-discovery`, `f3065413876e0e41e6cd51599a553f0b944c31e3` |
+| `backend/lib/discovery/index.js` | `marketplace/public-supplier-discovery`, `054c545129fcf8ba8252df8d88d27aebc95fed77` |
+| `backend/server.js` | `marketplace/public-supplier-discovery`, `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` |
+| `backend/lib/http/response.js` | `marketplace/public-supplier-discovery`, `15bee45cfa55e9b110bceae871e7b6db2ce2dc27` |
+
+### O.2 Positive controls — public read eligibility is layered
+
+The public store path applies these checks before constructing a supplier candidate:
+
+1. Supplier participant must be `ACTIVE` and `discoverable = 1`.
+2. Supplier Network profile must be `PUBLISHED` and profile visibility exactly `PUBLIC`.
+3. Each child collection is filtered independently for its own visibility exactly `PUBLIC` in public-only mode:
+   - Supplier Network Catalog listings: `ACTIVE`;
+   - capabilities: `ACTIVE`;
+   - service areas: `ACTIVE`;
+   - capacity signals: `ACTIVE`;
+   - commercial terms: `ACTIVE`;
+   - qualifications: `VERIFIED` or `DOCUMENTED`, plus not expired where `valid_until` is present.
+4. Trust evidence is visibility-filtered in the store query, but the proposed public provider does not emit that trust evidence in its normalized public response.
+
+This is a meaningful defense-in-depth pattern: a PUBLIC parent profile does not automatically make every child record public. The public-only predicate is exact equality, not a permissive fallback from NETWORK or RELATIONSHIP visibility.
+
+The query executes against the current SQLite rows each time `discoverPublicSupplierNetwork()` is called. The inspected store path does not use a persisted Discovery index or an in-process result cache.
+
+### O.3 Withdrawal and lifecycle behavior
+
+The inspected write paths provide several immediate withdrawal mechanisms:
+
+| Change | Source behavior | Expected effect on the next uncached read |
+|---|---|---|
+| Supplier participant becomes inactive | Public participant query requires `sp.status='ACTIVE'` | Supplier excluded |
+| Supplier participant is no longer discoverable | Public participant query requires `sp.discoverable=1` | Supplier excluded |
+| Profile moves to DRAFT or SUSPENDED | Public participant query requires `p.status='PUBLISHED'` | Supplier excluded |
+| Profile visibility changes from PUBLIC | Public participant query requires `p.visibility='PUBLIC'` | Supplier excluded |
+| Child visibility changes from PUBLIC | Each child list is filtered by exact PUBLIC visibility | That child record excluded |
+| Child status becomes inactive | Each applicable child query requires ACTIVE status | That child record excluded |
+| Qualification expires | Public qualification projection filters expired `valid_until` | Qualification excluded on subsequent evaluation |
+| Qualification status ceases to be VERIFIED/DOCUMENTED | Qualification query constrains status | Qualification excluded |
+
+Profile and child upsert paths update their version and `updated_at` fields; status transition helpers also increment version and write audit events. Profile publication and child status changes therefore have source-side lifecycle evidence.
+
+**Important boundary:** this proves the source query's next-read filtering behavior, not immediate withdrawal from every HTTP cache, browser cache, CDN, partner copy or previously downloaded client data. No such end-to-end withdrawal guarantee was tested.
+
+### O.4 Profile lifecycle inconsistency and publication timestamp semantics
+
+The profile state machine permits DRAFT → PUBLISHED/SUSPENDED, PUBLISHED → DRAFT/SUSPENDED and SUSPENDED → DRAFT/PUBLISHED. Profile visibility can also be changed through the profile upsert path while the profile remains PUBLISHED; the public query then excludes it when visibility is no longer PUBLIC.
+
+Two write paths handle `published_at` differently on republishing:
+
+- `upsertSupplierNetworkProfile()` sets `published_at` to the current time when moving from a non-PUBLISHED state to PUBLISHED.
+- `transitionSupplierNetworkProfile()` uses `COALESCE(published_at, now)`, which preserves an older publication timestamp when a previously published profile is republished after DRAFT or SUSPENDED.
+
+This is a lifecycle consistency issue. It does not change the public query's current PUBLISHED filter, but it makes the meaning of `published_at` dependent on which command performed the transition. Resolve the semantics before treating it as a source revision, public cache validator or evidence timestamp.
+
+The public store projection also constructs `profile` without `publishedAt`, even though the raw query selects `p.published_at`. The provider then reads `row.profile?.publishedAt`; therefore its profile evidence `observedAt` remains null on this path. Keep publication time, update time, evidence observation and evidence validity separate.
+
+### O.5 Cache and stale-disclosure boundary
+
+The inspected public Supplier Network path does not maintain a persisted search/read model or in-process candidate cache. This is positive: the next call to the store query re-evaluates participant, profile, child visibility/status and qualification expiry against current rows.
+
+However, the shared HTTP `sendJSON()` helper in `backend/lib/http/response.js` sets content type, content length, request ID and CORS headers, but no `Cache-Control`, `Expires`, `ETag` or `Last-Modified` response header. The Discovery GET route uses this generic helper. Consequently, the source code does not define an explicit HTTP freshness or withdrawal policy for a public response. Actual browser/intermediary behavior depends on the client and caching infrastructure; do not claim that stale public responses are impossible.
+
+The public provider also drops profile/child source versions and does not carry a stable source revision in the normalized public result. That prevents a future cache or client from reliably comparing an old projection with the current owner record.
+
+**Recommended interim policy (not implemented):**
+- Keep public supplier Discovery uncached at the application/read-model layer until scale and freshness evidence justify caching.
+- Give anonymous public Discovery responses an explicit conservative HTTP cache policy; `Cache-Control: no-store` is the safest initial choice while withdrawal semantics are unverified.
+- If a later measured need justifies caching, define maximum staleness, owner revision/ETag, invalidation triggers for every parent and child visibility/status transition, qualification expiry behavior, and a withdrawal propagation bound. Revalidate the current owner record before any action.
+- Do not introduce a universal event bus or cache-invalidation platform solely for this path.
+
+### O.6 Provider registration and anonymous-route boundary
+
+The `marketplace/public-supplier-discovery` branch registers `supplier-network.public` in Discovery bootstrap as a separate provider. Its search method calls `discoverPublicSupplierNetwork()`, and its actions method returns an empty list.
+
+The unified HTTP handler's authorization check is scoped to the exact tenant provider ID `supplier-network`. It does not treat `supplier-network.public` as tenant-scoped. That is consistent with the intended public provider boundary only because the public store path itself enforces exact PUBLIC profile and child visibility and the provider is read-only/no-actions. Do not merge the two provider IDs or infer that public provider results authorize any subsequent action.
+
+The public provider is not in the default Discovery provider set; a caller must explicitly request it. This is a useful least-surprise control. The public branch's bootstrap includes the provider, while the earlier current-main bootstrap did not; integration must preserve the branch stack and ensure the endpoint and provider registration land together. This appendix does not assert that the branch is merged or deployed.
+
+### O.7 Remaining gaps and regression requirements
+
+| Priority | Gap | Required proof |
+|---|---|---|
+| P0 | Anonymous HTTP cache policy is unspecified | Assert explicit response cache headers for public Discovery; verify browser and intermediary behavior |
+| P0 | Parent and child withdrawal propagation is not end-to-end verified | Change each visibility/status dimension, immediately repeat anonymous request, assert withdrawn fields disappear |
+| P0 | Public result omits source revision/version | Verify source revisions can be propagated without exposing storage keys or private actor metadata |
+| P1 | Profile republish timestamp differs by write path | Same lifecycle scenario through upsert and transition commands yields consistent publication semantics |
+| P1 | Supplier participant deactivation/discoverability changes need public endpoint coverage | Verify next request excludes supplier |
+| P1 | Qualification expiry uses wall-clock evaluation in store query | Boundary tests immediately before, at and after expiry; define timezone/invalid-date behavior |
+| P1 | Trust evidence is queried but omitted by public provider | Preserve this privacy-minimizing behavior unless an explicit public trust-claim contract is approved |
+| P1 | Public provider and anonymous route not runtime-verified | Exercise explicit provider allowlist, no tenant credentials, no actions and no leakage |
+| P1 | Future caches could outlive source withdrawal | Define owner revision, invalidation and maximum staleness before cache/index implementation |
+
+Test the whole path, not just store helpers: owner mutation → public provider → unified matching → anonymous HTTP response → #468 client result state → Android browser refresh. Include profile unpublish, profile visibility downgrade, child visibility downgrade, child deactivation, supplier participant suspension, qualification expiry, source update during an in-flight request and re-publication.
+
+### O.8 Disposition and next bounded work
+
+1. **Keep** the current layered server-side visibility/status filters; they are the right authority boundary and should not be duplicated in the browser as a security control.
+2. **Adapt** publication timestamp semantics and carry safe source revision metadata separately from public entity references.
+3. **Add** explicit conservative HTTP cache headers for public Discovery before exposing it as a dependable anonymous public channel.
+4. **Verify** withdrawal behavior across the actual anonymous HTTP route and the #468 browser flow.
+5. **Defer** persistent search caching/indexing until measured scale, latency or freshness needs justify it.
+6. **Do not** introduce a new supplier identity, public visibility service, universal event bus or cache platform for this bounded problem.
+
+**Disposition:** The source-side read filters are promising and independently applied, but the end-to-end public withdrawal contract is not yet proven. No runtime, schema, migration, auth, permission, test, deployment or production changes were made. No tests or browser journeys were executed in this audit step.
