@@ -381,13 +381,15 @@ function selfTest() {
   const databasePath = path.join(directory, 'fixture.sqlite');
   const seed = createFixture(databasePath);
   seed.prepare('INSERT INTO tenants VALUES (?, ?)').run('chat-1', 'org-1');
+  // Legacy unhashed prefix predates the hash-chain epoch; it is allowed as
+  // a prefix, but actor-role reconstruction must still classify it UNKNOWN.
+  addMemberWithUnhashedCreation(seed, 'unhashed-history-membership', 'unhashed-history-user', 'owner');
   addMember(seed, 'target', 'target-user', 'staff');
   addMember(seed, 'inactive-target', 'inactive-target-user', 'staff', 'inactive');
   addMember(seed, 'owner-membership', 'owner-user', 'owner');
   addMember(seed, 'manager-membership', 'manager-user', 'manager');
   addMember(seed, 'demoted-membership', 'demoted-user', 'owner');
   addMember(seed, 'promoted-membership', 'promoted-user', 'manager');
-  addMemberWithUnhashedCreation(seed, 'unhashed-history-membership', 'unhashed-history-user', 'owner');
   addMember(seed, 'failed-transition-membership', 'failed-transition-user', 'owner');
   changeFixtureMemberRole(seed, 'demoted-membership', 'demoted-user', 'owner', 'manager');
   changeFixtureMemberRole(seed, 'promoted-membership', 'promoted-user', 'manager', 'owner');
@@ -399,8 +401,6 @@ function selfTest() {
     result: 'failure',
   });
   addAssignment(seed, 'owner-grant', 'target', 'target-user', 'owner-user');
-  addLegacyUnhashedAuditGap(seed);
-  addAssignment(seed, 'hash-gap-grant', 'target', 'target-user', 'owner-user');
   addAssignment(seed, 'inactive-target-grant', 'inactive-target', 'inactive-target-user', 'owner-user');
   addAssignment(seed, 'manager-grant', 'target', 'target-user', 'manager-user');
   addAssignment(seed, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
@@ -413,6 +413,8 @@ function selfTest() {
   addAssignment(seed, 'failed-transition-grant', 'target', 'target-user', 'failed-transition-user');
   addAssignment(seed, 'tampered-grant', 'target', 'target-user', 'owner-user');
   seed.prepare("UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'").run();
+  addLegacyUnhashedAuditGap(seed);
+  addAssignment(seed, 'hash-gap-grant', 'target', 'target-user', 'owner-user');
   seed.close();
 
   const db = new DatabaseSync(databasePath, { readOnly: true });
