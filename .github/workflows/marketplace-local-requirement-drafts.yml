@@ -1,0 +1,36 @@
+name: Marketplace Local Requirement Drafts
+
+on:
+  pull_request:
+    paths:
+      - "app/src/marketplace/requirements.js"
+      - "app/src/marketplace/listings.js"
+      - "app/src/storage/json.js"
+      - "app/src/utils/index.js"
+      - "app/styles.css"
+      - "phase0/marketplace-local-requirement-draft-regression.mjs"
+      - ".github/workflows/marketplace-local-requirement-drafts.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "app/src/marketplace/requirements.js"
+      - "app/src/marketplace/listings.js"
+      - "app/src/storage/json.js"
+      - "app/src/utils/index.js"
+      - "app/styles.css"
+      - "phase0/marketplace-local-requirement-draft-regression.mjs"
+      - ".github/workflows/marketplace-local-requirement-drafts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  local-draft-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node phase0/marketplace-local-requirement-draft-regression.mjs

@@ -19,6 +19,7 @@ import { loadJSON, saveJSON } from '../storage/json.js';
 import { sanitizeRemoteListings } from '../sync/catalog.js';
 import { t } from '../ui/i18n.js';
 import { marketplaceCart, updateMultiCartBar } from './cart.js';
+import { renderMarketplaceRequirementRecovery, bindMarketplaceRequirementRecovery } from './requirements.js';
 import {
   formatMarketplaceCartEntryQuantity,
   marketplaceQuantityContract,
@@ -142,8 +143,9 @@ export function renderMarketplace() {
     container.innerHTML = `
       <div class="empty">
         <svg class="icon"><use href="#i-search"/></svg> No items found matching "${escapeHtml(marketSearchQuery || marketActiveCategory)}"<br>
-        <small style="opacity:0.7;">Try searching for "coffee", "craft", or switch category.</small>
-      </div>`;
+        <small style="opacity:0.7;">Try another search or describe what you need below.</small>
+      </div>` + renderMarketplaceRequirementRecovery(marketSearchQuery, true);
+    bindMarketplaceRequirementRecovery(container, renderMarketplace);
     return;
   }
 
@@ -213,7 +215,8 @@ export function renderMarketplace() {
               : (deliveryRuleChanged ? '<small class="market-quantity-warning">Delivery quantity rules changed. Review the cart selection.</small>' : '')))}
       </div>
     `;
-  }).join('');
+  }).join('') + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
 
+  bindMarketplaceRequirementRecovery(container, renderMarketplace);
   updateMultiCartBar();
 }
