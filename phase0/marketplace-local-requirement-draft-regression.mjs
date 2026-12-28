@@ -50,8 +50,8 @@ assert.match(listings, /renderMarketplaceRequirementRecovery\(marketSearchQuery,
   'the no-results state must offer requirement capture');
 assert.match(listings, /renderMarketplaceRequirementRecovery\(marketSearchQuery, false\)/,
   'buyers must be able to describe unmet needs even when listings are present');
-assert.match(listings, /bindMarketplaceRequirementRecovery\(container, renderMarketplace\)/,
-  'the composer must be wired into the existing Marketplace surface');
+assert.equal((listings.match(/bindMarketplaceRequirementRecovery\(container, renderMarketplace, discoverPublicSuppliersForRequirement\)/g) || []).length, 2,
+  'both empty and populated Marketplace states must wire local drafts to the read-only public discovery adapter');
 assert.match(requirements, /loadJSONAsync\(STORAGE_KEY, \[\]\)/);
 assert.match(requirements, /saveJSONAsync\(STORAGE_KEY, next\)/);
 assert.match(requirements, /if \(!loaded\)/, 'saving must wait for existing drafts to hydrate');
