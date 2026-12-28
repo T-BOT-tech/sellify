@@ -67,7 +67,7 @@ const capability = await upsertSupplierNetworkCapability(publicSupplier.tenant.c
   category: 'distribution',
   visibility: 'PUBLIC',
 }, publicSupplier.actor);
-await upsertSupplierNetworkCapability(publicSupplier.tenant.chatId, {
+const privateCapability = await upsertSupplierNetworkCapability(publicSupplier.tenant.chatId, {
   code: 'PRIVATE_CAPABILITY',
   name: 'Confidential supply capability',
   category: 'distribution',
@@ -96,8 +96,8 @@ await upsertSupplierNetworkCapacity(publicSupplier.tenant.chatId, {
   visibility: 'PUBLIC',
 }, publicSupplier.actor);
 await upsertSupplierNetworkCapacity(publicSupplier.tenant.chatId, {
-  subjectType: 'PRODUCT',
-  subjectId: productId,
+  subjectType: 'CAPABILITY',
+  subjectId: privateCapability.id,
   quantity: 900,
   unit: 'kg',
   periodType: 'RANGE',
