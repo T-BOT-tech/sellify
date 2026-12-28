@@ -3165,3 +3165,106 @@ The finding is therefore **source-confirmed, runtime-unverified**. It establishe
 **Decision:** elevate MKT-REF-01 to the first bounded Marketplace integration task after the Listing/Seller Participation contracts are accepted. It should precede broad public Discovery validation because public result validation cannot finalize safe identifier allowlists while the current seller/listing key semantics remain unresolved.
 
 **Appendix U is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior were changed.
+
+
+---
+
+## Appendix V — Cross-artifact contract reconciliation: public references belong to Marketplace entities
+
+**Purpose:** connect MKT-REF-01 to the existing Seller Participation and Listing design rather than creating a parallel identity capability.
+
+### V.1 Reconciliation result
+
+The current Issue #446 contract explicitly requires:
+- Marketplace-owned Seller Participation, separate from tenant membership, Supplier Network identity, Telegram configuration and Catalog.
+- Marketplace-owned Listing identity and publication lifecycle.
+- Typed Listing targets for connected Catalog items, immutable Offering versions and external seller offer snapshots.
+- Explicit verified connected-organization mappings and independent seller participation.
+- Anonymous public browsing, with seller commands protected by server-side participation authority.
+- Privacy, moderation, migration, rollback and recovery design.
+
+The reviewed Issue #446 body does **not** define a channel-neutral public Seller Participation reference or public Listing reference, their resolution behavior, revocation semantics, audience classification or compatibility with the existing `chat_id`-based checkout contract.
+
+The reviewed MKT-AUD-11D / PR #494 audit establishes Listing identity, typed target binding and public-safe projection, but does **not** define a distinct public-reference contract for Seller Participation and Listing. It also does not map the current public `seller_id`/composite `listing_id` fields to future Marketplace-owned references.
+
+This is a focused contract gap between:
+1. The target Marketplace-owned identity/publication model in Issue #446.
+2. The typed target and publication analysis in MKT-AUD-11D.
+3. The actual current public response and checkout identifier flow in Appendices T and U.
+
+This is not a reason to create another Seller Identity service or universal ID registry. It is a missing part of the Marketplace entity contract.
+
+### V.2 Recommended placement
+
+| Public resource | Owning entity | Reference placement | Must not be derived from |
+|---|---|---|---|
+| Seller's public Marketplace presence | Marketplace Seller Participation | Stable opaque public reference on/owned by the participation record | `tenants.chat_id`, user ID, email, phone, API key, Organization PK or Telegram ID |
+| Published public offer | Marketplace Listing | Stable opaque public reference on/owned by the Listing record | Composite tenant/Catalog IDs, Catalog PK alone, Offering draft ID, source URL or provider API key |
+| Listing target | Typed Listing target binding | Internal owner-qualified target reference, not automatically public | Public seller/listing reference or caller-supplied arbitrary target string |
+| External source record | External provider authority | Provider-scoped source reference retained as provenance; disclose only if explicitly permitted | Fabricated Sellify tenant or Catalog identity |
+
+A public reference and a database primary key may be implemented using the same stored value only if the owner explicitly accepts the security, privacy, stability and audience implications. The safer default is to treat the public reference as a distinct contract field, even if it is stored on the same Marketplace-owned row. The design must not assume that an internal row ID is public simply because it is UUID-shaped.
+
+### V.3 Minimum reference semantics to add to Issue #446
+
+The Seller Participation and Listing contract should explicitly define:
+
+- **Owner:** Marketplace owns creation, lifecycle and revocation of the public reference.
+- **Uniqueness:** unique within the intended Sellify public namespace; collision handling is deterministic and fail-closed.
+- **Opacity:** no embedded tenant, user, channel, provider or sequential database identifier.
+- **Stability:** survives seller channel changes, supported integration changes and Listing presentation changes; a new Listing revision does not silently create a new resource identity unless the owner intentionally models it as a new Listing.
+- **Non-authority:** possession never grants seller, buyer, partner, reviewer or operator permissions.
+- **Visibility:** reference resolution returns a public projection only while the participation/listing is eligible for that audience.
+- **Revocation:** suspended participation, withdrawn/unpublished Listing, deleted/expired external snapshot or revoked source eligibility causes resolution to fail closed or return a deliberately minimal non-sensitive tombstone.
+- **Resolution:** every consequential command re-resolves current Marketplace state and then delegates to the correct owner domain. Cached public results are not authority.
+- **Audience:** public browser, authenticated seller, Workspace, operator and partner references may share a canonical resource identity, but each response has a separate projection and authorization policy.
+- **Provenance:** Listing target and source revision remain separate from the public reference, so source changes do not erase publication history.
+- **Compatibility:** legacy Telegram `chat_id` is accepted only by an explicit legacy adapter; it is never re-emitted as the new public resource identifier.
+
+Do not prescribe a UUID, ULID, hash or other token format before the threat model and storage contract are reviewed. The invariant is the semantics above, not a fashionable identifier encoding.
+
+### V.4 Required API and UI contract consequences
+
+**Public Marketplace**
+- Search results expose `sellerRef` and `listingRef` (or the accepted equivalent) rather than tenant/chat IDs or composite database identifiers.
+- Seller and Listing detail routes resolve those references through Marketplace-owned read projections.
+- Shareable URLs contain only public references and non-sensitive presentation context.
+- Anonymous browsing does not require a Workspace account or Telegram session.
+
+**Seller Center / Business Workspace**
+- Seller actions operate on the authenticated seller participation and owner-authorized Listing resource. A public reference is a locator, not proof that the current user controls it.
+- Connected Organization linking is verified separately. The public seller reference remains stable if the seller changes channel or supported connection method.
+- Independent sellers can use the Marketplace Seller Center without a fabricated tenant identity.
+
+**Partner and embedded channels**
+- Partner APIs may use the same public resource references for discovery, but write operations require a separately validated represented party, purpose, scope and delegation.
+- Embedded storefronts can share a Listing reference while retaining their own channel context and checkout adapter.
+- Offline caches may retain public references and stale projections, but must display freshness and cannot authorize a transaction.
+
+**Commerce handoff**
+- New buyer commands identify the selected Listing, quantity/selection intent and buyer context. They do not submit a tenant chat ID as the seller's identity.
+- The server resolves the Listing's typed target and calls the appropriate Commerce path. Catalog item, Offering version and external snapshot paths may have different supported handoffs.
+- Existing Telegram checkout is preserved through a compatibility adapter until the new path is verified. The adapter maps legacy channel identifiers internally and enforces the existing seller scope; it must not make the legacy identifier the new canonical API contract.
+
+### V.5 Exact design decision to connect into existing work
+
+Add the following explicit decision to Issue #446 and the accepted Listing/Seller Participation contract before schema implementation:
+
+> Marketplace Seller Participation owns a stable, opaque, non-authorizing public seller reference. Marketplace Listing owns a stable, opaque, non-authorizing public Listing reference. These references are distinct from tenant/channel identifiers, Organization and Catalog internal keys, typed Listing target references, provider identifiers and authorization credentials. Public resolution is audience-aware and revalidates current participation, publication and source eligibility. Existing Telegram checkout remains behind an explicit compatibility adapter; new channel-neutral buyer journeys use the Marketplace Listing reference and owner-domain resolution.
+
+**Sequencing leverage:** this one contract decision can be reused by the public Marketplace, Seller Center, Business Workspace, partner APIs, embedded storefronts, public Supplier Network references where applicable, saved items, sharing, buyer Requirements/Invitations and future channels. It avoids each experience inventing its own seller/listing identifier scheme.
+
+### V.6 Updated dependency order
+
+1. Accept the public-reference semantics above as part of Issue #446's Seller Participation and Listing contract.
+2. Reconcile the Listing target binding and publication snapshot from MKT-AUD-11D with the public Listing reference; keep them distinct.
+3. Define the legacy Telegram checkout adapter and new channel-neutral Listing resolution contract side by side.
+4. Finalize Discovery candidate/evidence/affordance allowlists using the accepted public references.
+5. Implement Seller Participation and Listing persistence/lifecycle only after exact main/migration/branch reconciliation and explicit implementation authorization.
+6. Integrate public Marketplace discovery and the new buyer action journey.
+7. Verify cross-channel portability, privacy, revocation, external seller behavior and Android/mobile experience.
+8. Measure provider query bounds and pagination without making public reference resolution depend on an unbounded search query.
+
+**Appendix V conclusion:** MKT-REF-01 is not an additional identity subsystem. It is a missing public contract for the Marketplace-owned entities that Issue #446 already intends to create. Add the decision to that contract before implementation so all future experiences reuse one governed reference model.
+
+**Appendix V is documentation-only.** No issue, PR, runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior was changed.
