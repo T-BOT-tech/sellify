@@ -1,0 +1,28 @@
+name: Marketplace Seller Admin Legacy Reconciliation
+
+on:
+  pull_request:
+    paths:
+      - scripts/marketplace-seller-admin-reconciliation.mjs
+      - .github/workflows/marketplace-seller-admin-reconciliation.yml
+  push:
+    branches: [main]
+    paths:
+      - scripts/marketplace-seller-admin-reconciliation.mjs
+      - .github/workflows/marketplace-seller-admin-reconciliation.yml
+
+permissions:
+  contents: read
+
+jobs:
+  seller_admin_reconciliation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify read-only reconciliation classifications
+        run: node scripts/marketplace-seller-admin-reconciliation.mjs --self-test
