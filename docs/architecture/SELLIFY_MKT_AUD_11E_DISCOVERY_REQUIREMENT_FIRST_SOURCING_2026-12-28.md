@@ -4095,3 +4095,61 @@ This reuse supports more than sourcing:
 **Confidence:** high for Customer domain existence and seller-Organization Quote validation, based on current-main source and Phase 10.4 documentation. The exact Marketplace buyer-principal representation and any pre-existing buyer-to-customer relationship mechanism still require source tracing before a schema or migration is proposed.
 
 **Status:** documentation-only correction. No Customer code, schema, migration, permissions, authentication, tests, deployment, PR policy or runtime behavior changed.
+
+
+---
+
+## Appendix Z — Buyer-confirmed price and currency at direct Marketplace checkout
+
+**Audit date:** 2026-12-28  
+**Source baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
+**Purpose:** determine whether the amount/currency shown to a buyer is still the amount/currency the buyer authorizes at the direct Marketplace checkout boundary. This is a narrow commercial-consent check, not a proposal for a new Pricing capability.
+
+### Z.1 Current source evidence
+
+| Source | SHA | Finding |
+|---|---|---|
+| `app/src/marketplace/checkout.js` | `67020e8a6d0f8af226c800045253f3cbe690cc5a` | Builds checkout line payloads with listing ID, seller/item refs, displayed `price` and `currency`; persists exact request and idempotency key before API submission; retry reuses that exact intent. |
+| `backend/server.js` | `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Direct checkout handler passes buyer identity, item lines, service details and idempotency key to the store. It does not perform a displayed-price/currency comparison. |
+| `backend/lib/store-sqlite.js` | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | `createMarketplaceOrder` resolves seller/item from current Catalog rows. The submitted line `raw.price` and `raw.currency` are not used as pricing authority. It calculates line totals from `catalog_products.price_minor` and derives seller currency server-side. |
+| `phase0/phase11.4-marketplace-integrity-regression.mjs` | `e580ba96e56a602176d828ffd2aead7e1b34e263` | Covers quantity rejection, idempotent replay, inventory effects, ETB/KES mixed-currency totals and UNPAID payment allocations. It does not exercise a listing-price or listing-currency change between buyer review and first checkout submission. |
+
+The UI handles `MARKETPLACE_PRICE_CHANGED` and `MARKETPLACE_CURRENCY_CHANGED` in its error paths and tells the buyer to refresh and review the total. The inspected direct-checkout server/store path does not emit those specific errors.
+
+### Z.2 Correct interpretation
+
+**Positive control:** the browser cannot dictate the seller's accepted price by changing the submitted amount. The server calculates from seller-owned Catalog state. This is an important authority boundary and must be preserved.
+
+**Remaining gap:** the buyer's displayed price/currency snapshot is sent but is not compared with the current seller Catalog terms before a new order is created. If the seller changes price or currency after the buyer loaded/reviewed the listing, the server can calculate the order using the newer Catalog value without a demonstrated explicit buyer reconfirmation step.
+
+This is a **buyer-confirmation / commercial-consent consistency gap**. It is not evidence that arbitrary buyer-supplied prices are accepted, not evidence of a Pricing-engine defect, and not a demonstrated production incident.
+
+The existing idempotency behavior is also important: a retry of an already accepted request must continue to return the original result for the same idempotency key and request intent. A stale-price check must not turn a safe retry into a second order or reprice a committed order.
+
+### Z.3 Bounded validation and acceptance
+
+One narrow validation should cover:
+
+1. Buyer loads a listing at price/currency snapshot A.
+2. Seller changes the canonical Catalog price and/or currency to B before the buyer's first checkout submission.
+3. The first submission must not silently create an order at B without buyer review/confirmation.
+4. The response must identify a stable price/currency change outcome, preserve seller Catalog authority, and allow the buyer to refresh and explicitly review the new total.
+5. An unchanged snapshot remains purchasable.
+6. A retry using an idempotency key for an already committed checkout returns the original order/result and does not reprice, duplicate stock movement or create another order.
+7. A manipulated client amount must never become the accepted price.
+
+The implementation should reuse the existing listing snapshot, Catalog, checkout command and idempotency mechanism. Do not add a Pricing engine, price-history subsystem, Quote requirement, new order authority or generalized consent framework for this finding.
+
+### Z.4 Priority decision
+
+**Disposition: validate as a high-value, narrowly bounded direct-purchase trust gap before Marketplace pilot certification.** It directly affects the buyer's understanding of the commercial commitment and the amount they are accepting.
+
+Do not expand this into an implementation task until the exact desired buyer interaction is agreed and the regression contract is clear. If validation shows an existing source path already guarantees buyer reconfirmation, downgrade/close the finding rather than build redundant behavior.
+
+**Out of scope:** buyer identity expansion, Customer mapping, public cancellation, advanced sourcing orchestration, payment-provider activation, AI/agent runtime and general Pricing redesign.
+
+### Z.5 Evidence and limitations
+
+This appendix is source inspection only. No tests, live browser journey, Android preview or production transaction was executed. The regression file's presence and assertions do not establish that its tests passed during this audit. The finding is source-confirmed at the request/store boundary; real buyer-visible impact and exact stale-listing timing still require a functioning journey or a narrowly targeted regression.
+
+**Status:** documentation-only audit addition. No application code, schema, migration, permission, authentication, test, deployment or production behavior changed.
