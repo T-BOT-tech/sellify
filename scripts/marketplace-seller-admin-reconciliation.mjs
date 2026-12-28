@@ -512,10 +512,10 @@ function main() {
   if (process.argv.includes('--self-test')) return selfTest();
   if (process.argv.includes('--help')) {
     process.stdout.write(
-      'Usage: node scripts/marketplace-seller-admin-reconciliation.mjs [--summary] <sqlite-db-path>\\n' +
-      '       node scripts/marketplace-seller-admin-reconciliation.mjs --self-test\\n' +
-      'Default output includes assignment and user identifiers; keep it confidential.\\n' +
-      '--summary emits aggregate counts only and omits per-assignment identifiers.\\n'
+      'Usage: node scripts/marketplace-seller-admin-reconciliation.mjs [--summary] <sqlite-db-path>\n' +
+      '       node scripts/marketplace-seller-admin-reconciliation.mjs --self-test\n' +
+      'Default output includes assignment and user identifiers; keep it confidential.\n' +
+      '--summary emits aggregate counts only and omits per-assignment identifiers.\n'
     );
     return;
   }
@@ -527,7 +527,7 @@ function main() {
   try {
     db.exec('PRAGMA query_only = ON;');
     const report = analyzeDatabase(db);
-    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+    process.stdout.write(JSON.stringify(summaryOnly ? summarizeReport(report) : report, null, 2) + '\n');
   } finally {
     db.close();
   }
