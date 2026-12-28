@@ -74,7 +74,7 @@ function reconstructActorRole(db, actorUserId, chatId, organizationId, beforeEve
   if (!actor) return { classification: 'UNKNOWN', reason: 'ACTOR_MEMBERSHIP_NOT_FOUND' };
 
   const events = db.prepare(
-    "SELECT id, action, entity_id, metadata_json, organization_id, event_hash FROM audit_events " +
+    "SELECT id, action, entity_id, metadata_json, organization_id, event_hash, result FROM audit_events " +
     "WHERE chat_id = ? AND entity_type = 'membership' AND entity_id = ? AND id < ? " +
     "AND action IN (?, ?) ORDER BY id"
   ).all(chatId, actor.id, beforeEventId, CREATED, ROLE_CHANGED);
@@ -82,6 +82,7 @@ function reconstructActorRole(db, actorUserId, chatId, organizationId, beforeEve
   let role = null;
   let sawHistory = false;
   for (const event of events) {
+    if (String(event.result || 'success') !== 'success') continue;
     if (!event.organization_id) {
       return { classification: 'UNKNOWN', reason: 'ACTOR_HISTORY_ORGANIZATION_PROVENANCE_MISSING' };
     }
@@ -276,7 +277,7 @@ function createFixture(location = ':memory:') {
 }
 
 let fixtureAuditTime = 0;
-function insertFixtureAudit(db, { actorId = null, action, entityType, entityId, metadata }) {
+function insertFixtureAudit(db, { actorId = null, action, entityType, entityId, metadata, result = 'success' }) {
   const createdAt = new Date(Date.UTC(2026, 0, 1, 0, 0, fixtureAuditTime++)).toISOString();
   const previousHash = db.prepare(
     'SELECT event_hash FROM audit_events WHERE organization_id = ? AND event_hash IS NOT NULL ORDER BY id DESC LIMIT 1'
@@ -284,13 +285,13 @@ function insertFixtureAudit(db, { actorId = null, action, entityType, entityId, 
   const metadataJson = JSON.stringify(metadata);
   const canonical = [
     previousHash || '', 'org-1', 'chat-1', '', String(actorId ?? ''), '',
-    action, entityType, entityId || '', '', 'success', metadataJson, createdAt, '', '',
+    action, entityType, entityId || '', '', result, metadataJson, createdAt, '', '',
   ].join('|');
   const eventHash = createHash('sha256').update(canonical).digest('hex');
   db.prepare(
     'INSERT INTO audit_events (chat_id, organization_id, location_id, actor_id, device_id, action, entity_type, entity_id, reason, metadata_json, created_at, previous_hash, event_hash, lineage_type, lineage_id, result) ' +
-    'VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, \'\', ?, ?, ?, ?, NULL, NULL, \'success\')'
-  ).run('chat-1', 'org-1', actorId, action, entityType, entityId, metadataJson, createdAt, previousHash, eventHash);
+    'VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, \'\', ?, ?, ?, ?, NULL, NULL, ?)'
+  ).run('chat-1', 'org-1', actorId, action, entityType, entityId, metadataJson, createdAt, previousHash, eventHash, result);
 }
 
 function addMember(db, id, userId, role) {
@@ -359,6 +360,7 @@ function selfTest() {
   addAssignment(seed, 'promoted-grant', 'target', 'target-user', 'promoted-user');
   addLegacyUnhashedAssignment(seed, 'legacy-unhashed-grant', 'target', 'target-user', 'owner-user');
   addAssignment(seed, 'unhashed-history-grant', 'target', 'target-user', 'unhashed-history-user');
+  addAssignment(seed, 'failed-transition-grant', 'target', 'target-user', 'failed-transition-user');
   addAssignment(seed, 'tampered-grant', 'target', 'target-user', 'owner-user');
   seed.prepare("UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'").run();
   seed.close();
@@ -382,7 +384,9 @@ function selfTest() {
     assert.equal(byId['legacy-unhashed-grant'].auditChainClassification, 'UNKNOWN');
     assert.equal(byId['unhashed-history-grant'].authorityClassification, 'UNKNOWN');
     assert.equal(byId['unhashed-history-grant'].reasonCodes[0], 'ACTOR_ROLE_HISTORY_HASH_MISSING');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 18);
+    assert.equal(byId['failed-transition-grant'].authorityClassification, 'OWNER_CONFIRMED');
+    assert.equal(byId['failed-transition-grant'].actorRoleAtAssignment, 'owner');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 20);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
       /readonly|read-only/i,
@@ -392,6 +396,7 @@ function selfTest() {
     console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
     console.log('SQLite read-only open and write rejection: PASS');
     console.log('Historical owner promotion/demotion reconstruction: PASS');
+    console.log('Failed role-transition events do not change reconstructed authority: PASS');
     console.log('Legacy unhashed assignment and actor-history evidence remains UNKNOWN: PASS');
     console.log('Append-only audit hash-chain verification and tamper detection: PASS');
   } finally {
