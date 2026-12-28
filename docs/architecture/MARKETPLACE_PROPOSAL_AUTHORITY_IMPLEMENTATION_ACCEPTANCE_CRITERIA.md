@@ -140,10 +140,11 @@ The current source permits both owners and managers to assign/reactivate and rev
 
 1. Enumerate active `marketplace_seller_admin` assignments across all supported scopes using the canonical membership-role records.
 2. Reconcile each active assignment with its append-only assignment audit evidence, including actor, target, organization and scope.
-3. Identify assignments created or reactivated by a manager, assignments whose actor provenance is missing/ambiguous, and non-organization-scoped assignments.
+3. Identify assignments created or reactivated by a manager, assignments whose actor provenance is missing/ambiguous, and non-organization-scoped assignments. The audit event's `changedByUserId` identifies the actor, but by itself does not prove that actor was a canonical owner at the time; use existing historical membership-transition evidence where available, otherwise classify owner status at assignment time as UNKNOWN.
 4. Require canonical-owner ratification of any existing active seller-admin assignment whose provenance does not satisfy the approved owner-only rule. Do not silently grandfather it or infer approval from current status.
-5. Revoke or leave ineligible assignments without Proposal permission until the owner-authorized state is established. Preserve audit history; do not rewrite historical actor attribution.
-6. Verify that no manager can retain Proposal submission merely through a legacy manager-created or self-assigned seller-admin role.
+5. Ratification must itself leave owner-attributed audit evidence. The current assignment command returns an idempotent no-op for an already-active row and does not append a new audit event, so calling it again is not ratification. If using only existing commands, the controlled revoke-then-reassign sequence creates explicit revocation and owner assignment events; do not grant Proposal permission until the owner-authorized state is re-established. Any alternative ratification command must reuse the existing membership-role and audit authorities, not add a parallel registry.
+6. Revoke or leave ineligible assignments without Proposal permission until the owner-authorized state is established. Preserve audit history; do not rewrite historical actor attribution.
+7. Verify that no manager can retain Proposal submission merely through a legacy manager-created or self-assigned seller-admin role.
 
 This is a pre-enablement reconciliation gate, not an instruction to perform an unapproved production data mutation. The repository does not prove the current production assignment population or its audit completeness.
 
