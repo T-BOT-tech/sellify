@@ -1,0 +1,50 @@
+name: Marketplace Local Requirement Browser Persistence
+
+on:
+  pull_request:
+    paths:
+      - "app/src/marketplace/requirements.js"
+      - "app/src/marketplace/listings.js"
+      - "app/src/storage/idb.js"
+      - "app/src/storage/json.js"
+      - "app/dev-server.mjs"
+      - "app/index.html"
+      - "phase0/marketplace-requirement-draft-browser-regression.mjs"
+      - ".github/workflows/marketplace-requirement-draft-browser.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "app/src/marketplace/requirements.js"
+      - "app/src/marketplace/listings.js"
+      - "app/src/storage/idb.js"
+      - "app/src/storage/json.js"
+      - "app/dev-server.mjs"
+      - "app/index.html"
+      - "phase0/marketplace-requirement-draft-browser-regression.mjs"
+      - ".github/workflows/marketplace-requirement-draft-browser.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-browser-persistence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node phase0/marketplace-requirement-draft-browser-regression.mjs
+      - name: Upload browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketplace-requirement-browser-diagnostics
+          path: marketplace-requirement-before-click.png
+          if-no-files-found: ignore
+          retention-days: 7
