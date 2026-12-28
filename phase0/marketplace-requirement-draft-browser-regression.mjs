@@ -112,7 +112,9 @@ try {
   // Exercise the public browser/web experience, not Telegram's silent-auth
   // branch. A public Marketplace visitor must be able to browse and prepare
   // a local Requirement without a Telegram identity or tenant session.
-  await page.route(baseUrl + '/api/**', route => {
+  // The app may use a configured sync origin rather than the local dev-server origin.
+  // Intercept API paths across origins so this browser test remains hermetic.
+  await page.route('**/api/**', route => {
     const requestUrl = new URL(route.request().url());
     if (requestUrl.pathname === '/api/discovery') {
       discoveryRequests.push({
