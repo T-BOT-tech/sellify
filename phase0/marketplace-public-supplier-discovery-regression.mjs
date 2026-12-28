@@ -12,6 +12,7 @@ import {
   discoverSupplierNetwork,
 } from '../backend/lib/store-sqlite.js';
 import { publicSupplierNetworkDiscoveryProvider } from '../backend/lib/discovery/public-supplier-network-provider.js';
+import { discoverUnified } from '../backend/lib/discovery/index.js';
 
 const suffix = Date.now().toString(36);
 const db = getDatabaseForTests();
@@ -157,8 +158,29 @@ assert.equal(candidate.capacitySignals[0].subjectId, undefined, 'public capacity
 assert.equal(candidate.organization.id, undefined, 'public supplier organization must not expose its internal ID');
 assert.equal(candidate.organizationId, undefined, 'public supplier candidate must not expose its organization ID');
 assert.equal(candidate.sourceEntityId, undefined, 'public supplier candidate must not expose its source entity ID');
-assert.equal(candidate.discoveryIdentity, undefined, 'internal matching identity must not escape the Discovery Fabric');
-const publicPayload = JSON.stringify({ candidates: [candidate], opportunities: result.opportunities });
+assert.equal(candidate.discoveryIdentity, publicSupplier.organizationId,
+  'the provider may retain the canonical identity internally for server-side matching');
+const discoveryResult = await discoverUnified({
+  providerIds: ['supplier-network.public'],
+  intent: { search: 'Public Coffee Supplier ' + suffix, limit: 20 },
+});
+const publicCandidate = discoveryResult.candidates.find(item =>
+  item.source === 'supplier-network.public' && item.profile?.displayName === rows[0].profile.displayName
+);
+assert.ok(publicCandidate, 'Unified Discovery must return the public supplier candidate');
+assert.equal(publicCandidate.discoveryIdentity, undefined, 'internal matching identity must be stripped from the public response');
+assert.equal(publicCandidate.organizationId, undefined);
+assert.equal(publicCandidate.sourceEntityId, undefined);
+assert.equal(publicCandidate.organization?.id, undefined);
+assert.equal(publicCandidate.catalog?.[0]?.productId, undefined);
+assert.equal(publicCandidate.capacitySignals?.[0]?.subjectId, undefined);
+const publicOpportunity = discoveryResult.opportunities.find(item =>
+  item.candidate?.source === 'supplier-network.public'
+);
+assert.ok(publicOpportunity, 'public supplier opportunity must remain available');
+assert.equal(publicOpportunity.candidate.sourceEntityId, null);
+assert.equal(publicOpportunity.candidate.organizationId, null);
+const publicPayload = JSON.stringify({ candidates: [publicCandidate], opportunities: [publicOpportunity] });
 for (const internalId of [publicSupplier.organizationId, productId]) {
   assert.equal(publicPayload.includes(internalId), false, 'public candidate and opportunity payloads must not contain internal identifiers');
 }
