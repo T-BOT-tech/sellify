@@ -868,17 +868,17 @@ Do not merge the cumulative #467 branch as if it were a single isolated change w
 
 Because the branches are stacked, preserve the ancestry deliberately. If using merge commits, merge each predecessor in order and retarget the next PR to main after the merge. If using squash/rebase, rebase the remaining stack so predecessor changes are not reintroduced as duplicate PR diffs. Never merge all three by guessing from GitHub's `mergeable` flag.
 
-**Follow-up stack verification (2026-12-28):** PR #468 was restacked onto the latest PR #467 head `0e7541b4270b3d8939f975ada49f1793d38520c7`. GitHub compare confirms exactly 6 incremental commits ahead and 0 behind, with the six intended requirement-matching files only. The focused `Marketplace Requirement Public Supplier Matching` workflow run `52359263976` passed; Supplier Network discovery HTTP authorization run `52359263968` passed. Full Sellify CI run `52359263911` completed successfully; all five jobs passed. This confirms CI for this exact PR #468 head, not release or business validation. This removes the prior ancestry divergence but does not authorize integration or establish Android browser persistence/resume.
+**Follow-up stack and browser-test verification (2026-12-28):** PR #468 was restacked onto PR #467 head `0e7541b4270b3d8939f975ada49f1793d38520c7`. Before the latest test addition, compare confirmed six incremental commits and zero behind. The branch now contains eight commits ahead / zero behind, with the six original requirement-matching files plus a Playwright browser regression and its dedicated workflow. Existing focused matching run `52359263976`, HTTP run `52359263968` and full Sellify CI `52359263911` all passed on the earlier six-commit head. New mobile-viewport browser workflow `52360584534` is running; it exercises the real PWA's IndexedDB save, reload, resume/edit and delete journey at 390×844. This is browser automation with mobile emulation, not physical Android certification. The latest branch also triggered fresh matching, local-draft, HTTP and full-CI workflows; those are pending at this update.
 
 ### C.6 Revised task disposition
 
 | Task | Updated disposition |
 |---|---|
 | MKT-DISC-01 | **Source reconciliation complete; integration not authorized/performed.** Linear stack confirmed; exact-main delta is documentation-only; sequential integration required. |
-| MKT-DISC-03 | **Partially ready.** Local-only implementation is source-inspected and CI passed; browser persistence and Android journey remain unverified. |
+| MKT-DISC-03 | **Browser verification in progress.** Added a Playwright mobile-viewport journey for actual IndexedDB save, reload, resume/edit and delete; exact-head workflow `52360584534` is running. Physical Android certification remains unverified. |
 | MKT-DISC-02 | **Still required.** Add source revision/freshness/provenance and action preconditions to typed result contract; include public supplier publication evidence. |
 | MKT-DISC-09 | **Add explicit 500-candidate completeness ceiling** to search-scale and pagination evaluation. |
-| MKT-DISC-10 | **Still unverified.** No functioning Android browser preview was exercised. |
+| MKT-DISC-10 | **Partially verified only.** Mobile-viewport Playwright browser journey added and running; no physical Android browser preview or complete buyer-to-supplier commercial lifecycle has been exercised. |
 
 **Follow-up classification:** Documentation-only audit update. No runtime source, schema, migration, permission, authentication, workflow, test, deployment or production behavior was changed by this follow-up.
 
