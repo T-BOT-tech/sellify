@@ -15,8 +15,8 @@ The full Marketplace vision remains: public buyers, connected sellers, independe
 
 | ID | Decision | Recommended default | Gate |
 | --- | --- | --- | --- |
-| POL-01 | Who may delegate Proposal submission? | Owner-only assignment/revocation of the existing seller-admin contextual role, enforced inside existing membership-role authority; preserve generic manager policy for unrelated roles. | Required before Proposal permission |
-| POL-02 | Which seller actors may submit Proposals? | Canonical owner or active marketplace_seller_admin, plus APPROVED seller participation and command-time tenant/scope checks. Deny seller staff initially. | Required |
+| POL-01 | Who may delegate Proposal submission? | Initial release: canonical owner-only assignment/revocation of the existing seller-admin contextual role, enforced inside existing membership-role authority; preserve generic manager policy for unrelated roles. Future scoped delegation requires a separate approved authority model. | Required before Proposal permission |
+| POL-02 | Which seller actors may submit Proposals? | Initial connected-seller release: canonical owner or active marketplace_seller_admin, plus APPROVED seller participation and command-time tenant/scope checks. Deny seller staff and ordinary managers initially; keep future action-specific delegation open for separate approval. | Required |
 | POL-03 | Who owns durable public Requirements? | Require existing server-verifiable buyer ownership authority; no identity matching or new auth provider work. If unavailable, retain local-only drafts. | Required before durable writes |
 | POL-04 | What becomes public? | Default new Requirements to PRIVATE_BUYER; public indexing is explicit opt-in and moderation-gated. | Required before public indexing |
 | POL-05 | Supplier contact disclosure? | No public contact details by default; use buyer-controlled invitations through approved adapters and explicit seller-safe disclosure rules. | Required before invitation delivery |
@@ -48,6 +48,23 @@ This is a targeted restriction of one high-impact contextual role, not a broad c
 **Recommendation:** introduce marketplace_proposals:submit in the central authorization engine; grant it to marketplace_seller_admin only for the initial connected-seller release, retain existing owner wildcard behavior, and deny marketplace_seller_staff and ordinary managers. Require APPROVED seller participation and recheck permission, participation, Requirement state, Invitation scope and tenant ownership inside the command transaction.
 
 Listing management, Marketplace order operations, Supplier Network profile management and generic membership do not imply Proposal authorship.
+
+
+**Initial-release boundary and future compatibility:** POL-01 and POL-02 are conservative first-release controls, not a permanent ceiling on how a business may organize commercial work. They must not be interpreted as granting authority to any additional role today. A later policy may introduce narrowly scoped delegation (for example, Proposal preparation, submission, revision or withdrawal) only after the project owner approves the relevant authority model and its evidence requirements. Do not assume these actions are interchangeable or grant a broad seller-commercial-admin permission by default.
+
+The first release should reuse the existing canonical organization membership, contextual-role and authorization authorities. It must not create a Marketplace-only identity, membership or permission engine. Role assignment remains seller-participation/organization scoped; Proposal commands must evaluate the actual actor, represented seller, organization/tenant, active role, seller participation status, Requirement/Invitation scope and action permission at command time. Revocation must take effect on the next newly authorized command, including requests made through other channels or integrations.
+
+**Future delegation compatibility requirements (not enabled by this recommendation):** any later extension should be capable of expressing, without requiring a redesign of Proposal records:
+- who delegated authority, to whom, for which seller/organization;
+- the permitted action(s), scope, purpose and any resource/record boundary;
+- effective time, expiry where applicable, revocation and current status;
+- whether further delegation is prohibited or explicitly allowed;
+- the evidence/contract by which an external seller or partner establishes equivalent authority;
+- immutable attribution of the human or external principal that actually performed each action.
+
+Do not require a future external seller to become a Sellify organization member merely to participate. External identity or API credentials alone do not establish seller authority; a separately governed proof-of-control and delegated-authority contract is required. This preserves the Marketplace's connected-seller, independent-seller, Seller Portal and API participation paths without weakening the initial connected-seller gate.
+
+**Usability boundary:** the user experience should explain why an action is unavailable and who can authorize it, avoid asking the owner to perform routine draft preparation, and make grant/revocation status understandable. However, UI affordances are guidance only; the server remains authoritative. The initial release may allow an authorized seller administrator to submit while other actors prepare drafts only if draft preparation itself does not create a seller-authored or externally visible Proposal. Otherwise, keep preparation within the same restricted boundary until a separate policy is approved.
 
 ## 4. Buyer ownership and public exposure
 
