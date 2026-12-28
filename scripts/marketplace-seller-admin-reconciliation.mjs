@@ -3,6 +3,7 @@
 // assignments against append-only assignment and membership-role history.
 // This tool never runs migrations and opens the supplied database read-only.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -25,6 +26,44 @@ function parseMetadata(value) {
 
 function same(a, b) {
   return String(a ?? '') === String(b ?? '');
+}
+
+function verifyAuditChainThrough(db, organizationId, eventId) {
+  const events = db.prepare(
+    'SELECT id, chat_id, organization_id, location_id, actor_id, device_id, action, entity_type, entity_id, reason, result, metadata_json, created_at, previous_hash, event_hash, lineage_type, lineage_id ' +
+    'FROM audit_events WHERE organization_id = ? AND id <= ? ORDER BY id'
+  ).all(organizationId, eventId);
+  let previousHash = null;
+  let sawHashedEvent = false;
+  for (const event of events) {
+    if (!event.event_hash) {
+      if (Number(event.id) === Number(eventId)) {
+        return { classification: 'UNKNOWN', reason: 'ASSIGNMENT_EVENT_HASH_MISSING' };
+      }
+      continue;
+    }
+    if (!sawHashedEvent && event.previous_hash) {
+      return { classification: 'UNKNOWN', reason: 'AUDIT_CHAIN_PREFIX_NOT_AVAILABLE' };
+    }
+    if (!same(event.previous_hash, previousHash)) {
+      return { classification: 'INCONSISTENT', reason: 'AUDIT_HASH_CHAIN_LINK_MISMATCH' };
+    }
+    const canonical = [
+      previousHash || '', event.organization_id || '', String(event.chat_id ?? ''),
+      String(event.location_id ?? ''), String(event.actor_id ?? ''), String(event.device_id ?? ''),
+      event.action, event.entity_type, event.entity_id || '', String(event.reason || ''),
+      event.result, event.metadata_json, event.created_at, event.lineage_type || '', event.lineage_id || '',
+    ].join('|');
+    const expectedHash = createHash('sha256').update(canonical).digest('hex');
+    if (expectedHash !== event.event_hash) {
+      return { classification: 'INCONSISTENT', reason: 'AUDIT_EVENT_HASH_MISMATCH' };
+    }
+    previousHash = event.event_hash;
+    sawHashedEvent = true;
+  }
+  const target = events.find(event => Number(event.id) === Number(eventId));
+  if (!target || !target.event_hash) return { classification: 'UNKNOWN', reason: 'ASSIGNMENT_EVENT_HASH_MISSING' };
+  return { classification: 'VERIFIED', reason: 'AUDIT_CHAIN_VERIFIED_THROUGH_ASSIGNMENT' };
 }
 
 function reconstructActorRole(db, actorUserId, chatId, organizationId, beforeEventId) {
@@ -83,7 +122,7 @@ function analyzeDatabase(db) {
     membership_roles: ['id', 'membership_id', 'role_id', 'status', 'scope_type', 'scope_id'],
     memberships: ['id', 'user_id', 'chat_id', 'role', 'status'],
     tenants: ['chat_id', 'organization_id'],
-    audit_events: ['id', 'chat_id', 'organization_id', 'actor_id', 'action', 'entity_type', 'entity_id', 'metadata_json', 'result'],
+    audit_events: ['id', 'chat_id', 'organization_id', 'location_id', 'actor_id', 'device_id', 'action', 'entity_type', 'entity_id', 'reason', 'metadata_json', 'created_at', 'previous_hash', 'event_hash', 'lineage_type', 'lineage_id', 'result'],
   };
   for (const [table, columns] of Object.entries(required)) {
     const actual = new Set(db.prepare('PRAGMA table_info(' + table + ')').all().map(row => row.name));
@@ -149,6 +188,13 @@ function analyzeDatabase(db) {
       result.reasonCodes.push('ACTIVE_ROW_CONFLICTS_WITH_LATEST_REVOCATION');
       return result;
     }
+    const chain = verifyAuditChainThrough(db, row.organization_id, latest.id);
+    result.auditChainClassification = chain.classification;
+    if (chain.classification !== 'VERIFIED') {
+      result.authorityClassification = chain.classification === 'INCONSISTENT' ? 'INCONSISTENT' : 'UNKNOWN';
+      result.reasonCodes.push(chain.reason);
+      return result;
+    }
     const meta = parseMetadata(latest.metadata_json);
     if (!meta) {
       result.authorityClassification = 'INCONSISTENT';
@@ -194,6 +240,7 @@ function analyzeDatabase(db) {
     unknown: rows.filter(r => r.authorityClassification === 'UNKNOWN').length,
     inconsistent: rows.filter(r => r.authorityClassification === 'INCONSISTENT').length,
     validOrganizationScope: rows.filter(r => r.scopeClassification === 'VALID_ORGANIZATION_SCOPE').length,
+    auditChainUnverified: rows.filter(r => r.auditChainClassification !== 'VERIFIED').length,
     invalidScope: rows.filter(r => r.scopeClassification === 'INVALID_SCOPE').length,
   };
   return {
@@ -216,25 +263,43 @@ function createFixture(location = ':memory:') {
     'CREATE TABLE memberships (id TEXT PRIMARY KEY, user_id TEXT, chat_id TEXT, role TEXT, status TEXT);' +
     'CREATE TABLE tenants (chat_id TEXT PRIMARY KEY, organization_id TEXT);' +
     'CREATE TABLE membership_roles (id TEXT PRIMARY KEY, membership_id TEXT, role_id TEXT, status TEXT, scope_type TEXT, scope_id TEXT);' +
-    'CREATE TABLE audit_events (id INTEGER PRIMARY KEY, chat_id TEXT, organization_id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT, result TEXT);'
+    'CREATE TABLE audit_events (id INTEGER PRIMARY KEY, chat_id TEXT, organization_id TEXT, location_id TEXT, actor_id TEXT, device_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, reason TEXT, metadata_json TEXT, created_at TEXT, previous_hash TEXT, event_hash TEXT, lineage_type TEXT, lineage_id TEXT, result TEXT);'
   );
   return db;
 }
 
+let fixtureAuditTime = 0;
+function insertFixtureAudit(db, { actorId = null, action, entityType, entityId, metadata }) {
+  const createdAt = new Date(Date.UTC(2026, 0, 1, 0, 0, fixtureAuditTime++)).toISOString();
+  const previousHash = db.prepare(
+    'SELECT event_hash FROM audit_events WHERE organization_id = ? AND event_hash IS NOT NULL ORDER BY id DESC LIMIT 1'
+  ).get('org-1')?.event_hash || null;
+  const metadataJson = JSON.stringify(metadata);
+  const canonical = [
+    previousHash || '', 'org-1', 'chat-1', '', String(actorId ?? ''), '',
+    action, entityType, entityId || '', '', 'success', metadataJson, createdAt, '', '',
+  ].join('|');
+  const eventHash = createHash('sha256').update(canonical).digest('hex');
+  db.prepare(
+    'INSERT INTO audit_events (chat_id, organization_id, location_id, actor_id, device_id, action, entity_type, entity_id, reason, metadata_json, created_at, previous_hash, event_hash, lineage_type, lineage_id, result) ' +
+    'VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, \'\', ?, ?, ?, ?, NULL, NULL, \'success\')'
+  ).run('chat-1', 'org-1', actorId, action, entityType, entityId, metadataJson, createdAt, previousHash, eventHash);
+}
+
 function addMember(db, id, userId, role) {
   db.prepare('INSERT INTO memberships VALUES (?, ?, ?, ?, ?)').run(id, userId, 'chat-1', role, 'active');
-  db.prepare('INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-    null, 'chat-1', 'org-1', null, CREATED, 'membership', id, JSON.stringify({ userId, role }), 'success'
-  );
+  insertFixtureAudit(db, { action: CREATED, entityType: 'membership', entityId: id, metadata: { userId, role } });
 }
 
 function addAssignment(db, id, targetMembershipId, targetUserId, actorUserId, actorColumn = null, scopeType = 'ORGANIZATION', scopeId = null) {
   db.prepare('INSERT INTO membership_roles VALUES (?, ?, ?, ?, ?, ?)').run(id, targetMembershipId, ROLE, 'active', scopeType, scopeId);
-  db.prepare('INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-    null, 'chat-1', 'org-1', actorColumn, ASSIGN, 'membership_role', id,
-    JSON.stringify({ membershipId: targetMembershipId, userId: targetUserId, role: ROLE, scopeType, scopeId, changedByUserId: actorUserId }),
-    'success'
-  );
+  insertFixtureAudit(db, {
+    actorId: actorColumn,
+    action: ASSIGN,
+    entityType: 'membership_role',
+    entityId: id,
+    metadata: { membershipId: targetMembershipId, userId: targetUserId, role: ROLE, scopeType, scopeId, changedByUserId: actorUserId },
+  });
 }
 
 function selfTest() {
@@ -258,6 +323,7 @@ function selfTest() {
     const rows = analyzeDatabase(db).rows;
     const byId = Object.fromEntries(rows.map(row => [row.assignmentId, row]));
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
+    assert.equal(byId['owner-grant'].auditChainClassification, 'VERIFIED');
     assert.equal(byId['manager-grant'].authorityClassification, 'NON_OWNER_CONFIRMED');
     assert.equal(byId['unknown-grant'].authorityClassification, 'UNKNOWN');
     assert.equal(byId['conflict-grant'].authorityClassification, 'INCONSISTENT');
@@ -271,6 +337,7 @@ function selfTest() {
     console.log('Seller-admin reconciliation classification fixtures: PASS');
     console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
     console.log('SQLite read-only open and write rejection: PASS');
+    console.log('Append-only audit hash-chain verification: PASS');
   } finally {
     db.close();
     rmSync(directory, { recursive: true, force: true });
