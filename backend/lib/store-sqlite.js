@@ -16055,6 +16055,12 @@ export async function assignMembershipContextualRole({
   if (normalizedScopeType !== 'ORGANIZATION' && !normalizedScopeId) {
     throw Object.assign(new Error('scopeId is required for non-organization role scope'), { statusCode: 400 });
   }
+  if (normalizedRole === 'marketplace_seller_admin'
+      && (normalizedScopeType !== 'ORGANIZATION' || normalizedScopeId !== null)) {
+    throw Object.assign(new Error('Marketplace seller admin must be organization-scoped'), {
+      statusCode: 400, code: 'MARKETPLACE_SELLER_ADMIN_ORGANIZATION_SCOPE_REQUIRED',
+    });
+  }
   if (normalizedScopeType === 'LOCATION') {
     const tenant = db.prepare('SELECT organization_id FROM tenants WHERE chat_id = ?').get(String(chatId));
     const location = db.prepare('SELECT id FROM locations WHERE id = ? AND organization_id = ?').get(normalizedScopeId, String(tenant?.organization_id || ''));
@@ -16088,6 +16094,11 @@ export async function assignMembershipContextualRole({
       .get(String(actorUserId), String(chatId));
     if (!actor || !['owner', 'manager'].includes(actor.role)) {
       throw Object.assign(new Error('Owner or manager permission required'), { statusCode: 403 });
+    }
+    if (normalizedRole === 'marketplace_seller_admin' && actor.role !== 'owner') {
+      throw Object.assign(new Error('Only the canonical organization owner may manage Marketplace seller admin'), {
+        statusCode: 403, code: 'MARKETPLACE_SELLER_ADMIN_OWNER_REQUIRED',
+      });
     }
     const target = db.prepare(`SELECT * FROM memberships WHERE id = ? AND chat_id = ? AND status = 'active'`)
       .get(String(membershipId), String(chatId));
@@ -16170,6 +16181,12 @@ export async function revokeMembershipContextualRole({ actorUserId, chatId, memb
   if (normalizedScopeType !== 'ORGANIZATION' && !normalizedScopeId) {
     throw Object.assign(new Error('scopeId is required for non-organization role scope'), { statusCode: 400 });
   }
+  if (normalizedRole === 'marketplace_seller_admin'
+      && (normalizedScopeType !== 'ORGANIZATION' || normalizedScopeId !== null)) {
+    throw Object.assign(new Error('Marketplace seller admin must be organization-scoped'), {
+      statusCode: 400, code: 'MARKETPLACE_SELLER_ADMIN_ORGANIZATION_SCOPE_REQUIRED',
+    });
+  }
 
   // Re-read actor and target under the same write lock as the state transition.
   // The audit row is part of this transaction, not a best-effort follow-up.
@@ -16179,6 +16196,11 @@ export async function revokeMembershipContextualRole({ actorUserId, chatId, memb
       .get(String(actorUserId), String(chatId));
     if (!actor || !['owner', 'manager'].includes(actor.role)) {
       throw Object.assign(new Error('Owner or manager permission required'), { statusCode: 403 });
+    }
+    if (normalizedRole === 'marketplace_seller_admin' && actor.role !== 'owner') {
+      throw Object.assign(new Error('Only the canonical organization owner may manage Marketplace seller admin'), {
+        statusCode: 403, code: 'MARKETPLACE_SELLER_ADMIN_OWNER_REQUIRED',
+      });
     }
     const target = db.prepare(`SELECT * FROM memberships WHERE id = ? AND chat_id = ? AND status = 'active'`)
       .get(String(membershipId), String(chatId));

@@ -28,7 +28,11 @@ try {
 
   const db = store.getDatabaseForTests();
   const roleId = 'marketplace_seller_admin';
-  const membershipId = tenant.membership.id;
+  const managerMembership = store.getDatabaseForTests().prepare(
+    "SELECT id FROM memberships WHERE user_id = ? AND chat_id = ? AND status = 'active'",
+  ).get(manager.id, tenant.chatId);
+  assert.ok(managerMembership, 'manager membership fixture must exist');
+  const membershipId = managerMembership.id;
   const countAudit = action => Number(db.prepare(
     'SELECT COUNT(*) AS count FROM audit_events WHERE chat_id = ? AND action = ?',
   ).get(tenant.chatId, action).count);
@@ -42,8 +46,35 @@ try {
        AND scope_type = 'ORGANIZATION' AND scope_id IS NULL
   `).get(membershipId, roleId);
 
-  // Keep the current owner/manager delegation behavior unchanged in this
-  // atomicity-only change: a manager can still use the existing command.
+  // POL-01: managers cannot grant or revoke Marketplace seller-admin.
+  const assignedAuditBeforePolicy = countAudit('membership.contextual_role.assigned');
+  await assert.rejects(
+    store.assignMembershipContextualRole({
+      actorUserId: manager.id, chatId: tenant.chatId, membershipId, role: roleId,
+    }),
+    error => error?.statusCode === 403 && error?.code === 'MARKETPLACE_SELLER_ADMIN_OWNER_REQUIRED',
+    'manager seller-admin assignment must be denied at the store boundary',
+  );
+  assert.equal(assignmentRow(), undefined);
+  assert.equal(countAudit('membership.contextual_role.assigned'), assignedAuditBeforePolicy);
+  await assert.rejects(
+    store.assignMembershipContextualRole({
+      actorUserId: owner.id, chatId: tenant.chatId, membershipId, role: roleId,
+      scopeType: 'LOCATION', scopeId: 'location-fixture',
+    }),
+    error => error?.statusCode === 400 && error?.code === 'MARKETPLACE_SELLER_ADMIN_ORGANIZATION_SCOPE_REQUIRED',
+    'seller-admin must not be assigned at LOCATION scope',
+  );
+  await assert.rejects(
+    store.assignMembershipContextualRole({
+      actorUserId: owner.id, chatId: tenant.chatId, membershipId, role: roleId,
+      scopeType: 'RESOURCE', scopeId: 'resource-fixture',
+    }),
+    error => error?.statusCode === 400 && error?.code === 'MARKETPLACE_SELLER_ADMIN_ORGANIZATION_SCOPE_REQUIRED',
+    'seller-admin must not be assigned at RESOURCE scope',
+  );
+
+  // Audit failures must roll back owner-authorized seller-admin mutations.
   db.exec(`
     CREATE TRIGGER fail_contextual_role_assignment_audit
     BEFORE INSERT ON audit_events
@@ -56,7 +87,7 @@ try {
   const assignmentHashBefore = latestAuditHash();
   await assert.rejects(
     store.assignMembershipContextualRole({
-      actorUserId: manager.id,
+      actorUserId: owner.id,
       chatId: tenant.chatId,
       membershipId,
       role: roleId,
@@ -73,7 +104,7 @@ try {
   db.exec('DROP TRIGGER fail_contextual_role_assignment_audit');
 
   const assigned = await store.assignMembershipContextualRole({
-    actorUserId: manager.id,
+    actorUserId: owner.id,
     chatId: tenant.chatId,
     membershipId,
     role: roleId,
@@ -84,7 +115,7 @@ try {
   assert.equal(countAudit('membership.contextual_role.assigned'), assignedAuditBefore + 1);
 
   const assignmentReplay = await store.assignMembershipContextualRole({
-    actorUserId: manager.id,
+    actorUserId: owner.id,
     chatId: tenant.chatId,
     membershipId,
     role: roleId,
@@ -93,6 +124,17 @@ try {
     'reassigning an active contextual role remains idempotent');
   assert.equal(countAudit('membership.contextual_role.assigned'), assignedAuditBefore + 1,
     'idempotent assignment must not append a duplicate audit event');
+
+  const revokedAuditBeforePolicy = countAudit('membership.contextual_role.revoked');
+  await assert.rejects(
+    store.revokeMembershipContextualRole({
+      actorUserId: manager.id, chatId: tenant.chatId, membershipId, role: roleId,
+    }),
+    error => error?.statusCode === 403 && error?.code === 'MARKETPLACE_SELLER_ADMIN_OWNER_REQUIRED',
+    'manager seller-admin revocation must be denied at the store boundary',
+  );
+  assert.equal(assignmentRow()?.status, 'active');
+  assert.equal(countAudit('membership.contextual_role.revoked'), revokedAuditBeforePolicy);
 
   db.exec(`
     CREATE TRIGGER fail_contextual_role_revocation_audit
@@ -106,7 +148,7 @@ try {
   const revocationHashBefore = latestAuditHash();
   await assert.rejects(
     store.revokeMembershipContextualRole({
-      actorUserId: manager.id,
+      actorUserId: owner.id,
       chatId: tenant.chatId,
       membershipId,
       role: roleId,
@@ -125,7 +167,7 @@ try {
   db.exec('DROP TRIGGER fail_contextual_role_revocation_audit');
 
   const revoked = await store.revokeMembershipContextualRole({
-    actorUserId: manager.id,
+    actorUserId: owner.id,
     chatId: tenant.chatId,
     membershipId,
     role: roleId,
@@ -136,7 +178,7 @@ try {
   assert.equal(countAudit('membership.contextual_role.revoked'), revokedAuditBefore + 1);
 
   const revocationReplay = await store.revokeMembershipContextualRole({
-    actorUserId: manager.id,
+    actorUserId: owner.id,
     chatId: tenant.chatId,
     membershipId,
     role: roleId,
@@ -145,6 +187,20 @@ try {
     'repeated revocation remains an idempotent no-op');
   assert.equal(countAudit('membership.contextual_role.revoked'), revokedAuditBefore + 1,
     'idempotent revocation must not append a duplicate audit event');
+
+  // POL-01 is deliberately narrow: manager administration of the unrelated
+  // Marketplace seller-staff role remains unchanged.
+  const staffRole = 'marketplace_seller_staff';
+  const managerStaffGrant = await store.assignMembershipContextualRole({
+    actorUserId: manager.id, chatId: tenant.chatId, membershipId: tenant.membership.id,
+    role: staffRole,
+  });
+  assert.equal(managerStaffGrant.status, 'active');
+  const managerStaffRevoke = await store.revokeMembershipContextualRole({
+    actorUserId: manager.id, chatId: tenant.chatId, membershipId: tenant.membership.id,
+    role: staffRole,
+  });
+  assert.equal(managerStaffRevoke.revoked, true);
 
   // Reactivating an existing revoked row is an UPDATE through the UPSERT
   // path. Its status and revoked_at must also roll back if audit append fails.
@@ -161,7 +217,7 @@ try {
   `);
   await assert.rejects(
     store.assignMembershipContextualRole({
-      actorUserId: manager.id,
+      actorUserId: owner.id,
       chatId: tenant.chatId,
       membershipId,
       role: roleId,
@@ -178,7 +234,7 @@ try {
   db.exec('DROP TRIGGER fail_contextual_role_reactivation_audit');
 
   const reactivated = await store.assignMembershipContextualRole({
-    actorUserId: manager.id,
+    actorUserId: owner.id,
     chatId: tenant.chatId,
     membershipId,
     role: roleId,
@@ -192,7 +248,7 @@ try {
 
   console.log('Contextual role assignment audit rollback: PASS');
   console.log('Contextual role revocation audit rollback: PASS');
-  console.log('Existing manager command behavior preserved: PASS');
+  console.log('POL-01 owner-only seller-admin grant/revoke: PASS');
   console.log('Assignment/revocation idempotency: PASS');
 } finally {
   await rm(tempDir, { recursive: true, force: true });
