@@ -231,6 +231,22 @@ try {
   assert.equal(publicSupplierCandidate.profile.visibility, 'PUBLIC');
   assert.equal(publicSupplierCandidate.availability.operationalAvailability, 'UNASSESSED');
   assert.equal(publicSupplierCandidate.availability.commitment, false);
+  assert.equal(publicSupplierCandidate.sourceEntityId, undefined);
+  assert.equal(publicSupplierCandidate.organizationId, undefined);
+  assert.equal(publicSupplierCandidate.organization?.id, undefined);
+  assert.equal(publicSupplierCandidate.catalog?.[0]?.productId, undefined);
+  assert.equal(publicSupplierCandidate.capacitySignals?.[0]?.subjectId, undefined);
+  const publicSupplierOpportunity = publicDiscoveryBody.opportunities.find(opportunity =>
+    opportunity.candidate?.source === 'supplier-network.public'
+  );
+  assert.ok(publicSupplierOpportunity, 'public supplier discovery should retain its derived opportunity');
+  assert.equal(publicSupplierOpportunity.candidate.sourceEntityId, null);
+  assert.equal(publicSupplierOpportunity.candidate.organizationId, null);
+  const publicSupplierPayload = JSON.stringify({ candidate: publicSupplierCandidate, opportunity: publicSupplierOpportunity });
+  for (const internalId of [tenant.organizationId, marketplaceProductId]) {
+    if (internalId) assert.equal(publicSupplierPayload.includes(internalId), false,
+      'anonymous supplier candidate and opportunity must not disclose internal IDs');
+  }
   assert.deepEqual(publicSupplierCandidate.actions, []);
   assert.equal(JSON.stringify(publicSupplierCandidate).includes('supplierSku'), false);
 
