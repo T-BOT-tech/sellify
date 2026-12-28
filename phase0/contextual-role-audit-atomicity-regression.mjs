@@ -188,6 +188,20 @@ try {
   assert.equal(countAudit('membership.contextual_role.revoked'), revokedAuditBefore + 1,
     'idempotent revocation must not append a duplicate audit event');
 
+  // POL-01 is deliberately narrow: manager administration of the unrelated
+  // Marketplace seller-staff role remains unchanged.
+  const staffRole = 'marketplace_seller_staff';
+  const managerStaffGrant = await store.assignMembershipContextualRole({
+    actorUserId: manager.id, chatId: tenant.chatId, membershipId: tenant.membership.id,
+    role: staffRole,
+  });
+  assert.equal(managerStaffGrant.status, 'active');
+  const managerStaffRevoke = await store.revokeMembershipContextualRole({
+    actorUserId: manager.id, chatId: tenant.chatId, membershipId: tenant.membership.id,
+    role: staffRole,
+  });
+  assert.equal(managerStaffRevoke.revoked, true);
+
   // Reactivating an existing revoked row is an UPDATE through the UPSERT
   // path. Its status and revoked_at must also roll back if audit append fails.
   const revokedRow = assignmentRow();
