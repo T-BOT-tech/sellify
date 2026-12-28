@@ -119,6 +119,30 @@ assert.equal(rows.some(item => item.organizationId === undiscoverableSupplier.or
   'non-discoverable suppliers must not be exposed publicly');
 assert.equal(rows[0].marketplace, null, 'public Supplier Network projection must not inherit Marketplace stock/price projection');
 
+// Advertised unit and availability-window filters must affect results, not just metadata.
+const matchingUnitRows = await discoverPublicSupplierNetwork({ search: 'Washed Coffee Beans', unit: 'KG', limit: 20 });
+assert.equal(matchingUnitRows.length, 1, 'unit matching should be case-insensitive');
+const nonMatchingUnitRows = await discoverPublicSupplierNetwork({ search: 'Washed Coffee Beans', unit: 'tonne', limit: 20 });
+assert.equal(nonMatchingUnitRows.length, 0, 'a supplier without the requested unit must not match');
+const coveredWindowRows = await discoverPublicSupplierNetwork({
+  search: 'Washed Coffee Beans',
+  availabilityFrom: '2026-12-05T00:00:00.000Z',
+  availabilityTo: '2026-12-20T00:00:00.000Z',
+  limit: 20,
+});
+assert.equal(coveredWindowRows.length, 1, 'capacity covering the entire requested window should match');
+const uncoveredWindowRows = await discoverPublicSupplierNetwork({
+  search: 'Washed Coffee Beans',
+  availabilityFrom: '2026-12-20T00:00:00.000Z',
+  availabilityTo: '2027-01-05T00:00:00.000Z',
+  limit: 20,
+});
+assert.equal(uncoveredWindowRows.length, 0, 'partial overlap must not be presented as covering the requested window');
+await assert.rejects(
+  () => discoverPublicSupplierNetwork({ availabilityFrom: 'not-a-date' }),
+  error => error.code === 'INVALID_DISCOVERY_AVAILABILITY_WINDOW' && error.statusCode === 400,
+);
+
 const candidate = publicSupplierNetworkDiscoveryProvider.normalize(rows[0]);
 assert.equal(candidate.source, 'supplier-network.public');
 assert.equal(candidate.sourceAuthority, 'supplier_network');
