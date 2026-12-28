@@ -2703,7 +2703,7 @@ Reuse existing Phase 19.7 matcher, Phase 19.9 opportunity and Phase 19.10 compos
 
 ### S.1 Reconfirmed source baseline
 
-The PR #495 branch contains Appendix R at blob b6ec7c4abdd481d2c897f0d80a5fd1bae83a8352. PR #495 is open and draft. Its base remains main at 56ce6332571670af1a42bc9bf952aa28dac81014; current head is 6a1311b333de526c5b60f1823e7f6a3d5ea8c282. GitHub currently reports it as mergeable. This appendix is designed for that existing branch; it does not rebase, merge or alter other branches.
+The PR #495 branch contains Appendix R at blob b6ec7c4abdd481d2c897f0d80a5fd1bae83a8352. PR #495 is open and draft. Its base remains main at 56ce6332571670af1a42bc9bf952aa28dac81014; current head at this refresh is 189066175a5b8a9d5f91a319a04d4ea455a6c4ca. Current main is b2c7b8e32cc30646d1451511a73c84f46d9698cc; comparison shows six intervening documentation/instruction-only commits and no application/runtime source changes. GitHub currently reports the PR as mergeable, but this does not remove the need to refresh its base/source references before merge. This appendix is designed for that existing branch; it does not rebase, merge or alter other branches.
 
 Exact source revisions inspected:
 
@@ -2810,6 +2810,8 @@ Require a known provider-to-kind mapping, source authority, source reference, en
 Each evidence item must identify source authority and source reference, claim type, audience visibility, quality/status and relevant time fields. Observation time, publication time, verification time and validity end are different semantics and must never be substituted for one another.
 
 Specific current public-provider finding: it sets profile evidence observedAt from row.profile?.publishedAt, but the inspected projection does not establish that this field is populated by the store. A publication timestamp is not proof that commercial facts were observed at that time. Until the source contract provides a real observation event, use UNKNOWN/absent observation time; if publication time is needed, give it a separate publishedAt field. Capacity declarations remain self-reported/unknown, and operational availability remains UNASSESSED; validation must preserve those states.
+
+The public provider's outward candidate also repeats internal source identifiers through `sourceEntityId`, `organizationId` and `organization.id`, and includes `catalog[].productId` and `capacitySignals[].subjectId`. The full identifier lineage and disposition are recorded in Appendix T.3. These fields must not be treated as approved public references solely because the enclosing profile/candidate is public. Keep any IDs needed for internal matching behind the server boundary unless the owning domain explicitly approves a stable, non-authorizing public reference and resolver.
 
 **Affordances**
 
@@ -3845,7 +3847,7 @@ For an independent seller, steps 6–10 require a separate approved proof-of-con
 
 ---
 
-## Appendix Y — Reuse of canonical Customer domain; distinction between customer records and Marketplace buyer authority
+## Appendix Y — Canonical Customer reuse and Marketplace buyer authority mapping
 
 **Audit date:** 2026-12-28  
 **Main baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
@@ -3874,6 +3876,7 @@ A Customer record is a seller's business relationship/contact record. It is not,
 | `backend/lib/store-sqlite.js` | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | Customer persistence, organization scoping, natural-key lookup, sync upsert, business-customer assertion and Quote validation |
 | `backend/server.js` | `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Tenant-session and central authorization on customer list/get/create/update |
 | `backend/lib/store-sqlite.js` — Quote path | same SHA | `createQuote` calls `assertQuoteCustomer(organizationId, customerId)`, which delegates to `assertBusinessCustomer` |
+| B4 accepted Quote → Order contract | `61514c060c94d786c09fb39277d3bbc50a4f3c04` | Accepted Quote conversion preserves canonical Customer and Quote lineage on the seller Order |
 
 ### Y.3 What the existing Customer domain actually provides
 
@@ -3883,9 +3886,11 @@ The Phase 10.4 Customer contract describes:
 - customer type `retail` or `business`;
 - name, phone, email, address, tax ID, notes, status and source;
 - tenant-scoped routes for list, create, get and update;
-- owner/manager/cashier customer management and staff view permissions;
+- authenticated, tenant-scoped Customer routes; owner/manager/cashier customer management and staff view permissions; buyers/viewers cannot manage the seller's customer book;
 - local-first customer registry and offline order synchronization;
-- preservation of legacy order name/phone fields and the existing B2B account model.
+- preservation of existing B2B accounts, order JSON, offline storage and legacy order name/phone fields.
+
+The accepted Quote-to-Order contract also preserves the canonical Customer and Quote lineage on the seller Order. Marketplace sourcing must therefore resolve into this existing chain rather than create another customer or order association authority.
 
 The store enforces Organization scope when loading a Customer. The Quote path requires a business Customer, not merely any Customer. The `assertBusinessCustomer` helper selects by both Customer ID and Organization ID, returns `CUSTOMER_NOT_FOUND` when it does not exist in that Organization, and returns `B2B_CUSTOMER_REQUIRED` when its type is not `business`.
 
@@ -3963,7 +3968,9 @@ Replace the broad interpretation of `MKT-SOURCE-01` in Appendix X with this narr
 2. **Customer compatibility:** verify that the selected seller Customer is active, Organization-scoped and `business`; keep existing Customer CRUD and sync behavior unchanged.
 3. **Relationship contract:** define the smallest Marketplace-to-seller Customer relationship contract only if step 1 finds a genuine gap.
 4. **Quote handoff:** pass only the canonical seller Customer ID to existing `createQuote`; preserve relationship/source provenance separately.
-5. **Policy and negative validation:** test ambiguous name/phone matches, shared contacts, wrong seller, cross-tenant ID, retail Customer, inactive/revoked Customer, revoked relationship, seller actor without Customer-management/Quote authority, retry and historical record retention.
+5. **Seller-side access boundary:** keep customer-book search and mutation within existing Customer-management permissions; expose only a narrow, purpose-limited association response to Marketplace.
+6. **Policy and negative validation:** test ambiguous name/phone matches, shared contacts, wrong seller, cross-tenant ID, retail Customer, inactive/revoked Customer, revoked relationship, seller actor without Customer-management/Quote authority, retry, offline preparation and historical record retention.
+7. Preserve legacy customer name/phone fields, existing B2B account compatibility and accepted Quote-to-Order Customer lineage.
 
 ### Y.8 Leverage across Sellify experiences and channels
 
@@ -3985,116 +3992,9 @@ This gives Seller Center and Workspace a shared commercial relationship without 
 
 The natural-key matcher remains an MVP deduplication aid, not identity or representation proof. Existing Quote business-Customer and Organization checks remain mandatory. The Marketplace relationship, if required, must be independently auditable and revocable without changing the authority or ownership of the Customer or Quote.
 
-**Evidence status:** source-confirmed for the Customer model, seller scoping, sync matching and Quote validation. Not verified for a Marketplace buyer-to-seller Customer relationship because no such end-to-end runtime flow was found in this audit. No tests or browser journeys were run. No implementation, schema, migration, permission, authentication, deployment, issue or PR policy state was changed.
+**Confidence:** high for canonical Customer existence, seller-Organization scoping, Customer-management authorization, Quote validation and accepted Quote-to-Order lineage. The exact Marketplace buyer-principal representation and any pre-existing buyer-to-customer relationship mechanism still require source tracing before a schema or migration is proposed.
 
-
----
-
-## Appendix Y — Reuse the canonical Customer domain; do not create a second customer registry
-
-**Audit date:** 2026-12-28  
-**Source baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
-**Related evidence:** Phase 10.4 Customer Domain; current-main Quote store and route; Appendix X.
-
-### Y.1 Correction to Appendix X
-
-Appendix X correctly identified the need to resolve a Marketplace buyer to a seller-scoped business Customer before canonical B2B Quote creation. Its initial MKT-SOURCE-01 wording could be read as proposing a new customer relationship/mapping subsystem before checking existing customer capabilities.
-
-That would be premature and risks duplicating an existing domain. The repository already has an implemented canonical Customer domain. The refined direction is:
-
-**Reuse the seller Organization's existing Customer record as the canonical commercial customer. Add only the minimum explicit Marketplace-to-Customer relationship or provenance needed if the existing model cannot represent the verified buyer-party relationship.**
-
-No second customer master, universal identity registry, CRM or external identity provider is proposed.
-
-### Y.2 Current-main evidence
-
-| Evidence | Source SHA | Confirmed behavior |
-|---|---|---|
-| Phase 10.4 Customer Domain | `bce4e08a8fb88a1bed6d3f25ba1c6cd62f112743` | Declares Customer implemented additively; Organization-owned; migration 8; tenant-scoped routes; existing B2B accounts preserved |
-| `backend/lib/store-sqlite.js` | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | Customer read/upsert helpers; organization-scoped lookup; business-customer assertion used by Quote |
-| `backend/server.js` | `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Tenant-session and `customers:view/manage` route authorization; Quote route uses `b2b:quotes:manage` |
-| B4 accepted Quote → Order contract | `61514c060c94d786c09fb39277d3bbc50a4f3c04` | Accepted Quote conversion preserves canonical customer and Quote lineage on seller Order |
-
-Phase 10.4 defines:
-- Customer belongs to one Organization, optionally has a default Location, and is not duplicated per branch.
-- Customer has `customer_type` retail/business, status and contact/business details.
-- Seller Customer routes are authenticated and tenant scoped; owner/manager/cashier can manage, staff can view, buyer/viewer cannot manage the seller's customer book.
-- Existing B2B accounts, order JSON, offline storage and legacy customer name/phone fields remain compatible.
-- Local customer data can be synchronized to the canonical seller Organization Customer.
-- Existing deduplication is pragmatic: phone first; otherwise normalized name within the same Organization. It is not proof of legal identity or authority.
-
-Current Quote store behavior:
-- `assertBusinessCustomer(organizationId, customerId)` loads a Customer by both ID and seller Organization.
-- The Customer must have `customer_type = business`.
-- A missing/cross-organization Customer fails; a retail Customer fails with `B2B_CUSTOMER_REQUIRED`.
-- Quote creation uses this canonical Customer for pricing-tier assignment and customer-specific commercial context.
-
-### Y.3 What is solved and what is not
-
-**Already solved:**
-- Seller-scoped canonical Customer master.
-- Business-vs-retail classification.
-- Organization isolation on Quote Customer validation.
-- Seller-authorized Customer management.
-- Customer association with Orders and commercial pricing.
-- Existing audit and offline synchronization foundations.
-
-**Not solved by those facts alone:**
-- Whether a Marketplace buyer is a person, Organization, consortium or authorized representative.
-- Whether that buyer party has been verified and is entitled to act for the represented Organization.
-- Whether a seller's Customer record actually represents that same buyer party, rather than merely a similar name, phone or email.
-- Who confirmed the cross-context association, under what authority, for what purpose and when.
-- How the association is revoked, disputed, corrected or made audience-visible.
-- Whether a buyer can select an existing seller Customer record without exposing the seller's private customer book.
-
-A Customer record is a seller-owned commercial relationship record. It is not a universal person/org identity and not proof that the person presenting a Marketplace Requirement controls the represented buyer Organization.
-
-### Y.4 Revised minimum solution
-
-Do not begin by adding a new table. First evaluate whether the current Marketplace participant/Requirement model and Customer fields can support a safe, explicit association without changing Customer ownership.
-
-If not, add a narrowly scoped association/provenance contract, not a second Customer entity. It should reference:
-- Marketplace buyer party (owner-qualified and non-authorizing reference);
-- seller Organization and its existing Customer ID;
-- association state (unresolved, proposed, confirmed, rejected, revoked);
-- confirming seller actor and buyer-side authority evidence where applicable;
-- purpose, visibility, provenance and timestamps;
-- revocation/correction history.
-
-The association must be seller-specific. A buyer may be a Customer of one seller and unknown to another. It must not expose customer search results across sellers or permit arbitrary client-supplied Customer IDs.
-
-A seller's authorized staff may select or create a Customer only within the existing Customer-management permission boundary. Marketplace buyer-side confirmation and seller-side acceptance must remain distinct actions; neither should be inferred from a contact-field match.
-
-### Y.5 Revised work package
-
-Rename/reframe **MKT-SOURCE-01** as:
-
-**MKT-SOURCE-01 — Marketplace buyer party ↔ existing seller Customer resolution**
-
-1. Trace current Marketplace buyer principal/Organization/Requirement owner representation and the Customer API/store contract.
-2. Define the minimum proof needed to establish that both references describe the same represented commercial party.
-3. Reuse the seller Organization's existing Customer ID and business classification.
-4. Keep seller customer-book search and mutation inside existing seller authorization; expose only a narrow, purpose-limited association response to Marketplace.
-5. Add a separate association record only if source evidence proves existing fields/relationships cannot safely represent it.
-6. Test same seller, wrong seller, retail-vs-business, buyer acting without organization authority, ambiguous duplicate contact details, revoked association, privacy leakage, offline draft and retry.
-7. Preserve legacy customer name/phone and B2B account compatibility.
-
-### Y.6 Leverage
-
-This reuse supports more than sourcing:
-- Marketplace repeat purchasing can resolve to the same seller Customer without a new customer database.
-- Seller Center and Business Workspace can share the same commercial customer history under existing authority.
-- Partner/API channels can resolve a seller-specific customer relationship without receiving broad access to the seller's customer book.
-- Quotes, customer pricing, Orders, invoices/documents and future dispute/remedy records can reference one seller-owned Customer.
-- Buyers retain one Marketplace party identity across sellers while each seller retains its own Customer relationship and visibility rules.
-
-### Y.7 Decision and confidence
-
-**Decision:** amend the implementation direction in Appendix X: reuse the existing Customer domain first. The unresolved issue is not Customer existence; it is proof and provenance that a Marketplace buyer party is correctly associated with a particular seller-owned business Customer.
-
-**Confidence:** high for Customer domain existence and seller-Organization Quote validation, based on current-main source and Phase 10.4 documentation. The exact Marketplace buyer-principal representation and any pre-existing buyer-to-customer relationship mechanism still require source tracing before a schema or migration is proposed.
-
-**Status:** documentation-only correction. No Customer code, schema, migration, permissions, authentication, tests, deployment, PR policy or runtime behavior changed.
+**Evidence status:** source-confirmed for the Customer model, seller scoping, sync matching, Quote validation and accepted Quote-to-Order lineage. Not verified for a Marketplace buyer-to-seller Customer relationship because no such end-to-end runtime flow was found in this audit. No tests or browser journeys were run. No implementation, schema, migration, permission, authentication, deployment, issue or PR policy state was changed.
 
 
 ---
