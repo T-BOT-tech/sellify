@@ -276,8 +276,12 @@ try {
 }
 const sortedBenchmarkSamples = [...benchmarkSamples].sort((a, b) => a - b);
 const medianBenchmarkMs = sortedBenchmarkSamples[1];
+assert.ok(
+  preparedStatementSamples.slice(1).every(count => count <= 20),
+  '502-supplier public discovery should use at most 20 prepared statements per measured pass after batching',
+);
 console.log(
-  'Public Supplier Network baseline: eligible=' + eligibleCount +
+  'Public Supplier Network batched benchmark: eligible=' + eligibleCount +
   ', preparedStatementsPerMeasuredPass=' + preparedStatementSamples.slice(1).join(',') +
   ', medianMs=' + medianBenchmarkMs.toFixed(2) +
   ', samplesMs=' + benchmarkSamples.map(value => value.toFixed(2)).join(',')
