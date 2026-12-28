@@ -133,6 +133,23 @@ export async function fetchMarketplaceSellerDiscovery(search = marketSearchQuery
 }
 
 
+export async function discoverPublicSuppliersForRequirement(draft) {
+  const need = String(draft?.need || '').trim();
+  if (!need) return [];
+  const syncBase = config.syncUrl || window.location.origin;
+  const params = new URLSearchParams({
+    providers: 'commerce.marketplace,commerce.organization,supplier-network.public',
+    search: need,
+    limit: '30',
+  });
+  const response = await fetch(`${syncBase.replace(/\/$/, '')}/api/discovery?${params.toString()}`);
+  if (!response.ok) throw new Error(`Public supplier discovery failed: ${response.status}`);
+  const data = await response.json();
+  return (Array.isArray(data.candidates) ? data.candidates : [])
+    .filter(candidate => candidate?.entityType === 'supplier' && candidate?.source === 'supplier-network.public')
+    .slice(0, 8);
+}
+
 export async function fetchMarketplaceListings() {
   const syncBase = config.syncUrl || window.location.origin;
   try {
@@ -244,7 +261,7 @@ export function renderMarketplace() {
         <svg class="icon"><use href="#i-search"/></svg> No items found matching "${escapeHtml(marketSearchQuery || marketActiveCategory)}"<br>
         <small style="opacity:0.7;">Try another search or describe what you need below.</small>
       </div>` + renderMarketplaceSellerDiscovery() + renderMarketplacePublicSuppliers() + renderMarketplaceRequirementRecovery(marketSearchQuery, true);
-    bindMarketplaceRequirementRecovery(container, renderMarketplace);
+    bindMarketplaceRequirementRecovery(container, renderMarketplace, discoverPublicSuppliersForRequirement);
     return;
   }
 
@@ -316,6 +333,6 @@ export function renderMarketplace() {
     `;
   }).join('') + renderMarketplaceSellerDiscovery() + renderMarketplacePublicSuppliers() + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
 
-  bindMarketplaceRequirementRecovery(container, renderMarketplace);
+  bindMarketplaceRequirementRecovery(container, renderMarketplace, discoverPublicSuppliersForRequirement);
   updateMultiCartBar();
 }
