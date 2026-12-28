@@ -1,5 +1,9 @@
 # Sellify — Gemini / AI Engineering Instructions
 
+## Mandatory first reads
+
+Before any task, read the repository-wide [`AGENTS.md`](AGENTS.md) and [Sellify Architecture Continuity and Agent Handoff](docs/SELLIFY_ARCHITECTURE_CONTINUITY.md). Then inspect the applicable accepted ADRs and current implementation evidence. The continuity handoff records strategic decisions and completed architecture exploration; it is not implementation certification.
+
 ## Product and engineering identity
 Sellify is a Commerce OS, not a generic Business OS. Preserve the complete intended Commerce OS scope. Do not narrow planned commerce capabilities because current code, backend, infrastructure, or available resources are incomplete. Build the intended product experience and progressively integrate it with authoritative backend capabilities.
 
