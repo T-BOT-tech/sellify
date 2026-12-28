@@ -4,8 +4,7 @@
 // This tool never runs migrations and opens the supplied database read-only.
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 const ROLE = 'marketplace_seller_admin';
@@ -127,6 +126,10 @@ function analyzeDatabase(db) {
       actorRoleAtAssignment: null,
     };
 
+    if (!row.organization_id) {
+      result.reasonCodes.push('CANONICAL_ORGANIZATION_ID_MISSING');
+      return result;
+    }
     if (!latest) {
       result.reasonCodes.push('ASSIGNMENT_AUDIT_HISTORY_MISSING');
       return result;
