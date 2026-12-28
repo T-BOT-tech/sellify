@@ -2042,3 +2042,148 @@ Test the whole path, not just store helpers: owner mutation → public provider 
 6. **Do not** introduce a new supplier identity, public visibility service, universal event bus or cache platform for this bounded problem.
 
 **Disposition:** The source-side read filters are promising and independently applied, but the end-to-end public withdrawal contract is not yet proven. No runtime, schema, migration, auth, permission, test, deployment or production changes were made. No tests or browser journeys were executed in this audit step.
+
+
+---
+
+## Appendix P — Discovery contract reconciliation, action semantics and cross-experience leverage (MKT-DISC-02B / 02C, 2026-12-28)
+
+### P.1 Scope and exact source revisions
+
+This step reconciles the current-main Discovery Fabric envelope, provider contracts, Opportunity projection and real Marketplace route signatures against the proposed public-supplier Requirement consumer in PR #468. It identifies reusable contract seams and avoids creating a parallel search engine or action executor.
+
+| Source | Revision | Evidence |
+|---|---|---|
+| `backend/lib/discovery/unified-discovery.js` | current main blob `436401c246aa2dae9b000bc9df49126b5585049d` | `UNIFIED_DISCOVERY_VERSION='1.0'`; sequential provider search; normalized candidates; match/rank/Opportunity composition |
+| `backend/lib/discovery/provider-registry.js` | current main blob `6dfe134e4340a33421cb30f3967af23babb01b36` | Provider metadata/function validation, no candidate schema validation |
+| `backend/lib/discovery/marketplace-product-provider.js` | current main blob `0e8d29c633eb562ebc6eebd6eb5713b779222ae1` | Catalog-backed product result and view/checkout actions |
+| `backend/lib/discovery/marketplace-organization-provider.js` | current main blob `c53753f8fdca89a4daefd491036ec03b729d44a0` | Organization projection and generic view action |
+| `backend/lib/discovery/supplier-network-provider.js` | current main blob `a4f3be03aeb137d83c466a7d1deeecd8d3ac2a39` | Tenant-scoped Supplier Network result and Procurement RFQ action |
+| `backend/lib/discovery/opportunity-model.js` | current main blob `fcbb318c65f88073a67baa10d4993b45a9a49b23` | Derived Opportunity, stable hash and permissive action normalization |
+| `backend/server.js` | current main blob `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Unified Discovery authorization and actual Marketplace checkout request contract |
+| PR #468 | head `e1c43d383581c345cf3c4d3c7cdfc72e0788be32` | Buyer Requirement local-draft consumer and explicit public-provider allowlist |
+
+Main's Discovery source set is read-only composition. PR #468 is still a draft consumer of the proposed public provider stack, not a deployed/merged API consumer.
+
+### P.2 Existing contract layers — useful foundations, incomplete composition
+
+The implementation already has several distinct version/ownership seams:
+
+- Provider registry metadata: `providerId`, provider `version`, `entityTypes`, `capabilities`, `filters`.
+- Unified Discovery response: `discoveryVersion`, deterministic/AI/persistence flags, evaluation context, provider counts, candidates, Opportunities and execution boundary.
+- Candidate: provider-specific `source`, `sourceAuthority`, `sourceEntityId`, `entityType`, domain-specific data, evidence, actions and match explanation.
+- Opportunity: `opportunityVersion`, derived candidate summary, match explanation, evidence and actions.
+
+These are useful beginnings, not four competing engines. Keep their roles separate, but add one explicit **Discovery contract version** that governs the interoperable envelope and discriminated candidate/action/evidence schemas. Provider version continues to mean adapter implementation/source behavior; owner revision means the underlying canonical record revision; Opportunity version governs the derived Opportunity representation. They are not interchangeable.
+
+The registry currently validates provider declarations and required functions, but it does not validate provider output shape, entity-specific fields, evidence provenance, identifier semantics or action semantics. `unified-discovery.js` calls provider normalization and evidence/actions methods and composes their outputs without a schema boundary. A provider can therefore return structurally inconsistent candidates while still satisfying registry validation.
+
+### P.3 Concrete action-contract mismatch — preserve owner commands, remove path-shaped authority
+
+The current product provider emits:
+- `view` → `GET /api/marketplace/search`, with a source entity ID;
+- `checkout` → `POST /api/marketplace/checkout`, with `requires: { sellerId, productId }`.
+
+The actual Marketplace checkout handler accepts a body with `items: [{ seller_id, item_id, qty }]` (plus optional buyer/customer, service delivery and idempotency context). It does not accept the provider's `requires` object as a checkout command. The current view route returns the Marketplace search collection; it is not a canonical product-detail route. Thus these are descriptive path hints, not complete, directly executable actions. No consumer/exploit was demonstrated; the risk is that a future consumer may mistake them for a complete owner command.
+
+The Organization provider's `view` action also points to the generic Marketplace search route rather than an organization-specific detail contract. The tenant Supplier Network provider emits a Procurement RFQ path, but an RFQ requires Procurement-owned demand/authority/context and cannot be derived solely from a supplier candidate. The public supplier provider correctly emits no actions.
+
+**Decision:** do not patch these by inventing new generic action endpoints. Replace path-shaped action metadata with semantic affordances. An affordance describes an action that may become available; it does not carry an arbitrary HTTP method/path and does not execute.
+
+Proposed minimal affordance fields:
+- `actionKind`: stable semantic intent, e.g. `VIEW_PRODUCT`, `START_CHECKOUT`, `VIEW_ORGANIZATION`, `INVITE_SUPPLIER`, `CREATE_PROCUREMENT_RFQ`, `REQUEST_COMMERCE_QUOTE`.
+- `ownerAuthority`: canonical domain that owns the command/read.
+- `target`: typed owner entity reference, optional when only display is supported.
+- `eligibleExperiences` / `eligibleChannels`: advisory compatibility, never permission.
+- `preconditions[]`: explicit `SATISFIED`, `UNSATISFIED` or `UNKNOWN`, with evidence references and reason codes.
+- `requiredContext[]`: context that must be collected from the participant or owning workflow; do not fabricate it from candidate data.
+- `revalidation`: owner must re-resolve current target, state, visibility and authority on action initiation.
+- `executionMode`: `NAVIGATE`, `PREPARE` or `REQUEST_OWNER_COMMAND`; no Discovery execution mode.
+
+A consumer maps a semantic affordance to a known, locally registered owner-domain application contract. It must not execute a provider-supplied path, method, body or URL. This also avoids the existing normalizer's weak path check (`startsWith('/')` permits protocol-relative `//host/path` strings); no active path execution was found in the inspected Opportunity builder, so this is contract hardening, not a demonstrated vulnerability.
+
+### P.4 Partial federation and freshness — reuse provider boundaries, do not let one outage erase all discovery
+
+Current `discoverUnified()` iterates selected providers sequentially and awaits each search. If one provider throws, the whole request fails; no per-provider `SUCCESS`, `PARTIAL`, `UNAVAILABLE`, `TIMED_OUT` or `NOT_REQUESTED` result is returned. Provider counts are only emitted for providers that completed. This is a cross-network availability weakness as the number of independent providers grows.
+
+A future bounded improvement should preserve the provider registry and add:
+- per-provider execution status and elapsed time;
+- bounded timeout and cancellation behavior;
+- explicit partial-result policy;
+- provider error classification without leaking internal exception details;
+- candidate provenance linking each result to the provider execution status;
+- deterministic ordering/ranking for the successful candidate set;
+- a clear distinction between zero matches and provider unavailable.
+
+Do not introduce a universal event bus, workflow engine or distributed orchestration platform. The existing synchronous request composition can evolve incrementally. Do not parallelize provider calls until timeout, resource and deterministic result-order semantics are specified and tested.
+
+Freshness remains distinct from provider success. Current Marketplace Product and Organization evidence use `observedAt: null`; provider `version` is not record revision. Missing source timestamps must remain UNKNOWN. Do not infer freshness from provider version, publication time or current request evaluation time.
+
+### P.5 Buyer Requirement compatibility and progressive contract adoption
+
+PR #468 currently consumes the legacy candidate fields `entityType`, `source`, `profile`, `organization`, `catalog`, `capabilities`, `serviceAreas` and `availability`. It sends a GET request with explicit providers `commerce.marketplace,commerce.organization,supplier-network.public`, searches only the Requirement's `need` text, and keeps results transient in UI state.
+
+Preserve this behavior while introducing a typed contract through a compatibility boundary:
+
+1. Add schema validation around provider outputs and the unified response without immediately removing legacy fields.
+2. Introduce an explicit `contractVersion` and typed `kind` discriminator; preserve existing provider `version` values.
+3. Define per-kind data schemas for `marketplace_product`, `seller_organization` and `supplier`; do not flatten them into one universal entity.
+4. Define evidence and affordance schemas once and reuse them across all kinds.
+5. Provide a legacy response adapter for #468 until the client has an explicit versioned migration.
+6. Reject unknown contract versions and malformed owner/action references safely; do not silently coerce UNKNOWN into success.
+7. Add compatibility tests proving the old consumer remains valid during the transition, then separately validate the typed consumer before deprecating any legacy fields.
+
+Use the existing provider registry, Discovery Fabric, shared matching/ranking and Opportunity model. Do not create a second public search API, a Marketplace-only supplier matcher or a separate partner Discovery engine.
+
+### P.6 Cross-experience and network leverage map
+
+| Shared contract/capability | Public Marketplace | Seller Center / independent seller | Business Workspace | Partner / external channel |
+|---|---|---|---|---|
+| Typed Discovery envelope | Find products, sellers and public suppliers | Discover buyer Requirements/invitations and permitted market opportunities | Find organizations, suppliers, capabilities and operational options | Consume versioned provider results without internal DB knowledge |
+| Owner-qualified references | Open a specific public product/seller when supported | Resolve seller-owned offer and participation context | Navigate to canonical Organization/Catalog/Offering records | Stable external contract references with issuer/tenant scope |
+| Evidence and freshness | Distinguish public claims, self-reported capacity, availability and trust | Correct/update seller-authored evidence and publication status | Compare evidence and source validity without treating projections as authority | Preserve issuer, revision, observation and applicability |
+| Semantic affordances | Prepare checkout or Requirement; request owner action only when eligible | Respond, clarify or update only under seller authority | Start procurement/quote workflows with correct domain context | Map to explicit partner contract/authorization, not guessed paths |
+| Partial provider status | Keep Marketplace usable when one source is down | Explain which discovery feeds are unavailable | Preserve usable candidates and show degraded source status | Isolate provider outages and retry per integration |
+| Local-first preparation | Save buyer Requirement before identity/durable submission | Prepare seller responses without forced Workspace adoption | Prepare sourcing and comparison work with honest sync status | Queue only when partner contract supports idempotent replay |
+| Shared matching/evidence vocabulary | Compare offers and sourcing candidates | Publish structured capability/capacity evidence | Reuse matching in Procurement/Logistics where semantics align | Exchange typed constraints and evidence, not proprietary UI payloads |
+
+This is **one Discovery capability with different consumer experiences**, not one shared screen. It leverages existing Catalog, Organization, Supplier Network, Procurement, Pricing, Commerce Quote, Payment and Logistics authorities while preserving their lifecycles.
+
+### P.7 Additional leverage opportunities and guardrails
+
+1. **Contract once, validate at every boundary.** Reuse JSON Schema/OpenAPI or an equivalent runtime validator at provider registration/output, federation response, client adapter and partner boundary. Choose the schema technology after checking existing repository dependencies; do not add a second schema framework by default.
+2. **Use semantic affordances as a bridge to owner commands.** This gives web, PWA, mobile, POS and partners the same meaning while each experience selects its own interaction. It also prevents path-shaped provider metadata from becoming a shadow command API.
+3. **Reuse evidence vocabulary, not evidence authority.** Phase 21.3 freshness/consistency and Phase 19 matching semantics can be shared; Supplier Network still owns its declarations, Logistics its provider suitability, Commerce its price/Quote and Payment its financial evidence.
+4. **Treat provider health as part of the buyer/seller experience.** Distinguish no results from partial or unavailable sources. A missing supplier feed must not be rendered as proof that no supplier exists.
+5. **Use local-first state only for preparation.** #465/#468 drafts can remain device-local. Durable Requirements, Invitations, Proposals and Quote handoff still require their own owner identity, authorization, lifecycle and replay contracts.
+6. **Measure before adding a search index or real-time transport.** Capture query latency, provider latency/error rate, candidate yield, no-result recovery, Requirement-to-Quote conversion and source freshness. Add persistent search/read models or streaming only when measured requirements justify them.
+7. **Make one regression matrix portable across experiences.** Contract, provenance, authorization, privacy, partial failure, stale data, offline/replay and owner-command tests should be reusable with different channel adapters. Browser journeys remain experience-specific.
+8. **Keep AI optional.** Typed evidence and semantic actions create future compatibility for assistive/generative experiences, but the current deterministic Discovery path and human approval remain the operating model.
+
+### P.8 Updated bounded task sequence
+
+| Order | Task | Output / completion evidence | Gate |
+|---|---|---|---|
+| 1 | MKT-DISC-02B-1 | Versioned Discovery envelope and per-kind/evidence/affordance schemas; exact legacy compatibility map for #468 | Contract decision |
+| 2 | MKT-DISC-02B-2 | Runtime validation and negative fixtures at provider/federation boundary; no new schema dependency without justification | Contract tests |
+| 3 | MKT-DISC-02C-1 | Semantic affordance catalogue mapped to existing owner commands; mark unsupported routes as display-only/no action | Owner contract review |
+| 4 | MKT-DISC-02D-1 | Evidence/source revision mapping for Organization, Catalog, Supplier Network and Phase 21.3; UNKNOWN preserved | Provenance review |
+| 5 | MKT-DISC-02E-1 | Partial provider status/timeout/failure contract and deterministic composition policy | Reliability review |
+| 6 | MKT-DISC-03C-4 | Public HTTP regressions for identifier, evidence, visibility, withdrawal and cache headers | Public privacy gate |
+| 7 | MKT-DISC-03C-5 / MKT-DISC-10 | Android-accessible Marketplace buyer journey: browse → local Requirement → public supplier discovery → truthful unavailable/stale/withdrawn states | Experience gate |
+| 8 | MKT-DISC-04 | Reconcile Requirement/Invitation/Proposal/Clarification contract with #488 and identity pause | Lifecycle/policy gate |
+| 9 | MKT-DISC-08 | Explicit Proposal → Commerce Quote owner handoff with preflight and preserved commercial snapshot | Commerce gate |
+| 10 | MKT-DISC-09 | Measure discovery quality/latency/freshness before considering index, cache or streaming | Scale gate |
+
+**No task above authorizes implementation.** Each implementation package still requires exact base SHA, branch ancestry, files/contracts, non-goals, threat cases, tests, acceptance criteria and a separately authorized start.
+
+### P.9 Disposition
+
+- **Keep:** one federated Discovery Fabric, current provider registry, canonical owner domains, deterministic shared matcher/ranker, derived non-persistent Opportunity model, and explicit provider allowlists.
+- **Reuse:** evidence vocabulary, provider metadata, local-first draft storage, Phase 21.3 evidence semantics, shared UI/design tokens and owner-domain commands.
+- **Adapt:** versioned schema validation, typed result kinds, owner-qualified optional references, semantic affordances, per-provider health/freshness, compatibility adapter for #468.
+- **Correct before exposing actions:** checkout action contract, generic Organization view route and tenant Supplier Network RFQ preconditions.
+- **Defer:** universal identifier registry, duplicate search engine, microservices, persistent search index, universal streaming/event bus, unrestricted SDUI and AI/agent execution.
+- **No change:** #468 remains a read-only public discovery consumer; no durable Requirement or seller action is implied by its local draft matching.
+
+This appendix is documentation-only. No runtime code, schemas, migrations, permissions, tests, deployment or production changes were made. No tests or browser journeys were executed.
