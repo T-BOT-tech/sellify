@@ -40,6 +40,9 @@ function verifyAuditChainThrough(db, organizationId, eventId) {
       if (Number(event.id) === Number(eventId)) {
         return { classification: 'UNKNOWN', reason: 'ASSIGNMENT_EVENT_HASH_MISSING' };
       }
+      if (sawHashedEvent) {
+        return { classification: 'UNKNOWN', reason: 'AUDIT_CHAIN_HASH_GAP' };
+      }
       continue;
     }
     if (!sawHashedEvent && event.previous_hash) {
@@ -342,6 +345,15 @@ function addMemberWithUnhashedCreation(db, id, userId, role) {
   ).run('chat-1', 'org-1', CREATED, 'membership', id, JSON.stringify({ userId, role }), new Date(Date.UTC(2026, 0, 3)).toISOString(), 'success');
 }
 
+function addLegacyUnhashedAuditGap(db) {
+  db.prepare(
+    'INSERT INTO audit_events (chat_id, organization_id, action, entity_type, entity_id, metadata_json, created_at, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    'chat-1', 'org-1', 'legacy.unhashed_event', 'legacy_marker', 'hash-gap-marker',
+    '{}', new Date(Date.UTC(2026, 0, 4)).toISOString(), 'success',
+  );
+}
+
 function addLegacyUnhashedAssignment(db, id, targetMembershipId, targetUserId, actorUserId) {
   db.prepare('INSERT INTO membership_roles VALUES (?, ?, ?, ?, ?, ?)').run(id, targetMembershipId, ROLE, 'active', 'ORGANIZATION', null);
   db.prepare(
@@ -387,6 +399,8 @@ function selfTest() {
     result: 'failure',
   });
   addAssignment(seed, 'owner-grant', 'target', 'target-user', 'owner-user');
+  addLegacyUnhashedAuditGap(seed);
+  addAssignment(seed, 'hash-gap-grant', 'target', 'target-user', 'owner-user');
   addAssignment(seed, 'inactive-target-grant', 'inactive-target', 'inactive-target-user', 'owner-user');
   addAssignment(seed, 'manager-grant', 'target', 'target-user', 'manager-user');
   addAssignment(seed, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
@@ -415,6 +429,9 @@ function selfTest() {
     assert.equal(byId['owner-grant'].auditChainClassification, 'VERIFIED');
     assert.equal(byId['owner-grant'].proposalPermissionCandidate, true);
     assert.equal(byId['owner-grant'].proposalPermissionCandidateReason, 'CANDIDATE_PENDING_GLOBAL_REVIEW_AND_EXPLICIT_ENABLEMENT');
+    assert.equal(byId['hash-gap-grant'].auditChainClassification, 'UNKNOWN');
+    assert.equal(byId['hash-gap-grant'].authorityClassification, 'UNKNOWN');
+    assert.equal(byId['hash-gap-grant'].reasonCodes[0], 'AUDIT_CHAIN_HASH_GAP');
     assert.equal(byId['inactive-target-grant'].authorityClassification, 'OWNER_CONFIRMED');
     assert.equal(byId['inactive-target-grant'].proposalPermissionCandidate, false);
     assert.equal(byId['inactive-target-grant'].proposalPermissionCandidateReason, 'TARGET_MEMBERSHIP_NOT_ACTIVE');
@@ -432,7 +449,7 @@ function selfTest() {
     assert.equal(byId['unhashed-history-grant'].reasonCodes[0], 'ACTOR_ROLE_HISTORY_HASH_MISSING');
     assert.equal(byId['failed-transition-grant'].authorityClassification, 'OWNER_CONFIRMED', JSON.stringify(byId['failed-transition-grant']));
     assert.equal(byId['failed-transition-grant'].actorRoleAtAssignment, 'owner');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 23);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 25);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
       /readonly|read-only/i,
@@ -447,6 +464,7 @@ function selfTest() {
     console.log('Failed role-transition events do not change reconstructed authority: PASS');
     console.log('Legacy unhashed assignment and actor-history evidence remains UNKNOWN: PASS');
     console.log('Append-only audit hash-chain verification and tamper detection: PASS');
+    console.log('Unhashed audit events inside a hashed chain remain UNKNOWN: PASS');
   } finally {
     db.close();
     rmSync(directory, { recursive: true, force: true });
