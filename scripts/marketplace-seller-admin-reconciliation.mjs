@@ -320,11 +320,19 @@ function selfTest() {
   addMember(seed, 'target', 'target-user', 'staff');
   addMember(seed, 'owner-membership', 'owner-user', 'owner');
   addMember(seed, 'manager-membership', 'manager-user', 'manager');
+  addMember(seed, 'demoted-membership', 'demoted-user', 'owner');
+  addMember(seed, 'promoted-membership', 'promoted-user', 'manager');
+  changeFixtureMemberRole(seed, 'demoted-membership', 'demoted-user', 'owner', 'manager');
+  changeFixtureMemberRole(seed, 'promoted-membership', 'promoted-user', 'manager', 'owner');
   addAssignment(seed, 'owner-grant', 'target', 'target-user', 'owner-user');
   addAssignment(seed, 'manager-grant', 'target', 'target-user', 'manager-user');
   addAssignment(seed, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
   addAssignment(seed, 'conflict-grant', 'target', 'target-user', 'owner-user', 'different-actor');
   addAssignment(seed, 'location-grant', 'target', 'target-user', 'owner-user', null, 'LOCATION', 'loc-1');
+  addAssignment(seed, 'demoted-grant', 'target', 'target-user', 'demoted-user');
+  addAssignment(seed, 'promoted-grant', 'target', 'target-user', 'promoted-user');
+  addAssignment(seed, 'tampered-grant', 'target', 'target-user', 'owner-user');
+  seed.prepare(\"UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'\").run();
   seed.close();
 
   const db = new DatabaseSync(databasePath, { readOnly: true });
