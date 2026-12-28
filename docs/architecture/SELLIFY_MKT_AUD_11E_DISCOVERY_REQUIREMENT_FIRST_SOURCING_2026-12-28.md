@@ -2187,3 +2187,258 @@ This is **one Discovery capability with different consumer experiences**, not on
 - **No change:** #468 remains a read-only public discovery consumer; no durable Requirement or seller action is implied by its local draft matching.
 
 This appendix is documentation-only. No runtime code, schemas, migrations, permissions, tests, deployment or production changes were made. No tests or browser journeys were executed.
+
+
+---
+
+## Appendix Q — MKT-DISC-02B-1: Versioned Discovery envelope and typed compatibility contract
+
+**Audit date:** 2026-12-28  
+**Disposition:** Contract decision proposal; documentation-only.  
+**Scope:** Existing live Discovery result kinds and the exact legacy consumer used by PR #468. This appendix does not authorize runtime implementation, dependency changes, schema files, tests, migrations, permissions, deployment or merging.
+
+### Q.1 Evidence baseline and source revisions
+
+This decision is grounded in the following exact source revisions:
+
+| Source | Revision | Finding used |
+|---|---|---|
+| `backend/lib/discovery/unified-discovery.js` on `main` | `436401c246aa2dae9b000bc9df49126b5585049d` | Response currently exposes `discoveryVersion: "1.0"`, context, provider summaries, candidates, opportunities and non-execution flags. Providers are awaited sequentially; a provider exception aborts composition. |
+| `backend/lib/discovery/provider-registry.js` on `main` | `6dfe134e4340a33421cb30f3967af23babb01b36` | Registration validates provider metadata and required functions, not normalized candidate/evidence/action payloads. |
+| `backend/lib/discovery/marketplace-product-provider.js` on `main` | `0e8d29c633eb562ebc6eebd6eb5713b779222ae1` | Product candidate contains seller/product/listing identifiers, nullable availability and raw path-shaped `view`/`checkout` actions. |
+| `backend/lib/discovery/marketplace-organization-provider.js` on `main` | `c53753f8fdca89a4daefd491036ec03b729d44a0` | Organization candidate exposes raw organization ID and generic Marketplace search path as its `view` action; observation time is null. |
+| `backend/lib/discovery/supplier-network-provider.js` on `main` | `a4f3be03aeb137d83c466a7d1deeecd8d3ac2a39` | Tenant-scoped supplier candidate carries capacity, qualification and trust projections plus raw route/method actions. Capacity evidence is normalized as declared/self-reported or unknown. |
+| `backend/lib/discovery/public-supplier-network-provider.js` on `marketplace/public-supplier-discovery` | `f3065413876e0e41e6cd51599a553f0b944c31e3` | Public provider emits an explicit public field projection and no actions; it still exposes raw source/organization identifiers and capacity subject IDs in candidate data. |
+| PR #468 buyer consumer branch | `e1c43d383581c345cf3c4d3c7cdfc72e0788be32` | Consumer filters legacy `entityType === "supplier"` and `source === "supplier-network.public"`, then reads `profile`, `organization`, `catalog`, `capabilities`, and `serviceAreas`. Results remain transient in browser state. |
+| Root `package.json` on `main` | `7369e30b194a7c34e8b48c743ce689145187b19b` | No runtime dependencies declared; Playwright is a development dependency. |
+| `backend/package.json` on `main` | `4c0f3ebd37eb7d2dd4ee1fd86704fc078b984fce` | Backend explicitly declares zero external dependencies. |
+
+PR #495 current branch head at this inspection: `404c8c0f762e7c7aab4ee7962440ece80dcd69f0`; base `main`: `56ce6332571670af1a42bc9bf952aa28dac81014`. PR #495 is open, draft and currently reported mergeable. No rebase or merge was performed.
+
+### Q.2 Contract decision
+
+Adopt a **versioned Discovery envelope with typed candidate kinds, field-level evidence and semantic affordances** as the target contract. Keep the current `discoveryVersion` field during compatibility; add a separate `contractVersion`. These versions have different meanings:
+
+- `contractVersion`: shape and semantics of the consumer-facing envelope.
+- `discoveryVersion`: existing Discovery engine behavior/version; retain for legacy consumers.
+- `providerVersion`: provider implementation contract version.
+- `sourceRevision`: revision supplied by the authoritative owner, when that owner can provide one. It is not interchangeable with provider version or observation time.
+- `evaluatedAt`: time this Discovery evaluation ran. It does not prove source freshness.
+
+Initial contract version: `1.0`. A breaking field meaning, required-field change or incompatible candidate shape requires a new major contract version. Additive optional fields may remain within the same major version only when consumers are required to ignore unknown optional fields. Unknown major versions must be rejected or handled by an explicit compatibility adapter; never guess.
+
+The envelope is a read-only projection. It does not create identity, authority, listing publication, supplier qualification, availability, reservations, commercial commitments, Quotes, Orders, Payments or operational state.
+
+### Q.3 Envelope shape
+
+The following is the normative conceptual shape; it is not a claim that current runtime already emits it:
+
+```json
+{
+  "contractVersion": "1.0",
+  "discoveryVersion": "1.0",
+  "evaluatedAt": "2026-12-28T00:00:00.000Z",
+  "context": {},
+  "providers": [
+    {
+      "providerId": "supplier-network.public",
+      "providerVersion": "1.0",
+      "candidateCount": 1
+    }
+  ],
+  "candidates": [
+    {
+      "kind": "PUBLIC_SUPPLIER",
+      "authority": "supplier_network",
+      "provider": "supplier-network.public",
+      "visibility": "PUBLIC",
+      "entityReference": null,
+      "sourceRevision": null,
+      "data": {},
+      "evidence": [],
+      "match": {},
+      "affordances": []
+    }
+  ],
+  "opportunities": [],
+  "execution": {
+    "actionsExecuted": false,
+    "ownerRevalidationRequired": true
+  }
+}
+```
+
+Rules:
+- `entityReference` is optional and null until the owning authority issues a stable, audience-safe reference. Do not synthesize one from a database key, tenant ID, Catalog product ID, listing ID, capability row ID or capacity subject ID.
+- `sourceRevision` is optional and null/unknown where the owner does not expose a trustworthy revision. Do not substitute `publishedAt`, `observedAt`, provider version or evaluation time.
+- `visibility` is a projection classification (`PUBLIC`, `TENANT`, or `RESTRICTED`); it is not authorization. Every request and every owner action still performs server-side authorization.
+- `data` is selected by `kind`; no untyped arbitrary payload is accepted.
+- `match` is an explanation/projection only. It is not a feasibility, availability or award decision.
+- The current `opportunities` output remains a derived non-persistent projection. It is not an independent lifecycle or authority.
+- Provider summaries retain current fields. Per-provider status/timeout semantics are a later MKT-DISC-02E decision, not silently invented here.
+
+### Q.4 Initial typed candidate kinds
+
+Only kinds already evidenced by current provider implementations are in scope:
+
+| Kind | Provider | Visibility | Typed data projection | Explicit exclusions |
+|---|---|---|---|---|
+| `MARKETPLACE_PRODUCT` | `commerce.marketplace` | Public only when the underlying Listing/publication contract says so | Display title, seller display name, commercial price/currency, availability state (`AVAILABLE`, `UNAVAILABLE`, `UNKNOWN`) and assessed flag | No raw seller ID, product ID, synthesized listing ID, checkout authority or assumed availability |
+| `SELLER_ORGANIZATION` | `commerce.organization` | Public discovery projection | Display name, country/currency/timezone when public, marketplace presence count | No raw Organization UUID, representative tenant ID or assumption that a public profile proves seller qualification |
+| `TENANT_SUPPLIER` | `supplier-network` | Tenant-scoped; requires existing tenant authorization | Existing supplier profile/catalog/capability summaries and declared capacity/qualification projections appropriate to that tenant | No cross-tenant exposure; no self-asserted verification; no automatic RFQ/Quote authority |
+| `PUBLIC_SUPPLIER` | `supplier-network.public` | Public only after all existing participant/profile/child visibility and lifecycle filters pass | Public profile, public Catalog summaries, capabilities, service areas, declared capacity and public qualification summary | No private contact/relationship/trust evidence, raw storage identifiers, action execution, operational availability or commitment |
+
+Candidate-specific `data` fields must be explicitly allowlisted. A provider cannot widen its public projection by adding arbitrary fields to a row. Unknown `kind` values are rejected by a version-1.0 consumer; a later kind is introduced through an explicit contract revision and compatibility test.
+
+For the public supplier projection, retain the truth labels already established in the provider: declared capacity is not operational availability; operational availability remains `UNASSESSED` unless an authoritative assessment exists; commitment remains false unless a separate owner-controlled commitment exists. Qualification status and evidence quality remain distinct.
+
+### Q.5 Evidence contract
+
+Evidence is a separate record from the candidate/entity reference. Each evidence record describes a bounded claim and its provenance:
+
+| Field | Requirement |
+|---|---|
+| `claimType` | Required controlled vocabulary, e.g. `PUBLIC_PROFILE`, `MARKETPLACE_PRESENCE`, `DECLARED_CAPACITY`, `QUALIFICATION`, `AVAILABILITY_ASSESSMENT`. |
+| `authority` | Required owner authority that issued or maintains the claim. |
+| `subjectReference` | Optional owner-issued safe reference to the subject; never a raw database key. |
+| `evidenceReference` | Optional owner-issued safe reference to the evidence record; distinct from subject reference. |
+| `value` | Narrow claim value or safe summary, not an unrestricted source row. |
+| `quality` | One of `VERIFIED`, `DOCUMENTED`, `SELF_REPORTED`, `OBSERVED`, `UNKNOWN`; only the issuing authority may assign its meaning. |
+| `visibility` | Required evidence-level visibility; a public candidate does not make every evidence record public. |
+| `observedAt` | ISO timestamp or null/unknown. Never infer from publication time. |
+| `validUntil` | ISO timestamp or null/unknown. Do not invent TTLs. |
+| `sourceRevision` | Owner revision or null/unknown. |
+| `provenance` | Required source/issuer and method/context where available; no client-supplied proof accepted as authority. |
+
+Evidence quality, freshness, validity, consistency and commercial authority are independent dimensions. Missing data maps to `UNKNOWN`, not success. A supplier declaration cannot be upgraded to verified by Discovery. Conflicting evidence must remain visible as conflict or be excluded according to the owner-approved rule; it must not be silently averaged or overwritten. The Phase 21.3 projection vocabulary is reusable, but its semantics and owner authority remain intact.
+
+### Q.6 Semantic affordance contract
+
+Replace raw provider-supplied `method`, `path`, arbitrary URL, request body and `requires` objects with semantic affordances:
+
+```json
+{
+  "kind": "VIEW_ENTITY",
+  "ownerAuthority": "commerce",
+  "target": null,
+  "eligibleExperiences": ["PUBLIC_MARKETPLACE"],
+  "precondition": "UNKNOWN",
+  "requiredContext": [],
+  "executionMode": "NAVIGATE",
+  "ownerRevalidation": true
+}
+```
+
+Allowed precondition values: `SATISFIED`, `UNSATISFIED`, `UNKNOWN`. Allowed execution modes: `NAVIGATE`, `PREPARE_LOCAL`, `REQUEST_OWNER_COMMAND`. The Discovery layer never executes an affordance. A trusted consumer maps a known semantic kind to a known owner contract; the owner re-resolves target, participant, scope, current state and authorization at execution time.
+
+Initial affordance dispositions from current source:
+
+| Existing provider action | Contract disposition |
+|---|---|
+| Product `view` → generic `/api/marketplace/search` | Display-only until a canonical item detail/read contract is identified. |
+| Product `checkout` → `/api/marketplace/checkout` with seller/product `requires` | Do not expose as executable. The provider's required fields do not match the complete checkout command context; map only after exact owner-command contract and preconditions are established. |
+| Organization `view` → generic Marketplace search | Display-only until a specific organization detail contract exists. |
+| Tenant supplier `view-supplier-network` | Do not expose as a public action; requires tenant-scoped consumer and owner authorization mapping. |
+| Tenant supplier `request-quote` → Procurement RFQ route | Not a generic Marketplace affordance. Requires Procurement-owned Demand/RFQ context and authorized actor; preserve Procurement lifecycle. |
+| Public supplier actions | Empty. Preserve this property. |
+
+This is not an instruction to add new owner commands or route handlers. Unknown affordance kinds are non-executable and must not fall back to arbitrary URLs.
+
+### Q.7 Exact PR #468 legacy compatibility map
+
+PR #468 consumes the following legacy fields:
+
+| Legacy field read by #468 | Typed contract mapping | Compatibility rule |
+|---|---|---|
+| `entityType === "supplier"` | `kind === "PUBLIC_SUPPLIER"` | Adapter emits legacy discriminator only for this kind. |
+| `source === "supplier-network.public"` | `provider === "supplier-network.public"` | Preserve exact provider identity in adapter; do not match tenant supplier results. |
+| `profile.displayName`, `profile.description` | `data.profile` | Preserve public-safe strings and escaping. |
+| `organization.name` | `data.displayName` / `data.organizationDisplayName` | Display only; no raw Organization ID. |
+| `catalog[].productName` | `data.catalog[].displayName` | Public-safe product display summary only. |
+| `capabilities[].name` | `data.capabilities[].displayName` | Public-safe capability summary; code/reference exposure needs separate decision. |
+| `serviceAreas[]` | `data.serviceAreas[]` | Preserve public display labels/areas only. |
+| `availability` | typed declared-capacity and operational-availability fields | Preserve `UNASSESSED` and non-commitment semantics; never coerce unknown to available. |
+
+Compatibility implementation must be an explicit adapter, not permanent duplication of two competing contracts. Until the adapter is implemented and the consumer regression passes, #468 remains on its current legacy fields. Do not change #468 in this documentation task. Do not persist its transient results or attach them to local drafts.
+
+### Q.8 Validation and compatibility policy
+
+The contract must be validated at these boundaries:
+
+1. **Provider output:** validate each normalized candidate, evidence record and affordance before federation. Reject malformed types, unknown kind, oversized arrays/strings, unsafe identifiers and disallowed fields. Do not trust provider metadata validation as payload validation.
+2. **Federated envelope:** validate the final envelope, contract version, provider summaries, counts and candidate-kind consistency before HTTP serialization.
+3. **Consumer adapter:** validate the declared version and candidate kind before mapping. Unknown major version or malformed candidate becomes a controlled unavailable/unsupported result, not a guessed shape.
+4. **Partner/API boundary:** publish the same versioned contract only after authentication, participant authority, visibility and rate/size controls are defined. A public schema is not permission to query private data.
+
+Repository dependency decision: **do not add a schema package as part of this audit.** The inspected backend package explicitly has zero external dependencies, and root package declares no runtime dependencies. First specify a small, explicit, dependency-free validator contract and negative fixtures; if external partner tooling later requires JSON Schema/OpenAPI, evaluate one canonical generated/published schema rather than introducing competing runtime frameworks. This is a decision against an unsubstantiated dependency, not a claim that current runtime validation already exists.
+
+Validation must reject:
+- raw internal IDs or unapproved references in public projections;
+- evidence whose visibility exceeds the candidate/request audience;
+- missing or malformed timestamps represented as fresh/verified;
+- `UNKNOWN` coerced to true/available/eligible;
+- unsupported or unknown major contract versions;
+- provider-supplied paths, methods, arbitrary URLs or executable payloads;
+- candidate kind/provider mismatches;
+- oversized nested arrays/strings and unexpected sensitive fields;
+- a public supplier result carrying actions;
+- malformed evidence quality or provenance;
+- an affordance whose target/owner authority does not match its declared kind.
+
+### Q.9 Reusable regression matrix
+
+The later implementation task must add fixtures for:
+
+- one valid fixture per four current kinds;
+- each required field missing, wrong primitive type, invalid enum and malformed nested object;
+- kind/provider mismatch and unknown provider/kind;
+- old legacy response adapted to version 1.0 and round-trip assertions for every #468 field;
+- unknown major version rejection and additive unknown optional field behavior;
+- null/unknown source revision, observation and validity timestamps;
+- publication timestamp never substituted for evidence observation time;
+- public vs tenant/restricted evidence visibility;
+- no raw Organization UUID, seller/tenant ID, Catalog product ID, synthesized listing ID, capability row ID or capacity subject ID in public output;
+- no action on public supplier;
+- raw route/method injection and protocol-relative URL rejection;
+- unsupported checkout/view/RFQ affordances remain display-only;
+- declared capacity never becomes operational availability or commitment;
+- HTML-sensitive supplier text remains safely escaped by the UI adapter;
+- local Requirement remains unchanged when validation or discovery fails.
+
+Reuse existing Phase 21.3 and Discovery matcher fixtures where they cover the same evidence/matching semantics; add only boundary-specific cases. This matrix is a specification, not test evidence: no tests were run for this appendix.
+
+### Q.10 Cross-experience and channel leverage
+
+One contract can serve multiple purpose-built experiences without forcing a shared screen or a shared lifecycle:
+
+- **Public Marketplace:** public typed candidates, truthful availability/freshness and local Requirement preparation.
+- **Seller Center:** own seller's listing/profile/capability evidence and publication status, with seller-authorized actions resolved by Marketplace/Supplier Network owners.
+- **Business Workspace:** tenant-scoped suppliers, Catalog/Offering/Procurement evidence and authorized internal workflows.
+- **Partner interfaces/API:** versioned envelope, safe references, provenance and explicit partner authority; never API-key-only business authority.
+- **PWA/offline:** cache only permitted read projections under an explicit freshness policy; local drafts remain preparation, not durable commitments.
+- **POS/embedded/other channels:** consumer-specific presentation maps semantic affordances to channel capabilities; no channel may bypass owner revalidation.
+
+The leverage is a shared contract and regression suite, not one universal UI. Stable components, reactive/local-first preparation, validated server projections and workflow-controlled owner commands remain composed according to task, participant, risk and connectivity. No unrestricted SDUI, universal event bus, persistent search index or agent runtime is introduced.
+
+### Q.11 Bounded follow-on tasks
+
+| Order | Task | Completion evidence | Stop condition |
+|---|---|---|---|
+| 1 | MKT-DISC-02B-2 | Dependency-free provider/envelope validators and negative fixtures on exact current main; explicit size and privacy limits | Stop if validation requires changing authority ownership or public visibility policy |
+| 2 | MKT-DISC-02B-3 | Legacy-to-typed adapter with exact #468 field parity and old/new contract fixtures | Do not alter #468 until adapter and consumer regression are independently validated |
+| 3 | MKT-DISC-02C-1 | Semantic affordance catalogue and owner-command mapping | No action exposed without exact owner contract and authority review |
+| 4 | MKT-DISC-02D-1 | Owner source-revision and evidence mapping | Keep null/UNKNOWN where owner source cannot prove it |
+| 5 | MKT-DISC-02E-1 | Provider partial-failure, timeout and deterministic aggregation policy | Do not change sequential composition until failure semantics and cancellation are tested |
+| 6 | MKT-DISC-03C-4 | Public HTTP identifier, evidence, visibility, withdrawal and cache regressions | No public release without withdrawal bound and privacy proof |
+
+Each is a separate implementation-ready package only after exact base/branch, files, tests, threat cases, acceptance criteria and authorization are supplied. This appendix itself makes no implementation authorization.
+
+### Q.12 Decision summary
+
+- **Keep:** one federated Discovery Fabric, existing provider owners, deterministic matching/ranking, transient local Requirement preparation, explicit public supplier provider and no-action public results.
+- **Reuse:** current provider registry, Phase 21.3 evidence vocabulary, existing matcher, #468 UI adapter and its safe rendering/local state.
+- **Adapt:** add a distinct contract version, typed current candidate kinds, evidence/provenance boundaries, safe optional owner references, semantic affordances and a compatibility adapter.
+- **Do not add:** a universal ID registry, duplicate supplier/search engine, schema dependency without need, generic Discovery command executor, arbitrary route actions, durable Requirement persistence or AI runtime.
+- **Not proven:** actual provider-output validation, typed consumer integration, public HTTP withdrawal/cache behavior, browser journey success, and partner compatibility. These remain future test requirements.
+
+**Appendix Q is documentation-only.** No runtime files, schemas, migrations, permissions, tests, branches, deployments or production data were changed. No tests or browser journeys were executed.
