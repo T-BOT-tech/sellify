@@ -97,6 +97,9 @@ try {
     // from the page layout viewport after scrolling.
     isMobile: false,
     hasTouch: true,
+    // The app registers a service worker; block it so Playwright route fixtures
+    // can intercept API fetches instead of receiving the dev server's API-disabled 404.
+    serviceWorkers: 'block',
   });
   const page = await context.newPage();
   const pageErrors = [];
@@ -257,7 +260,7 @@ try {
   try {
     discoveryResponse = await discoveryResponsePromise;
     apiTraffic.push({ event: 'response', status: discoveryResponse.status(), url: discoveryResponse.url() });
-    console.log('Requirement discovery HTTP response:', JSON.stringify({ status: discoveryResponse.status(), url: discoveryResponse.url(), body: await discoveryResponse.clone().json().catch(() => null) }));
+    console.log('Requirement discovery HTTP response:', JSON.stringify({ status: discoveryResponse.status(), url: discoveryResponse.url(), body: await discoveryResponse.json().catch(() => null) }));
   } catch (error) {
     console.error('Requirement discovery request diagnostics:', JSON.stringify({ discoveryRequests, apiTraffic, pageErrors, currentUrl: page.url() }));
     throw error;
