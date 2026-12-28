@@ -9,7 +9,6 @@ import { normalizeDiscoveryMarketContext } from './market-context.js';
 function publicCapacitySignal(signal) {
   return {
     subjectType: signal.subjectType,
-    subjectId: signal.subjectId,
     quantity: signal.quantity,
     unit: signal.unit,
     periodType: signal.periodType,
@@ -38,7 +37,6 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
   normalize(row) {
     const profile = row.profile || {};
     const catalog = (Array.isArray(row.catalog) ? row.catalog : []).map(item => ({
-      productId: item.productId,
       productName: item.productName || null,
       unit: item.unit || null,
       minimumOrderQuantity: item.minimumOrderQuantity ?? null,
@@ -78,10 +76,9 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
     return {
       source: 'supplier-network.public',
       sourceAuthority: 'supplier_network',
-      sourceEntityId: row.organizationId,
+      discoveryIdentity: row.organizationId,
       entityType: 'supplier',
-      organizationId: row.organizationId,
-      organization: { id: row.organizationId, name: profile.displayName || 'Public supplier' },
+      organization: { name: profile.displayName || 'Public supplier' },
       profile: {
         displayName: profile.displayName || 'Public supplier',
         description: profile.description || '',
@@ -118,7 +115,6 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
     return [{
       type: 'PUBLIC_SUPPLIER_PROFILE',
       sourceAuthority: 'supplier_network',
-      sourceEntityId: row.organizationId,
       visibility: 'PUBLIC',
       observedAt: row.profile?.publishedAt || null,
     }];
