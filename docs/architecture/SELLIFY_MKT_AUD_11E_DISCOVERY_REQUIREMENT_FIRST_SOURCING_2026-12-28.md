@@ -2599,3 +2599,195 @@ Reuse existing Phase 19.7 matcher, Phase 19.9 opportunity and Phase 19.10 compos
 **Current implementation status:** validation design only. No runtime validators exist as a result of this appendix. No tests were executed. Public provider registration remains on PR #468 branch, not current main. No PR #468 changes, rebase, merge or branch integration were performed.
 
 **Appendix R is documentation-only.** No runtime files, schemas, migrations, permissions, tests, deployment or production data were changed.
+
+
+---
+
+## Appendix S — MKT-DISC-02B-2A validator contract and implementation boundary
+
+**Audit date:** 2026-12-28  
+**Status:** design specification only; no validator implementation or test execution  
+**Parent:** Appendix R, MKT-DISC-02B-2A  
+**Scope:** define the smallest reusable, dependency-free validation contract that can be implemented and tested without changing business authority, discovery semantics, seller eligibility or persistence.
+
+### S.1 Reconfirmed source baseline
+
+The PR #495 branch contains Appendix R at blob b6ec7c4abdd481d2c897f0d80a5fd1bae83a8352. PR #495 is open and draft. Its base remains main at 56ce6332571670af1a42bc9bf952aa28dac81014; current head is 6a1311b333de526c5b60f1823e7f6a3d5ea8c282. GitHub currently reports it as mergeable. This appendix is designed for that existing branch; it does not rebase, merge or alter other branches.
+
+Exact source revisions inspected:
+
+| Source | Revision | Relevant contract |
+|---|---|---|
+| backend/lib/discovery/market-context.js | 5d9d15606f7c5aa18b89de80e7d3413903856620 | Existing canonical request normalization and country/currency/quantity validation |
+| backend/lib/discovery/provider-registry.js | 6dfe134e4340a33421cb30f3967af23babb01b36 | Provider registration metadata/function checks only |
+| backend/lib/discovery/unified-discovery.js | 436401c246aa2dae9b000bc9df49126b5585049d | Direct provider rows.map, projection calls, matching/ranking, final slicing |
+| backend/lib/discovery/opportunity-model.js | fcbb318c65f88073a67baa10d4993b45a9a49b23 | Derived Opportunity projection, shallow evidence copy and permissive action path normalization |
+| backend/lib/discovery/marketplace-product-provider.js | 0e8d29c633eb562ebc6eebd6eb5713b779222ae1 | Product candidate and legacy checkout/view action projection |
+| backend/lib/discovery/marketplace-organization-provider.js | c53753f8fdca89a4daefd491036ec03b729d44a0 | Seller organization candidate and view action projection |
+| backend/lib/discovery/supplier-network-provider.js | a4f3be03aeb137d83c466a7d1deeecd8d3ac2a39 | Tenant-scoped supplier candidate; requires chatId and actor context |
+| backend/lib/discovery/public-supplier-network-provider.js on #468 | f3065413876e0e41e6cd51599a553f0b944c31e3 | Public supplier projection; PUBLIC visibility, UNASSESSED availability, no actions |
+| backend/lib/discovery/index.js on #468 | 054c545129fcf8ba8252df8d88d27aebc95fed77 | Public provider registration exists on #468 branch, not current main |
+| backend/lib/discovery/matching-contract.js | 84bfca8fb1ab66bb0aa637e2314272ce74d2e044 | Matcher consumes provider-specific candidate fields and evidence semantics |
+| backend/lib/discovery/explainable-ranking.js | b5333933638b0c18fdeef791ca46646d2ddce25f | Ranking derives labels and keys from candidate fields |
+| phase0/phase19.10-unified-discovery-api-regression.mjs | f3800addcbab5ee384eb4bed0e166133c596326a | Existing API regression covers flags, basic arrays/counts and unknown-provider rejection |
+
+These hashes are evidence references, not permission to assume the same source revisions remain current when implementation begins. Re-fetch and compare exact source files at the selected implementation base.
+
+### S.2 Validation must be layered, not one final response check
+
+The current composition order is material: each provider searches, its rows are mapped through normalize/evidence/actions, all candidates enter matching and ranking, Opportunities are built, and only then is the returned list sliced. The minimum safe sequence is:
+
+1. Validate the provider raw-result container and row envelopes immediately after search resolves and before rows.map.
+2. Invoke provider projection functions under a bounded error boundary; a thrown projection must not leak raw data or a stack trace to the public response.
+3. Validate the normalized candidate against the provider's declared result kind and field/visibility contract.
+4. Validate evidence as separate claims with provenance, temporal semantics and audience visibility.
+5. Validate semantic affordances separately; do not treat arbitrary path/method objects as executable actions.
+6. Only validated candidates enter matcher and ranker.
+7. Validate the final Discovery response envelope and count consistency before returning it to the HTTP consumer.
+8. Validate the #468 legacy adapter mapping independently; a valid internal candidate does not imply every legacy field is safe to expose.
+
+A validator added only inside the Opportunity builder or at the HTTP response boundary would be too late to protect provider iteration, normalization, matching and ranking.
+
+### S.3 Minimal module/API proposal
+
+**Preferred placement:** a small pure module under backend/lib/discovery/, provisionally named validation-contract.js or payload-validation.js. Choose one after checking naming conventions at implementation time. Do not add a dependency or a general-purpose validation framework.
+
+Proposed pure functions (design labels, not existing exports):
+
+- validateProviderRows(providerDescriptor, rows)
+- validateDiscoveryCandidate(providerDescriptor, candidate)
+- validateDiscoveryEvidence(candidateKind, evidenceItem, audience)
+- validateDiscoveryAffordance(candidateKind, affordance)
+- validateUnifiedDiscoveryEnvelope(envelope)
+
+Each function returns a structured result and does not throw for ordinary invalid input:
+
+~~~js
+{ ok: true, value: validatedValue, issues: [] }
+{ ok: false, value: null, issues: [{ code, path, severity }] }
+~~~
+
+Requirements:
+
+- code is a stable, bounded machine-readable code; do not include rejected values, SQL, secrets, provider exception messages or arbitrary user text.
+- path is a bounded field path, not a serialized payload.
+- severity is limited to a small documented set such as ERROR and WARNING.
+- The validator returns a newly projected safe value; it must not mutate provider-owned objects.
+- Do not recursively clone arbitrary objects. Explicitly project supported fields and bounded arrays.
+- No generic coercion of IDs, booleans, dates, quantities or evidence quality. Accept only exact primitive types and enumerations defined for the kind.
+- Catch provider function exceptions outside the pure validator, classify them into a safe provider failure code and retain details only in bounded internal diagnostics under existing logging policy.
+- Do not expose validator issue paths or internal diagnostics through public endpoints.
+
+This result shape is a contract proposal; exact TypeScript/JSDoc style must follow existing repository conventions. No schema library is required.
+
+### S.4 Provider-to-kind mapping and compatibility
+
+The validator must not assume every provider emits a new kind property today. Derive the expected kind from a trusted, explicit provider registration mapping, then create a typed projection at the adapter boundary.
+
+| Provider ID | Proposed typed kind | Current legacy source shape | Boundary rule |
+|---|---|---|---|
+| commerce.marketplace | MARKETPLACE_PRODUCT | entityType marketplace_product, productReference, seller, commercialSignals, availability | Keep Catalog/Commerce owner references distinct; validate nullable availability without upgrading UNKNOWN |
+| commerce.organization | SELLER_ORGANIZATION | entityType seller_organization, organization and marketplacePresence | Public projection must not expose a private tenant/organization key unless the owner contract explicitly authorizes it |
+| supplier-network | TENANT_SUPPLIER | entityType supplier, organization, profile, catalog, capabilities, capacitySignals, qualificationEvidence, trustEvidence | Preserve tenant authorization and chatId context; never make this provider public by relabeling |
+| supplier-network.public | PUBLIC_SUPPLIER | entityType supplier, public profile/catalog/capabilities/serviceAreas/capacitySignals/commercialTerms/qualifications | Explicit public allowlist only; no relationship/private evidence/contact/action fields |
+
+TENANT_SUPPLIER and PUBLIC_SUPPLIER are distinct because legacy entityType supplier alone is ambiguous. Provider identity and audience are part of the trusted discriminator; caller-supplied kind must not override them.
+
+Compatibility sequence:
+
+1. Preserve current v1 provider function signatures while validating outputs.
+2. Introduce the typed internal projection in one adapter boundary, without requiring all providers or #468 consumers to change at once.
+3. Map typed kinds back to the exact legacy fields required by #468 only through an explicit compatibility adapter.
+4. Additive unknown fields may be ignored only when the kind contract explicitly allows them; unknown major contract versions must fail closed.
+5. Do not infer missing identity, authority, publication, availability, freshness, qualification or action preconditions from defaults.
+
+### S.5 Candidate, evidence and affordance rules
+
+**Common candidate envelope**
+
+Require a known provider-to-kind mapping, source authority, source reference, entity kind, display-safe label, and kind-specific projection. Validate primitive types and array shapes. A candidate that fails a required field or visibility invariant is rejected as a whole; do not silently strip arbitrary invalid fields and continue.
+
+**Kind-specific field allowlists**
+
+- MARKETPLACE_PRODUCT: product display fields, seller display projection, commercial signals appropriate to public audience, nullable availability state, and owner-qualified references. No raw database row or arbitrary joined columns.
+- SELLER_ORGANIZATION: display name and explicitly public marketplace-presence evidence only. The existing provider normalizes row.id into organization IDs and searches by that identifier; before public exposure, verify whether this is an owner-approved public reference. Do not assume a UUID is safe merely because it is non-sequential.
+- TENANT_SUPPLIER: preserve the existing authorized tenant view and its richer internal evidence. Do not copy this allowlist into the public provider.
+- PUBLIC_SUPPLIER: allow only fields explicitly projected by the public provider and confirmed public by the Supplier Network owner. Exclude relationship state, private evidence, contact references, internal IDs, private notes and executable actions. The current public provider includes organizationId and capacity subjectId; their public-reference status must be resolved before those values are emitted to external consumers. Do not invent replacement IDs or a universal ID registry.
+
+**Evidence**
+
+Each evidence item must identify source authority and source reference, claim type, audience visibility, quality/status and relevant time fields. Observation time, publication time, verification time and validity end are different semantics and must never be substituted for one another.
+
+Specific current public-provider finding: it sets profile evidence observedAt from row.profile?.publishedAt, but the inspected projection does not establish that this field is populated by the store. A publication timestamp is not proof that commercial facts were observed at that time. Until the source contract provides a real observation event, use UNKNOWN/absent observation time; if publication time is needed, give it a separate publishedAt field. Capacity declarations remain self-reported/unknown, and operational availability remains UNASSESSED; validation must preserve those states.
+
+**Affordances**
+
+Current providers emit raw action/method/path/sourceEntityId/requires objects. The validator should not bless these as executable. The typed contract should instead carry a semantic affordance only when its owner, target reference, eligible channel and preconditions are explicit and server-revalidated. Until each mapping is proven, expose no affordance. In particular:
+
+- Product checkout currently supplies sellerId/productId in requires, while the inspected checkout consumer expects a different, richer request shape; do not expose it as a ready action.
+- Organization view currently routes to general Marketplace search rather than a specific organization detail; do not imply specific navigation.
+- Tenant supplier RFQ requires Procurement-owned demand and authority context; a supplier candidate alone cannot authorize or construct it.
+- Public Supplier Network provider returns no actions; preserve that.
+
+As immediate defensive hardening, a path beginning with / is not a sufficient same-origin path check because //host/path also passes. However, the preferred contract is to remove raw paths from Discovery affordances, not to create a Discovery action executor.
+
+### S.6 Resource limits: measurement before constants
+
+Do not select arbitrary caps in this contract. Before implementation, collect bounded measurements from representative current datasets and test fixtures for:
+
+- maximum and percentile provider row counts per provider;
+- nested catalog, capability, service-area, capacity, qualification and evidence array lengths;
+- maximum and percentile field lengths;
+- serialized candidate and total response byte sizes;
+- provider search duration and concurrent execution behavior;
+- current HTTP request body limit and final result limit;
+- Android/mobile response and rendering constraints.
+
+Then document chosen limits, rationale, safety margin, and deterministic overflow behavior per provider and request. A returned-result limit is not a provider-work limit. Prefer a provider-side bounded query/limit where the owning provider can preserve matching semantics; do not silently truncate before matching unless ordering/coverage consequences are specified and tested. If a provider cannot enforce a safe bound without changing owner query semantics, stop and raise that as a separate design decision.
+
+### S.7 Implementation and test acceptance criteria
+
+MKT-DISC-02B-2A is ready for implementation only when all of the following are accepted:
+
+1. Pure validator API and stable issue codes are documented.
+2. Provider ID to typed-kind mapping is explicit and cannot be overridden by caller input.
+3. Each kind has positive and negative fixtures for missing, wrong-type and unknown required fields.
+4. Evidence fixtures distinguish observed, published, verified and valid-until timestamps; no timestamp substitution.
+5. Public-vs-tenant supplier fixtures prove audience separation and preserve UNASSESSED, self-reported and no-commitment semantics.
+6. Affordance fixtures reject raw arbitrary paths/methods and mismatched owner/target/preconditions.
+7. Provider throw and malformed-result fixtures prove no raw exception/payload reaches public output.
+8. The same malformed candidate cannot reach matcher, ranker, Opportunity builder or HTTP response.
+9. Existing valid v1 fixtures and #468 legacy consumer fixtures remain compatible through an explicit adapter.
+10. No dependency, migration, persistence, new authority, auth change or owner-domain mutation is introduced.
+11. Exact-head tests run on the implementation branch and evidence records the tested SHA.
+
+Required negative cases include null/non-array provider results; sparse arrays; null/primitive rows; provider/kind mismatch; missing authority/source reference; unknown enum; nested object where scalar required; malformed time; private evidence in public candidate; raw tenant/org/catalog/capacity identifiers without an approved public-reference contract; //host/path; absolute URL; unknown action owner; malformed counts; duplicate or inconsistent result IDs; and provider exceptions containing sensitive text.
+
+### S.8 UI, channel and commercial leverage
+
+This is one backend validation contract reused across independent experiences—not one universal UI:
+
+- Public Marketplace receives only public-safe, evidence-qualified projections.
+- Seller Center and Business Workspace may receive richer owner-authorized projections through their own adapters.
+- PWA/offline clients cache validated read projections but cannot turn stale evidence into current availability or authority.
+- Embedded storefronts and partner APIs use the same kind/evidence/privacy contract with channel-specific affordance eligibility.
+- Messaging channels may render a subset of the same safe projection; they do not receive a weaker authority rule.
+- Analytics/operations can observe bounded validation failure codes and provider health without exposing raw records.
+
+Commercial leverage: trustworthy cross-provider matching, lower integration duplication, seller portability across portal/API/Workspace, and fewer buyer dead ends caused by misleading availability or invalid actions. This improves the discovery-to-Requirement-to-Proposal-to-Quote handoff without collapsing those lifecycles or replacing Commerce/Procurement authorities.
+
+### S.9 Bounded implementation work package
+
+| Task | Outcome | Explicit non-goals |
+|---|---|---|
+| 02B-2A.1 | Implement pure common result/issue helpers and provider-kind mapping | No new schema package, universal type framework or ID registry |
+| 02B-2A.2 | Implement common candidate/evidence/affordance validators and per-kind projections | No new business rules for qualification, availability or trust |
+| 02B-2A.3 | Add positive/negative unit fixtures for all four provider kinds | No changes to matcher weights or ranking |
+| 02B-2A.4 | Validate final envelope and explicit legacy adapter mapping | No new public API version unless separately justified |
+| 02B-2A.5 | Integrate validation before matching and run exact-head regression | No provider partial-failure semantics; those remain 02E-1 |
+
+**Stop conditions:** stop if public-safe references cannot be established from the owning domain, if current matching requires fields that cannot be safely exposed, if a resource bound changes discovery semantics, or if a proposed affordance needs identity, authorization or owner-domain policy not already available. Record the unresolved owner decision; do not fabricate a substitute.
+
+**Decision:** proceed with the validator contract as the next bounded engineering package after exact-base source revalidation. Keep it dependency-free, pure, typed by trusted provider identity, allowlist-based and pre-matcher. Do not implement it under this strategic audit authorization.
+
+**Appendix S is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior were changed.
