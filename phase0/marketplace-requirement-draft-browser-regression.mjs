@@ -118,7 +118,9 @@ try {
   assert.equal(response?.status(), 200, 'real Sellify PWA must load in the mobile-sized browser');
   await enterMarketplace(page);
 
-  await page.getByRole('button', { name: 'Describe what you need' }).click();
+  const openRequirement = page.getByRole('button', { name: 'Describe what you need' });
+  await openRequirement.evaluate(button => button.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await openRequirement.click();
   const form = page.locator('[data-requirement-form]');
   await form.waitFor({ state: 'visible' });
   await form.locator('[name="need"]').fill('200 kg washed coffee, grade 1');
