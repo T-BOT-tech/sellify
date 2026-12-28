@@ -6,6 +6,10 @@
 
 This index separates current operating references from historical evidence. It does not declare every document current merely because it remains in the repository.
 
+## Binding product and architecture decisions
+
+- [ADR-001: Sellify Channel Independence and Telegram Scope](architecture/decisions/ADR-001-SELLIFY-CHANNEL-INDEPENDENCE-AND-TELEGRAM-SCOPE.md) — **accepted and binding**. Telegram Bot and Telegram Mini App are excluded from Releases 1 and 2; Sellify's web application is the primary product experience. All agents and contributors must obey this decision. See root `AGENTS.md` for mandatory agent instructions.
+
 ## Current operating references
 
 | Document | Purpose | Use |
