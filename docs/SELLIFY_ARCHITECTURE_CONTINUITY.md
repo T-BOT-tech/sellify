@@ -184,7 +184,29 @@ Recommended sequence:
 6. Recommend the smallest safe next action. Do not implement until the product owner authorizes that specific action.
 7. After a real pilot, measure outcomes and support/recovery burden. Test a second materially different scenario before claiming broad reuse.
 
-A physical product → accepted order → inventory/warehouse → fulfillment/delivery journey is one candidate, not a preselected requirement. Compare it with current Marketplace and commercial work before choosing; do not duplicate active PRs or audits.
+### Current repository workstream evidence snapshot (2026-12-28)
+
+The live `main` baseline was `a7300b7686acc60a43d550cadf08b8b027def065`. Comparing it with the Marketplace audit baseline `56ce6332571670af1a42bc9bf952aa28dac81014` shows five commits ahead, all limited to agent instructions, ADR-001 and the documentation index; no application/runtime source files changed. The source findings in the two Marketplace audit drafts below therefore remain relevant to the current code baseline, subject to review and exact-source verification before implementation.
+
+There were 80 open PRs in the 2026-12-28 live check. Many Marketplace PRs are deliberately stacked; branch counts and PR titles are not independent work counts. Inspect live GitHub and ancestry before planning or merging anything.
+
+Existing work to reuse:
+- [MKT-AUD-11D — Listing targets, Offering publication and external-offer lifecycle, PR #494](https://github.com/T-BOT-tech/sellify/pull/494) — draft, unmerged source-backed audit.
+- [MKT-AUD-11E — Discovery Fabric, Public Marketplace and requirement-first sourcing, PR #495](https://github.com/T-BOT-tech/sellify/pull/495) — draft, unmerged cross-workstream source/branch audit.
+- Public discovery implementation sequence: [PR #465](https://github.com/T-BOT-tech/sellify/pull/465) local-only Requirement drafts → [PR #466](https://github.com/T-BOT-tech/sellify/pull/466) public seller discovery → [PR #467](https://github.com/T-BOT-tech/sellify/pull/467) public Supplier Network discovery. All are draft and unmerged.
+- Marketplace Requirement/Invitation/Proposal lifecycle contract: [PR #488](https://github.com/T-BOT-tech/sellify/pull/488), with readiness and policy follow-ups #489–#491.
+- Proposal-to-Commerce Quote handoff contract: [PR #481](https://github.com/T-BOT-tech/sellify/pull/481).
+- Seller participation and Listing runtime work is separately represented by #447, #450 and #451.
+
+The MKT-AUD-11E draft records exact-head CI success for #465–#467, but it also records that the local Requirement regression does not prove browser IndexedDB save/reload/resume behavior and no functioning Android browser preview was exercised. It identifies public Supplier Network provider issues that require correction or explicit limitation before integration: advertised unit/date filters not applied, publication timestamp omitted from the evidence projection, public capacity subject-ID exposure needs review, and a 500-candidate scan ceiling. Do not describe the entire buyer journey as verified because CI passed.
+
+The same audit says durable buyer Requirement submission requires a server-verifiable buyer principal/represented-party authority. Connected-seller Proposal authorship requires an explicit seller-side authority; existing Marketplace order roles do not automatically grant Proposal authorship. A seller-side Quote handoff also requires a verified buyer Customer relationship and explicit seller action. The current Customer contact match is not proof of buyer identity or representation. Authentication/OIDC implementation remains paused; do not resume it or invent identity mappings as a shortcut.
+
+**Most actionable next bounded activity:** review the existing MKT-DISC-02A recommendation in PR #495: approve or reject the typed Discovery result/action contract semantics (contract/provider/source versions, evidence provenance and freshness, visibility, privacy-safe references, semantic affordances, and partial-provider status). This is a decision review using existing Discovery contracts—not a new registry, search engine, route, workflow engine or runtime implementation. If approved, the existing audit sequences the schema/compatibility tests and action/source mapping next.
+
+For a first low-risk public Marketplace pilot, local-only Requirement preparation plus public discovery is a candidate, but it is not a complete durable sourcing or commercial transaction. A full Requirement → Invitation → Proposal → Quote journey remains gated by the buyer and seller authority decisions. The physical-product → accepted order → Inventory/Warehouse → Fulfillment/Delivery journey remains another candidate; compare its real demand and current readiness rather than selecting it automatically.
+
+Do not merge any of these draft PRs or implement their recommendations without the specific product-owner authorization required by repository instructions.
 
 ### What a pilot must prove
 
