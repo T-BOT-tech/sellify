@@ -92,7 +92,10 @@ try {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
-    isMobile: true,
+    // Keep the 390×844 touch viewport, but avoid Chromium's mobile-emulation
+    // visualViewport offset that makes Playwright's pointer coordinates diverge
+    // from the page layout viewport after scrolling.
+    isMobile: false,
     hasTouch: true,
   });
   const page = await context.newPage();
