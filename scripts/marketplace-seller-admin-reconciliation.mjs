@@ -424,10 +424,10 @@ function selfTest() {
     const summary = summarizeReport(report);
     assert.equal(summary.detailRowsOmitted, true);
     assert.equal(Object.hasOwn(summary, 'rows'), false);
-    assert.equal(summary.counts.proposalPermissionCandidatesPendingReview, 1);
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
     assert.equal(byId['owner-grant'].auditChainClassification, 'VERIFIED');
     assert.equal(byId['owner-grant'].proposalPermissionCandidate, true);
+    assert.equal(summary.counts.proposalPermissionCandidatesPendingReview, 1);
     assert.equal(byId['owner-grant'].proposalPermissionCandidateReason, 'CANDIDATE_PENDING_GLOBAL_REVIEW_AND_EXPLICIT_ENABLEMENT');
     assert.equal(byId['hash-gap-grant'].auditChainClassification, 'UNKNOWN');
     assert.equal(byId['hash-gap-grant'].authorityClassification, 'UNKNOWN');
