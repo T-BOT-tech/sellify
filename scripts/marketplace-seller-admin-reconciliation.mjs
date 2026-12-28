@@ -280,6 +280,17 @@ function analyzeDatabase(db) {
   };
 }
 
+function summarizeReport(report) {
+  return {
+    reportType: report.reportType,
+    mode: report.mode,
+    generatedAt: report.generatedAt,
+    counts: report.counts,
+    policy: report.policy,
+    detailRowsOmitted: true,
+  };
+}
+
 function createFixture(location = ':memory:') {
   const db = new DatabaseSync(location);
   db.exec(
@@ -393,8 +404,13 @@ function selfTest() {
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try {
     db.exec('PRAGMA query_only = ON;');
-    const rows = analyzeDatabase(db).rows;
+    const report = analyzeDatabase(db);
+    const rows = report.rows;
     const byId = Object.fromEntries(rows.map(row => [row.assignmentId, row]));
+    const summary = summarizeReport(report);
+    assert.equal(summary.detailRowsOmitted, true);
+    assert.equal(Object.hasOwn(summary, 'rows'), false);
+    assert.equal(summary.counts.proposalPermissionCandidatesPendingReview, 1);
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
     assert.equal(byId['owner-grant'].auditChainClassification, 'VERIFIED');
     assert.equal(byId['owner-grant'].proposalPermissionCandidate, true);
@@ -439,7 +455,18 @@ function selfTest() {
 
 function main() {
   if (process.argv.includes('--self-test')) return selfTest();
-  const dbPath = path.resolve(process.argv[2] || process.env.SELLIFY_DB_PATH || 'backend/data/sellify.sqlite');
+  if (process.argv.includes('--help')) {
+    process.stdout.write(
+      'Usage: node scripts/marketplace-seller-admin-reconciliation.mjs [--summary] <sqlite-db-path>\\n' +
+      '       node scripts/marketplace-seller-admin-reconciliation.mjs --self-test\\n' +
+      'Default output includes assignment and user identifiers; keep it confidential.\\n' +
+      '--summary emits aggregate counts only and omits per-assignment identifiers.\\n'
+    );
+    return;
+  }
+  const summaryOnly = process.argv.includes('--summary');
+  const dbArgument = process.argv.slice(2).find(value => !value.startsWith('--'));
+  const dbPath = path.resolve(dbArgument || process.env.SELLIFY_DB_PATH || 'backend/data/sellify.sqlite');
   if (!existsSync(dbPath)) throw new Error('Database file not found: ' + dbPath);
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
