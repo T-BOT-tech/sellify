@@ -2442,3 +2442,160 @@ Each is a separate implementation-ready package only after exact base/branch, fi
 - **Not proven:** actual provider-output validation, typed consumer integration, public HTTP withdrawal/cache behavior, browser journey success, and partner compatibility. These remain future test requirements.
 
 **Appendix Q is documentation-only.** No runtime files, schemas, migrations, permissions, tests, branches, deployments or production data were changed. No tests or browser journeys were executed.
+
+
+---
+
+## Appendix R — MKT-DISC-02B-2: Runtime validation gap analysis and bounded validation design
+
+**Audit date:** 2026-12-28  
+**Disposition:** Source-grounded validation design and implementation task specification; documentation-only.  
+**Boundary:** This appendix does not implement validators, alter provider behavior, add dependencies, change routes or authorization, register public providers on main, execute tests, or authorize a runtime PR.
+
+### R.1 Exact source baseline
+
+| Source | Ref / blob | Relevant observation |
+|---|---|---|
+| `backend/lib/discovery/unified-discovery.js` | main `436401c246aa2dae9b000bc9df49126b5585049d` | Calls provider search, maps rows through provider normalize/evidence/actions, then matches/ranks/builds opportunities. No candidate/evidence/action schema validation at these boundaries. |
+| `backend/lib/discovery/provider-registry.js` | main `6dfe134e4340a33421cb30f3967af23babb01b36` | Validates provider ID/version/entityTypes and function presence; does not validate returned data. |
+| `backend/lib/discovery/market-context.js` | main `5d9d15606f7c5aa18b89de80e7d3413903856620` | Existing request normalizer bounds several strings, validates positive numeric values, non-negative integer limit, country/currency shape and commercial-mode enum. It is useful and should be reused, not duplicated. |
+| `backend/lib/discovery/opportunity-model.js` | main `fcbb318c65f88073a67baa10d4993b45a9a49b23` | Action normalizer only requires a path beginning with `/`; copies method, path, source IDs and arbitrary requires object. Evidence objects are shallow-copied. |
+| `backend/lib/discovery/marketplace-product-provider.js` | main `0e8d29c633eb562ebc6eebd6eb5713b779222ae1` | Normalizes raw seller ID, product ID, listing ID and organization ID into candidates; returns path-shaped actions. |
+| `backend/lib/discovery/marketplace-organization-provider.js` | main `c53753f8fdca89a4daefd491036ec03b729d44a0` | Exposes Organization UUID in sourceEntityId, organizationId and organization.id; its search uses internal ID as a search field. |
+| `backend/lib/discovery/supplier-network-provider.js` | main `a4f3be03aeb137d83c466a7d1deeecd8d3ac2a39` | Tenant-scoped normalization includes raw IDs, nested profile/catalog/capability/capacity/qualification/trust evidence and path-shaped actions. |
+| `backend/lib/discovery/index.js` | main `62d855869679c790541c88d9e0922527d67328f9` | Main bootstrap registers three providers; it does not register public Supplier Network provider. |
+| `backend/lib/discovery/public-supplier-network-provider.js` | PR #468 branch `marketplace/requirement-public-supplier-matching`, blob `f3065413876e0e41e6cd51599a553f0b944c31e3` | Public provider uses a narrower projection and emits no actions, but still includes Organization IDs and capacity subject IDs in its normalized output. |
+| `backend/lib/discovery/index.js` | PR #468 branch, blob `054c545129fcf8ba8252df8d88d27aebc95fed77` | PR #468 branch adds public provider registration. This bootstrap difference is a branch integration dependency, not current-main capability. |
+| `backend/server.js` | main `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Unified endpoint retains tenant authorization when `supplier-network` is selected; public Marketplace/Organization discovery can be requested without tenant context. |
+| `phase0/phase19.10-unified-discovery-api-regression.mjs` | main `f3800addcbab5ee384eb4bed0e166133c596326a` | Tests read-only/deterministic contract flags, array/count shape and unknown provider rejection; does not inject malformed provider rows or assert candidate/evidence/action privacy. |
+| `phase0/phase19.12-full-ecosystem-discovery-exit-regression.mjs` | main `6ba0baf5d8fdc09a7b8285ff6405ef193e57612d` | Structural/source-text checks for composition and authority boundaries; not runtime payload validation. |
+| `backend/package.json` | main `4c0f3ebd37eb7d2dd4ee1fd86704fc078b984fce` | Backend declares zero external runtime dependencies. |
+
+### R.2 What is already validated—and what is not
+
+| Boundary | Existing behavior | Assessment |
+|---|---|---|
+| Provider registration | Checks ID, version, entityTypes and required functions | Keep; this is provider declaration validation only. |
+| Market context | Bounds and normalizes selected request fields; validates selected numbers and enums | Reuse; assess missing semantic/date/boolean edge cases separately. |
+| Provider search result | Assumes `rows.map` exists and each row is acceptable | Gap: no array, row-count, row-shape or per-row validation before normalization. |
+| Provider normalization | Calls provider functions and trusts their returned objects | Gap: no normalized candidate/evidence/action validation. |
+| Matcher/ranker | Operates on the supplied candidate shape and selected fields | Not a substitute for input validation; malformed optional nested fields can be coerced, ignored or produce runtime errors. |
+| Opportunity | Checks action path starts with slash; shallow-copies evidence | Gap: no semantic action allowlist, URL/path safety, evidence shape, size or privacy validation. |
+| Final envelope | Returns a frozen object with counts and arrays | Gap: immutability is not validation and does not establish schema correctness. |
+| HTTP serialization | Sends result through existing JSON response helper | Serialization is not a privacy or contract validator. |
+| Regression suite | Verifies structural flags and selected positive cases | Gap: no adversarial provider output, payload size, unknown field, version, privacy or action-injection suite. |
+
+### R.3 Confirmed risks and precise limits
+
+**R-01 — Provider result shape is trusted.** `discoverUnified()` calls `rows.map` directly. A provider returning null, an object, a malformed array or excessive row count can fail composition or consume disproportionate resources. The final response `limit` is applied after all provider results have been searched, normalized, matched and ranked; it is not a provider-output resource limit.
+
+**R-02 — Normalized candidates can carry internal identifiers.** Main providers currently project raw Organization UUIDs, seller/tenant IDs, Catalog product IDs, synthesized listing IDs, Supplier Network child IDs and capacity subject IDs into several candidate/evidence fields. Some IDs are UUID-backed, others caller-derived or synthesized. None becomes a public reference merely because it is inside a Discovery response. Validation needs audience- and kind-specific allowlists; a generic rule that merely rejects numeric IDs would be incorrect.
+
+**R-03 — Public provider registration is branch-specific.** Main bootstrap currently registers three providers. PR #468's branch adds `supplier-network.public` to the bootstrap, but the provider is not yet part of current main. A consumer's explicit provider allowlist is not proof that the requested provider is registered or available. Do not silently port bootstrap changes as part of this documentation audit; reconcile the PR stack first.
+
+**R-04 — Provider-level action data is not safe as a command contract.** Opportunity normalization accepts any path starting with `/`, including protocol-relative `//host/path`, and carries method and arbitrary `requires`. No Discovery action executor was found in this bounded inspection, so this is a contract-hardening defect, not evidence of an exploitable execution path. Keep all such actions non-executable until semantic affordance mapping is implemented.
+
+**R-05 — Evidence is not validated as evidence.** Provider evidence may have null timestamps or source IDs, and public supplier evidence currently uses profile publication time as `observedAt`. Publication time is not evidence observation time. Evidence quality, visibility, provenance, subject and validity must be separately represented and validated. Missing values remain UNKNOWN.
+
+**R-06 — Main endpoint and public supplier integration are not yet one proven runtime path.** The main HTTP handler can parse explicit provider IDs and preserves tenant authorization for the tenant supplier provider. The public provider bootstrap exists on PR #468's branch, not main. The audit has not run an HTTP server or browser journey to prove public supplier requests, error behavior or privacy end to end.
+
+**R-07 — No current test proves fail-closed behavior for malformed provider payloads.** Phase 19.10 and Phase 19.12 passing records are evidence for their specific current checks only. They do not establish schema validation, resource bounds, public identifier safety or typed action safety.
+
+### R.4 Minimal validation architecture
+
+Keep validation as a small pure boundary around the existing providers and unified composition. Do not create a new service, database, event bus, identity service or search index.
+
+1. **Provider result envelope:** verify that provider search returns an array; enforce a documented maximum number of rows per provider; reject or classify malformed provider output without exposing raw row contents in public errors.
+2. **Normalized candidate:** after `normalize`, validate required common fields, exact kind/provider pairing, field types, allowed nested keys and size bounds.
+3. **Evidence:** validate each evidence item independently, including claim type, authority, visibility, quality, timestamp semantics, provenance and safe references. Never infer observation time from publication time.
+4. **Affordances:** validate against the semantic affordance catalogue. Until a provider is mapped, expose no executable affordance; do not accept arbitrary path/method/body/URL.
+5. **Federated envelope:** validate version, counts, provider summaries, candidate list and execution invariants before returning it.
+6. **HTTP boundary:** retain existing route authentication/authorization and validate request context before provider selection. Validation must never weaken or replace tenant authority checks.
+7. **Consumer boundary:** the legacy #468 adapter validates declared contract version and `PUBLIC_SUPPLIER` kind before mapping exact legacy fields. Unknown or malformed data becomes a controlled unsupported/unavailable state, not a best-effort coercion.
+
+Validation failures must not leak source rows, database IDs, private evidence, stack traces, tenant existence details or credentials in public error messages. Internal diagnostics may record bounded error codes and provider identity, but must not log sensitive payloads.
+
+### R.5 Fail-closed and recovery semantics
+
+Use explicit outcomes rather than silently dropping uncertainty:
+
+- **Invalid provider payload:** exclude that provider's invalid result; record a bounded internal validation error. Do not publish partially validated candidate fields.
+- **Invalid candidate:** exclude the entire candidate, not just the invalid field, unless a separately documented safe projection rule explicitly permits a field to be omitted.
+- **Invalid evidence:** do not represent the evidence claim as verified/fresh. Preserve UNKNOWN or omit the claim according to the kind schema.
+- **Invalid affordance:** remove the affordance; never invent a fallback route.
+- **Unknown major contract version:** reject or return an explicit unsupported-version state.
+- **Provider throws or times out:** partial-provider semantics belong to MKT-DISC-02E; until then, preserve the current all-or-error behavior rather than inventing a silent partial success.
+- **Oversized provider output:** fail closed for that provider with a bounded diagnostic; do not silently truncate before matching in a way that changes deterministic results without an explicit documented policy.
+- **Public visibility mismatch:** exclude the whole public candidate/evidence projection and record a bounded validation failure.
+
+The user-facing response must distinguish zero valid matches from unavailable/invalid provider output once the later provider-health contract is defined.
+
+### R.6 Resource and shape limits to decide before implementation
+
+The current request normalizer caps many string lengths but does not itself establish safe limits for provider-returned nested objects. The implementation package must specify and test:
+
+- maximum provider rows before normalization;
+- maximum candidates after federation;
+- maximum nested items per candidate (catalog, capabilities, service areas, capacity signals, qualifications and evidence);
+- maximum string length per field and maximum serialized response bytes;
+- maximum affordances per candidate (initially zero executable affordances until semantic mapping);
+- maximum provider execution duration and cancellation behavior (coordinate with MKT-DISC-02E);
+- maximum intent payload size at HTTP boundary, consistent with existing body reader limits;
+- deterministic behavior when a bound is exceeded.
+
+Choose limits from measured current data and endpoint constraints, not arbitrary low caps. A returned-candidate limit alone is insufficient because expensive provider work currently occurs before final slicing.
+
+### R.7 Required negative and boundary test matrix
+
+| Area | Required cases | Expected outcome |
+|---|---|---|
+| Provider output | null, object, string, sparse array, malformed row, thrown normalizer/evidence/action function | Controlled provider validation failure; no malformed candidate escapes |
+| Resource bounds | provider row count, nested arrays, strings, total serialized bytes at and above limit | Deterministic bounded rejection; no silent semantic truncation |
+| Common candidate | missing source/provider/kind, wrong primitive type, provider-kind mismatch, unknown major version | Candidate/envelope rejected |
+| Privacy | Organization UUID, seller/tenant ID, raw Catalog product ID, synthesized listing ID, child row ID, capacity subject ID in public result | Public candidate rejected or safe owner-issued reference used |
+| Evidence | missing authority, unsupported quality, bad timestamp, publication time used as observation, expired validity, evidence visibility exceeds audience | Claim remains UNKNOWN or is excluded; never upgraded |
+| Actions | `//host/path`, absolute URL, unsupported method, arbitrary `requires`, unknown action kind, mismatched owner/target | No executable action; invalid affordance removed/rejected |
+| Public provider | public provider unregistered, wrong provider allowlist, hidden/withdrawn profile, non-public child evidence, public candidate with actions | Controlled unavailable/invalid result; no private data |
+| Tenant authority | tenant supplier requested without chatId/session/permission, cross-tenant actor, public provider selected alongside tenant provider | Existing authorization behavior preserved; no authority inferred from provider selection |
+| Compatibility | valid legacy v1 response, valid typed v1 response, unknown additive optional field, unknown major version, missing legacy field | Exact #468 mapping or controlled unsupported state; no guessed defaults |
+| Determinism | same validated inputs and provider outputs; provider output order; rejected malformed candidate | Stable result order/counts under the documented policy |
+| Error privacy | provider throws with secret/raw row in message | Public response contains bounded safe error only |
+
+Reuse existing Phase 19.7 matcher, Phase 19.9 opportunity and Phase 19.10 composition fixtures where they test the same invariant. Add boundary fixtures rather than duplicating matcher semantics.
+
+### R.8 Implementation sequence and acceptance gates
+
+| Task | Deliverable | Acceptance evidence | Gate |
+|---|---|---|---|
+| MKT-DISC-02B-2A | Pure dependency-free validators for provider output, typed candidate, evidence, affordance and final envelope | Unit fixtures for valid and invalid shapes; no runtime dependency added | Contract |
+| MKT-DISC-02B-2B | Provider output and resource bounds | Boundary tests at limit, over limit, malformed row and provider throw | Reliability |
+| MKT-DISC-02B-2C | Privacy allowlists per current kind and visibility | Negative tests for every raw identifier class and evidence visibility | Privacy |
+| MKT-DISC-02B-2D | Validator integration at provider/federation/consumer adapter boundaries | Exact-head tests, no malformed payload reaches matcher/ranker/HTTP response | Integration |
+| MKT-DISC-02B-2E | PR #468 legacy adapter validation and public provider bootstrap reconciliation | Existing consumer fixtures, explicit provider registration, full branch ancestry/CI validation | Stack integration |
+| MKT-DISC-02E-1 | Provider health, timeout and partial-failure semantics | Separate decision and tests; do not combine implicitly with validator rollout | Reliability |
+
+**Stop conditions:** stop if a proposed validator needs to assign business authority, create public IDs, change seller qualification/visibility policy, activate Marketplace publication, alter authentication, or mutate owner-domain data. Those require separate decisions and authorization.
+
+### R.9 Leverage and architecture implications
+
+- The same pure validators and fixtures can protect Marketplace, Seller Center, Business Workspace and future partner/API consumers. Consumer-specific adapters remain separate.
+- Provider output limits protect mobile clients and backend resources before ranking; final display limits alone do not.
+- Privacy allowlists become reusable for public web, PWA, embedded commerce and partner APIs without exposing internal owner keys.
+- Typed evidence validation preserves the Phase 21.3 freshness/consistency model and avoids creating a duplicate trust engine.
+- Semantic affordance validation keeps Discovery as a read-only fabric while commands remain with Commerce, Procurement, Supplier Network and other owners.
+- A single validated boundary allows later local-first/offline and streaming experiences to consume trustworthy projections without making cached data authoritative.
+- Future assistive/generative clients can reuse validated evidence and actions, but no AI/agent runtime is required or authorized.
+
+### R.10 Decision and status
+
+**Keep:** provider registry, existing market-context normalizer, deterministic matcher/ranker, derived Opportunity model, current owner-domain boundaries and tenant authorization.
+
+**Reuse:** current request normalization, Phase 19.7/19.9/19.10 fixtures, Phase 21.3 evidence vocabulary, #468 consumer field contract and explicit public field allowlists.
+
+**Adapt:** validate provider rows before normalization, validate candidates/evidence/affordances before matching and opportunity composition, validate the final envelope, enforce resource limits, and validate legacy consumer mapping.
+
+**Do not add:** external schema dependency by default, duplicate matcher, universal ID registry, Discovery action executor, new authority service, persistent index, event bus, or AI runtime.
+
+**Current implementation status:** validation design only. No runtime validators exist as a result of this appendix. No tests were executed. Public provider registration remains on PR #468 branch, not current main. No PR #468 changes, rebase, merge or branch integration were performed.
+
+**Appendix R is documentation-only.** No runtime files, schemas, migrations, permissions, tests, deployment or production data were changed.
