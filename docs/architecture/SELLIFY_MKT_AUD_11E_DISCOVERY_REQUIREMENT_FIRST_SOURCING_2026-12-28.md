@@ -38,6 +38,72 @@ This audit confirms five distinct layers:
 
 **No runtime, schema, migration, authentication, policy, production or deployment change is authorized by this audit.** It records evidence, reconciles existing work and defines bounded tasks only.
 
+### 1.1 Audit purpose, scope discipline and priority control
+
+This audit exists to make better product and engineering decisions—not to maximize the number of findings, appendices, architectural concepts or implementation tasks.
+
+The governing source hierarchy is vision → product/experience → commerce-domain architecture → technology/operations → repository assessment → delivery sequencing. Repository contents, old documents, open PRs, passing tests and existing limitations are evidence; none automatically defines the product or earns priority.
+
+The Capability Leverage Blueprint states the investment objective directly:
+
+> Maximize valuable business outcomes delivered per unit of architectural complexity, implementation effort, and operational risk.
+
+Part 2 reinforces three constraints:
+- Stage 9B prioritizes complete, usable participant journeys over isolated screens.
+- Its release horizons preserve the full 2033 destination while sequencing R1/R2 around reliable commercial foundations, complete first journeys, independent Marketplace/Workspace experiences, seller participation, direct commerce and sourcing.
+- Stage 9C capability priorities describe strategic leverage, not proof that a capability is missing from the repository.
+
+**The objective of this Marketplace pilot audit** is therefore to establish, with evidence, whether the current Marketplace can support a coherent first valuable buyer/seller journey and identify only the minimum justified improvements across experience, channels, capabilities, data, authority, integrations, operations and failure/recovery. Demand-first sourcing remains part of the target Marketplace; it must not become an excuse to design every future sourcing, identity, trust or orchestration capability before the first journey is verified.
+
+#### Mandatory priority test
+
+A finding becomes a priority only when all applicable questions have evidence-backed answers:
+
+1. **Participant outcome:** Which real participant is blocked or materially underserved, and what commercial outcome is affected?
+2. **Observed evidence:** Which current-main source, route, test, browser/runtime observation or concrete failure demonstrates the gap? Is it current, or only an old document, proposed PR or target-state requirement?
+3. **Authority:** Which domain owns the fact and consequential state transition? Does the proposed work preserve that ownership?
+4. **Leverage:** Does it improve a complete journey or safely unlock reuse across experiences/channels, rather than add abstract flexibility?
+5. **Proportionality:** Is this the smallest sufficient change? Can an existing capability, adapter, configuration or process solve it?
+6. **Readiness and risk:** Are dependencies, identity/authority, data, migration, privacy, operations and recovery sufficiently understood to define a bounded task?
+7. **Priority displacement:** What more valuable work would be delayed by doing this now?
+
+If the participant outcome, evidence or authority is unknown, the item is an **open question**, not a build task. If its value is plausible but not presently needed, it is **deferred**. If it is duplicated, overcomplicated or unrelated to the pilot, it is **excluded**. Strategic target-state inclusion does not itself make an item an immediate delivery priority.
+
+#### Explicit anti-drift rules
+
+- Do not create a task merely because a field, table, API, permission, service, pattern or document could exist.
+- Do not convert every unresolved design question into a new subsystem or schema.
+- Do not follow an unmerged PR's scope as if it were an approved product requirement.
+- Do not treat a source-code absence as a customer problem without connecting it to a required journey.
+- Do not reopen an already implemented and verified capability unless new evidence shows a real defect or unmet outcome.
+- Do not pursue a new identity provider, universal party registry, second Customer database, relationship-mapping subsystem, graph database, universal workflow/event engine, microservice split or AI/agent runtime without a specific validated need and an approved dependency path.
+- Stop a line of investigation when its answer would not change the next product or engineering decision.
+- Keep one concise decision/evidence record; do not multiply overlapping architecture documents or appendices to preserve every speculation.
+
+#### Current focus correction
+
+The audit has accumulated detailed design analysis around Discovery contracts, public supplier projections, Requirement/Proposal lifecycles, public references, Quote handoff and Customer association. These are useful boundary investigations, but their presence in this document does not prove that all are immediate work.
+
+The current source evidence narrows the next decision:
+- PR #465 is an **open, draft, unmerged** proposal. Its Requirement draft stores only a local draft ID, need, quantity, location, needed-by date, details and timestamps in the browser/device storage path. It does not collect buyer person/Organization identity, contact details or channel identity, and it does not submit a Requirement to the server.
+- Current main has no durable Marketplace Requirement submission route or Marketplace Requirement persistence path identified in the inspected server/store source. The local draft must not be described as a server-owned Requirement.
+- PR #488 is a documentation-only lifecycle proposal, not an implemented buyer-principal or durable Requirement API.
+- Current tenant sessions are tenant-scoped. The inspected session path is based on existing Telegram authentication and tenant membership; it is not evidence of a general public Marketplace buyer/Organization principal. The existing Marketplace checkout's optional body buyer_id fallback is not, by itself, proof of buyer identity or represented-Organization authority.
+- The existing Customer domain is seller-Organization-owned. Its contact-based natural-key matching is deduplication, not proof that a Marketplace actor represents that Customer or buyer Organization.
+
+**Decision:** Do not start MKT-SOURCE-01 as a Customer relationship schema or identity project. Keep it blocked as a future handoff question until a real durable Requirement journey and its trusted buyer principal/represented-party authority are established. Reuse the existing Customer domain if and when a seller-side Quote handoff actually needs it; do not design a mapping subsystem in advance.
+
+#### Immediate audit work and stop condition
+
+Return focus to the Marketplace pilot journey itself:
+1. Verify the current public Marketplace experience and source-backed listing/search behavior.
+2. Verify the direct-purchase/cart/checkout journey and its participant, channel, authority and recovery boundaries.
+3. Verify the PR #465 local Requirement-draft experience only as a local preparation/recovery adjunct; preserve its honest local-only state.
+4. Record actual mobile/browser preview and end-to-end validation status. Do not claim it is verified when it has not been run.
+5. Produce a short evidence-backed disposition and a small number of bounded tasks only where a demonstrated gap blocks the pilot.
+
+Do not expand durable sourcing, supplier invitations, Proposal submission, buyer identity, Customer mapping, cross-seller federation or advanced orchestration until the above pilot evidence shows which one is the next necessary dependency. This is sequencing, not a reduction of the 2033 vision.
+
 ## 2. Governing product direction
 
 The governing source is Sellify Part 2 (Stages 9B–9G), which supersedes earlier sequencing where they differ. It establishes that Marketplace search is broader than product search and must support intents such as:
