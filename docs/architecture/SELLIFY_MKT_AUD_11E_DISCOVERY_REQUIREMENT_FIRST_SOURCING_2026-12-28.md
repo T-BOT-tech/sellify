@@ -4252,3 +4252,14 @@ The previously pending PR #467 full Sellify CI run `52378033303` has now complet
 The previously pending PR #468 full Sellify CI run `52378160216` has completed successfully on exact combined head `f540b17ef96987785b9d5d5c0061ed6bf35234ac`: **PASS — all five jobs succeeded**. The exact-head targeted workflows and browser persistence regression listed in AB.7.3 also passed.
 
 This closes the full-CI validation gap for that branch head. The result is CI evidence only: it does not certify a physical Android device, production behavior, real buyer identity/authority, durable server-side Requirement submission, supplier operational availability, or a complete commercial sourcing-to-Quote journey. PR #468 remains draft and unmerged; no deployment or `main` change is implied.
+
+
+### AB.7.7 Expanded Requirement-to-public-supplier browser journey — latest exact head
+
+On PR #468 exact head `d9c570d6434dbb4e5e310dc7861429f7695984a6`, the expanded `Marketplace Local Requirement Browser Persistence` workflow `52381716302` completed **PASS**. The browser log records the complete tested sequence: save Requirement to IndexedDB, reload and recover it, invoke public supplier discovery, render the returned fixture supplier and its public product/capability/service-area fields, then resume/edit/delete the Requirement. The fixture response was HTTP 200 and contained supplier `Public Coffee Supplier Test`, product `Washed Coffee Grade 1`, capability `Bulk coffee supply`, and service area `Shakiso, Ethiopia`.
+
+The same browser run logged: `Marketplace local Requirement save → IndexedDB → reload → public supplier discovery → resume/edit → delete: PASS` and `Public supplier browser results; explicit public-only GET; no Requirement/RFQ/invitation writes; mobile viewport 390×844: PASS`. It verifies exactly one Requirement-description search request and separately checks that all observed discovery requests use the explicit public-provider allowlist. This is touch-enabled Chromium at a mobile-sized viewport, not physical Android certification.
+
+Targeted workflows on the same exact head also passed: Requirement-to-public-supplier matching `52381716306`, Supplier Network discovery HTTP authorization `52381716293`, Marketplace Public Seller Discovery `52381716297`, Marketplace Cart Currency Integrity `52381716269`, and Marketplace Local Requirement Drafts `52381716354`.
+
+Full Sellify CI run `52381716311` was still **in progress** when this appendix was recorded: four of five jobs had completed successfully, while the Node 24 baseline job was executing its long regression sequence. Do not infer full-CI completion from the targeted workflows. PR #468 remains draft and unmerged; no deployment, production transaction or `main` change is implied. Existing evidence limits in AB.7.4 remain in force.
