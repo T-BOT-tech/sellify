@@ -4176,3 +4176,67 @@ On exact PR #467 head `ddf9732e2845b2c27b842748ba25502d8c118da2`:
 - Compared with AB.5's earlier 3,516 statements/pass and 95.30 ms median, this fixture observed approximately **99.5% fewer prepared statements** and approximately **96.2% lower median duration**. This is a same-regression CI comparison, not a production performance guarantee.
 
 The test fixture still has empty child collections for the 502 scale suppliers. Existing populated public catalog/capability/capacity fixtures continue to exercise response shaping and visibility, but this benchmark does not yet quantify large populated child collections, memory usage, concurrent requests or concurrent-write consistency. The measured result validates query batching and a substantial reduction in statement preparation for this fixture; it is not production-scale certification. Full Sellify CI run `52376166136` was still in progress when this appendix update was prepared.
+
+
+---
+
+## Appendix AB.7 — Populated public child-collection batching and trust-visibility boundary
+
+**Audit date:** 2026-12-28  
+**Related implementation:** PR #467, branch `marketplace/public-supplier-discovery`.  
+**Related consumer:** PR #468, branch `marketplace/requirement-public-supplier-matching`.
+
+### AB.7.1 Expanded populated fixture
+
+The existing public Supplier Network regression was extended rather than creating a parallel test. Its single public supplier fixture now populates all seven child collections read by the public batching path:
+
+1. Catalog listing.
+2. Supplier capability.
+3. Service area.
+4. Capacity signal.
+5. Commercial terms.
+6. Verified qualification.
+7. Trust evidence.
+
+The regression asserts that PUBLIC catalog, capability, service-area, capacity, commercial-term and verified-qualification records are returned. It also adds NETWORK/PRIVATE child records and verifies that those records do not appear in the anonymous public projection. The private capacity record uses a distinct capability subject so it does not collide with the canonical uniqueness key of the public product capacity record.
+
+Trust evidence has a different domain visibility contract: the existing `supplier_network_trust_evidence.visibility` CHECK constraint allows `NETWORK`, `RELATIONSHIP` and `PRIVATE`, but not `PUBLIC`. The fixture therefore creates actual NETWORK trust evidence and verifies that anonymous public discovery excludes it. The test does not invent a public trust visibility state or widen the trust domain's authority model.
+
+### AB.7.2 Exact-head regression and benchmark evidence
+
+On PR #467 exact head `e3d2635600d5354843657b739a4747f6f0fa5499`:
+
+- Public Supplier Network discovery workflow `52378033349`: **PASS**, including populated-child inclusion/exclusion assertions and the >500 participant completeness case.
+- Supplier Network trust qualification visibility `52378033345`: **PASS**.
+- Supplier Network discovery HTTP authorization `52378033321`: **PASS**.
+- Supplier Network capacity evidence lifecycle `52378033404`: **PASS**.
+- Supplier Network activation authorization `52378033305`: **PASS**.
+- Supplier Network performance visibility `52378033278`: **PASS**.
+- Marketplace Public Seller Discovery `52378033376`: **PASS**.
+- Marketplace Cart Currency Integrity `52378033283`: **PASS**.
+- Marketplace Local Requirement Drafts `52378033259`: **PASS**.
+- B2B Pricing Regression `52378033307`: **PASS**.
+- Perplexity audit inventory `52378033306`: **PASS**.
+- Full Sellify CI `52378033303`: still **in progress** at the time of this update; four of five jobs had completed successfully, and the baseline job was still executing.
+
+The 502-eligible-supplier benchmark continued to measure **16 prepared SQL statements per pass**. Three measured durations were 6.81 ms, 6.64 ms and 6.76 ms; median **6.76 ms**. The scale fixture includes one populated public supplier and the 501-participant scale cohort; this is a CI-runner measurement, not a production latency/SLO or capacity claim. The statement-count reduction relative to the earlier per-supplier baseline remains approximately 99.5%; timing comparisons across separate CI runs should be treated cautiously because runner conditions and populated child rows vary.
+
+### AB.7.3 Stacked Requirement consumer revalidation
+
+PR #468 was advanced to use the exact #467 head `e3d2635600d5354843657b739a4747f6f0fa5499` as its base. The integration used a clean two-parent merge commit after confirming that the #467 delta changed only the existing public Supplier Network regression file and that its path was disjoint from #468's Requirement implementation changes.
+
+- PR #468 head: `f540b17ef96987785b9d5d5c0061ed6bf35234ac`.
+- GitHub comparison: 24 commits ahead, 0 behind; merge base exactly the #467 head above.
+- Requirement-to-public-supplier matching workflow `52378160291`: **PASS**.
+- Local Requirement drafts `52378160318`: **PASS**.
+- Supplier Network discovery HTTP authorization `52378160517`: **PASS**.
+- Marketplace Public Seller Discovery `52378160219`: **PASS**.
+- Marketplace Cart Currency Integrity `52378160235`: **PASS**.
+- Local Requirement browser persistence `52378160320`: **PASS**. Logs confirm IndexedDB save/reload/resume/edit/delete and no Requirement/RFQ/invitation write requests at the 390×844 touch-enabled Chromium viewport.
+- Full Sellify CI `52378160216`: still **in progress** at the time of this update.
+
+### AB.7.4 Remaining evidence limits and release boundary
+
+The populated fixture proves projection and visibility behavior for the tested records; it does not establish large-scale performance with many populated suppliers, memory bounds, concurrent-read/write consistency, or physical Android-device/browser behavior. The 390×844 browser test is mobile-sized Chromium coverage, not a physical Android certification.
+
+PRs #467 and #468 remain draft and unmerged. No merge to `main`, deployment, production transaction, schema migration or production behavior change is implied by these test results.
