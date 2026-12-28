@@ -230,6 +230,10 @@ try {
   );
   assert.ok(publicSupplierCandidate, 'anonymous HTTP discovery must return explicitly public Supplier Network profiles');
   assert.equal(publicSupplierCandidate.profile.visibility, 'PUBLIC');
+  assert.ok(publicSupplierCandidate.evidence?.[0]?.publishedAt,
+    'anonymous public discovery must preserve the supplier profile publication timestamp');
+  assert.equal(publicSupplierCandidate.evidence?.[0]?.observedAt, undefined,
+    'publication time must not be represented as observation time');
   assert.equal(publicSupplierCandidate.availability.operationalAvailability, 'UNASSESSED');
   assert.equal(publicSupplierCandidate.availability.commitment, false);
   assert.equal(publicSupplierCandidate.sourceEntityId, undefined);
