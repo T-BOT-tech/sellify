@@ -868,6 +868,8 @@ Do not merge the cumulative #467 branch as if it were a single isolated change w
 
 Because the branches are stacked, preserve the ancestry deliberately. If using merge commits, merge each predecessor in order and retarget the next PR to main after the merge. If using squash/rebase, rebase the remaining stack so predecessor changes are not reintroduced as duplicate PR diffs. Never merge all three by guessing from GitHub's `mergeable` flag.
 
+**Follow-up stack verification (2026-12-28):** PR #468 was restacked onto the latest PR #467 head `0e7541b4270b3d8939f975ada49f1793d38520c7`. GitHub compare confirms exactly 6 incremental commits ahead and 0 behind, with the six intended requirement-matching files only. The focused `Marketplace Requirement Public Supplier Matching` workflow run `52359263976` passed; Supplier Network discovery HTTP authorization run `52359263968` passed. Full Sellify CI run `52359263911` remained in progress at this update. This removes the prior ancestry divergence but does not authorize integration or establish Android browser persistence/resume.
+
 ### C.6 Revised task disposition
 
 | Task | Updated disposition |
