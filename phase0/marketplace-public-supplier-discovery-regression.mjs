@@ -204,4 +204,39 @@ await assert.rejects(
   error => error.code === 'TENANT_NOT_FOUND' || error.statusCode === 404 || error.code === 'PROCUREMENT_ACTOR_REQUIRED',
 );
 
+// More than 500 public suppliers: a relevant supplier after the first
+// alphabetical page must remain discoverable. Insert the fixture directly to
+// keep this scale regression fast and independent of tenant onboarding flows.
+const scaleSuffix = suffix + '_scale';
+const scaleNow = new Date().toISOString();
+const insertOrg = db.prepare("INSERT INTO organizations (id,name,country,currency,timezone,created_at) VALUES(?,?,?,?,?,?)");
+const insertParticipant = db.prepare("INSERT INTO procurement_supplier_participants (organization_id,status,discoverable,created_at,updated_at) VALUES(?,'ACTIVE',1,?,?)");
+const insertProfile = db.prepare("INSERT INTO supplier_network_profiles (organization_id,display_name,description,business_categories_json,service_summary,visibility,status,published_at,created_at,updated_at,version) VALUES(?,?,?,'[]','', 'PUBLIC','PUBLISHED',?,?,?,1)");
+db.exec('BEGIN IMMEDIATE');
+try {
+  for (let i = 0; i < 500; i += 1) {
+    const id = 'scale_decoy_' + scaleSuffix + '_' + String(i).padStart(4, '0');
+    const name = 'AAA Scale Decoy ' + String(i).padStart(4, '0') + ' ' + scaleSuffix;
+    insertOrg.run(id, name, 'ET', 'ETB', 'Africa/Addis_Ababa', scaleNow);
+    insertParticipant.run(id, scaleNow, scaleNow);
+    insertProfile.run(id, name, 'Ordinary public supplier profile', scaleNow, scaleNow, scaleNow);
+  }
+  const targetId = 'scale_target_' + scaleSuffix;
+  const targetName = 'ZZZ Rare Industrial Catalyst Supplier ' + scaleSuffix;
+  insertOrg.run(targetId, targetName, 'ET', 'ETB', 'Africa/Addis_Ababa', scaleNow);
+  insertParticipant.run(targetId, scaleNow, scaleNow);
+  insertProfile.run(targetId, targetName, 'Specialized industrial catalyst supply', scaleNow, scaleNow, scaleNow);
+  db.exec('COMMIT');
+} catch (error) {
+  db.exec('ROLLBACK');
+  throw error;
+}
+const beyondFirstPage = await discoverPublicSupplierNetwork({
+  search: 'Rare Industrial Catalyst',
+  limit: 5,
+});
+assert.equal(beyondFirstPage.length, 1,
+  'a matching public supplier beyond the first 500 alphabetical participants must remain discoverable');
+assert.equal(beyondFirstPage[0].organizationId, 'scale_target_' + scaleSuffix);
+
 console.log('Marketplace public Supplier Network discovery regression: PASS');
