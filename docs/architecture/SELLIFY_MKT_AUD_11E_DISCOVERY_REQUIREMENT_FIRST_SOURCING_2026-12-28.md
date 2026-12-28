@@ -3518,3 +3518,235 @@ The following source documents are not equally current:
 **Appendix W conclusion:** the next high-leverage commercial capability is not another checkout engine. It is a small, typed, auditable lineage and handoff contract that connects demand and accepted commercial facts to independent operational commitments, execution evidence and truthful outcome presentation. This is the connective layer that makes Sellify a real commercial network.
 
 **Appendix W is documentation-only.** No runtime source, tests, schema, migration, permission, authentication, deployment or production behavior was changed.
+
+
+---
+
+## Appendix X — Requirement/Proposal → canonical Commerce Quote handoff: source lineage, buyer mapping and offer-target compatibility
+
+**Audit date:** 2026-12-28  
+**Main baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
+**Related draft chain:** PR #487 → #488 → #489 → #490 (all open, draft, unmerged at audit time)  
+**Related audit:** PR #495, Appendices W and U/V  
+**Status:** source-confirmed handoff constraints and cross-artifact gap analysis; no runtime validation or implementation.
+
+### X.1 Executive determination
+
+The target Requirement → Invitation → Proposal → Clarification → comparison → selected Proposal → Commerce Quote journey is coherently defined in the draft lifecycle contract (#488). The readiness matrix (#489) correctly says the durable Marketplace sourcing runtime is not ready, and that the existing tenant-scoped Commerce Quote command is the only canonical Quote authority.
+
+This audit confirms three concrete handoff gaps that need to be closed before the journey can be implemented end to end:
+
+1. **Buyer/customer mapping:** current Commerce Quote creation requires a seller-organization-scoped `customerId`. A Marketplace buyer identity or Requirement owner is not automatically a customer record in the selected seller's customer book.
+2. **Sourcing source lineage:** current Quote creation stores customer, lines, Pricing/Offering snapshots and audit facts, but the inspected create contract and INSERT do not persist Requirement, Requirement revision, Invitation, Proposal ID/version or buyer-selection lineage.
+3. **Offer-target compatibility:** the current Quote creation path resolves Catalog product IDs and Offering selections within the seller's tenant. It does not establish a complete handoff for external seller offer snapshots, unclassified requirement lines or every service/external target kind.
+
+These are not reasons to create a Marketplace Quote engine. They are requirements for a safe adapter and relationship contract around the existing Commerce Quote authority.
+
+### X.2 Reconciled draft artifacts and status
+
+| Artifact | Current draft status | Contribution | Remaining boundary |
+|---|---|---|---|
+| PR #487 — Proposal submission authorization | Open, draft, unmerged; head `58cbb31a49ff92a9585b23e79795cb6a6113e7e6` | Proposes purpose-specific `marketplace_proposals:submit` and connected seller authority | Permission/delegation policy is not accepted or active |
+| PR #488 — Requirement/Invitation/Proposal lifecycle | Open, draft, unmerged; head `436cd1fc047f22b84c7c4be8fe44f1eb0f42a5f3` | Marketplace lifecycle, immutable Proposal versions, explicit seller-authorized Quote handoff | Documentation contract only; no durable sourcing runtime |
+| PR #489 — Lifecycle readiness matrix | Open, draft, unmerged; head `d08c7cbc28c8f47db0c13650201dd6a2d309c1bf` | Maps existing capabilities, blockers and safe implementation sequence | Readiness decisions depend on unresolved policy and authority |
+| PR #490 — Lifecycle policy decision register | Open, draft, unmerged; head `f5a18f3636d985158a1991997dfa19ce57eee27b` | Makes policy questions and recommended defaults explicit | Recommendations are explicitly not accepted policy |
+| PR #495 — Discovery/Requirement-first audit | Open, draft, unmerged | Connects Discovery, Requirement-first sourcing, public references and commercial outcomes | Audit only; no runtime implementation |
+
+The four lifecycle PRs are a stacked documentation chain, not four independent merge-ready changes. PR #495 is a separate documentation-only branch based on main. No merge/rebase was attempted in this audit.
+
+### X.3 Current canonical Commerce Quote command — source evidence
+
+Inspected current-main sources:
+
+| Source | SHA | Relevant responsibility |
+|---|---|---|
+| `backend/server.js` | `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | `handleB2BQuotes` route, tenant session, authorization and idempotency boundary |
+| `backend/lib/store-sqlite.js` | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | `createQuote`, seller customer validation, Catalog/Offering resolution, Pricing snapshots and persistence |
+| `docs/commerce/B4-accepted-quote-to-commerce-order-contract.md` | `61514c060c94d786c09fb39277d3bbc50a4f3c04` | Accepted Quote → seller Order contract |
+| `phase0/b4-accepted-quote-to-commerce-order-regression.mjs` | `714d7438d419830fa22393160561b16789603dd2` | B4 conversion regression evidence |
+
+The current route:
+- Resolves the seller tenant from the route context.
+- Requires an authenticated tenant session.
+- Requires existing `b2b:quotes:manage` authorization for creation.
+- Requires an `Idempotency-Key` header.
+- Delegates to canonical `createQuote(chatId, input, session)`.
+- Does not expose a public/tenantless Quote creation endpoint.
+
+The store:
+- Resolves the seller's canonical Organization from its tenant.
+- Requires a non-empty `customerId`.
+- Calls `assertQuoteCustomer(organizationId, customerId)`; the customer must belong to the seller's Organization.
+- Requires at least one Catalog item or Offering selection.
+- Resolves Catalog product IDs within the seller's tenant/Organization.
+- Uses server-side Pricing and immutable line/Offering pricing snapshots.
+- Writes Quote, Quote lines, fixed-bundle Offering pricing snapshots, idempotency record and audit event transactionally.
+
+The current idempotency request hash includes customer, currency, items, Offering selections, notes, terms, validity and Quote number. The inspected Quote INSERT persists customer, commercial lines, totals, validity, notes/terms and actor/time. It does not persist the Marketplace Requirement, Invitation, Proposal or selected Proposal version references in the inspected create contract/INSERT/audit payload.
+
+**Implication:** the canonical Quote authority is reusable, but the Marketplace sourcing-to-Quote source relationship is not yet evidenced as implemented. Do not put source IDs into free-text notes or overload the Quote number. Define a typed, provenance-bearing relationship.
+
+### X.4 Gap 1 — buyer identity is not seller customer identity
+
+The Marketplace buyer may be:
+- anonymous while browsing;
+- locally preparing a Requirement;
+- represented by a person;
+- acting for a buyer Organization;
+- a buyer whose organization already has a customer record in the seller's Workspace;
+- a new buyer unknown to the selected seller.
+
+The current Quote authority requires a seller-owned customer record. Therefore:
+- A Requirement owner ID must not be passed as `customerId`.
+- A public Seller/Listing reference is not a buyer identity.
+- A Telegram user ID, email, phone or client-supplied buyer ID is not proof of seller-side customer mapping.
+- A buyer Organization ID from another authority is not automatically a seller's customer row.
+- A guessed match by name/email/phone must not create a customer relationship or confer commercial authority.
+
+**Required contract:** a seller-scoped buyer/customer relationship mapping that records the verified represented buyer party and the seller's canonical customer record. The mapping is contextual to the seller and can differ between sellers. It must preserve:
+- buyer party reference and its authority/provenance;
+- seller Organization/customer reference;
+- who confirmed or created the mapping and under which authority;
+- mapping state (unresolved, proposed, confirmed, rejected, revoked);
+- permitted purpose and audience;
+- evidence/time and revocation history.
+
+Do not create a universal customer identity registry or duplicate customer master. Reuse the seller's existing customer record; add only the Marketplace relationship/mapping capability if no existing owner contract satisfies this requirement.
+
+Until a valid mapping exists, the selected Proposal may remain selected/awaiting seller response or the seller may request clarification. Do not create a Quote against a placeholder customer. The exact user-facing path needs an explicit policy decision: buyer confirms the party details, seller maps/accepts an existing customer, or an approved external buyer/customer adapter resolves the relationship. This must not restart paused OIDC/provider work.
+
+### X.5 Gap 2 — preserve exact sourcing lineage without contaminating the Quote
+
+PR #488 correctly requires Quote source lineage:
+- Requirement ID and exact revision;
+- Invitation ID;
+- Proposal ID and exact immutable version;
+- buyer selection and acting buyer authority;
+- seller actor and authority for Quote creation.
+
+Current `createQuote` source inspection does not persist these Marketplace references. The handoff therefore needs an explicit relationship contract.
+
+Recommended ownership:
+- Marketplace owns Requirement, Invitation, Proposal, selection and their lifecycle.
+- Commerce owns Quote, Quote revisions, accepted commercial snapshot and seller-side Quote state.
+- A typed cross-domain relationship links the exact Marketplace source records to the canonical Quote.
+- The relationship is not a second Quote, commercial offer or acceptance record.
+
+Minimum relationship facts:
+- stable relationship ID and version;
+- relationship type (for example `MARKETPLACE_PROPOSAL_TO_COMMERCE_QUOTE`);
+- source Marketplace Requirement + revision, Invitation, Proposal + immutable version and buyer-selection decision;
+- target Commerce Quote ID + Quote revision;
+- seller Organization and buyer/customer mapping references;
+- seller actor and buyer actor/authority evidence where relevant;
+- created/confirmed timestamps and source revisions;
+- idempotency/correlation key and request hash;
+- relationship state (prepared, awaiting seller action, Quote created, rejected, expired, superseded, reconciliation required);
+- audience/visibility policy and provenance.
+
+Do not require the Quote to copy every Marketplace private field. The Quote only needs the commercial facts it owns; Marketplace retains private sourcing context and a controlled reference to the Quote.
+
+**Retry and consistency:** use the existing Quote idempotency/transaction behavior, plus an explicit stable handoff correlation. A timeout after Quote creation must be reconciled by correlation before retrying. The relationship must not create duplicate Quotes or attach one Proposal version to an unrelated Quote. If the current persistence architecture cannot atomically commit both domains, define a durable pending/reconciliation state and owner-controlled repair; do not pretend a distributed transaction exists.
+
+### X.6 Gap 3 — Catalog/Offering target types and independent sellers
+
+PR #488 permits mixed typed Requirement lines and recognizes independent sellers as first-class participants. PR #489 correctly states that the current Quote command is seller-tenant-scoped and external seller response remains a separate future gate.
+
+The current Quote implementation supports:
+- Catalog product lines resolved under the seller's tenant/Organization;
+- Offering selections resolved against the seller's versioned Offering/Catalog composition;
+- server-side Pricing and immutable commercial snapshots.
+
+It does not establish that all target propositions can be quoted:
+- `OTHER/UNCLASSIFIED` buyer Requirement lines are not automatically valid Quote lines.
+- External seller offers do not have a fabricated Sellify Catalog identity.
+- Public Supplier Network evidence does not become a seller's commercial commitment.
+- A Service Requirement needs a valid supported service/Offering target and appropriate commercial terms; do not force it into physical Inventory semantics.
+- A multi-provider outcome may require several seller Quotes or a deliberately governed lead/prime-seller Quote plus separately accepted partner commitments. Do not assume one seller Quote can bind all providers.
+
+**Required mapping rules:**
+1. A selected Proposal line maps to a seller-owned Catalog item or immutable Offering version only after owner and version validation.
+2. A valid external-offer snapshot remains externally owned; use an explicit external seller commercial adapter/Quote contract when supported.
+3. Unclassified scope remains clarification/negotiation material until a valid target and commercial representation are agreed.
+4. Multi-provider outcomes preserve per-seller/per-provider commitments. A lead seller's Quote must not silently bind another organization's obligations.
+5. Pricing must be re-evaluated by the canonical server-side Pricing/Commerce path at Quote creation; Proposal estimates are not accepted prices.
+
+### X.7 Correct end-to-end sequence
+
+The connected-seller journey should be:
+
+1. Buyer prepares a local Requirement draft; local state remains private and provisional.
+2. Buyer obtains existing server-verifiable ownership authority before durable Requirement submission.
+3. Marketplace accepts a durable Requirement revision with explicit visibility and policy.
+4. Buyer issues an Invitation to a specific eligible Seller Participation and Requirement revision.
+5. Delivery state changes only with approved adapter evidence.
+6. Connected seller actor submits an immutable Proposal version under accepted Proposal-specific authority and APPROVED participation.
+7. Buyer clarifies, compares and selects an exact Proposal version; selection is not an award, Quote, acceptance or order.
+8. Resolve seller-scoped buyer/customer mapping and validate the seller's canonical target mapping.
+9. Seller explicitly reviews the selected Proposal and creates the canonical Commerce Quote using existing tenant session, permission, Pricing, idempotency and audit controls.
+10. Persist the exact Marketplace-to-Quote source relationship and reconcile uncertain outcomes.
+11. Buyer accepts the canonical Quote through its existing acceptance contract.
+12. Existing B4 path creates the canonical seller Order exactly once.
+13. Commerce/Payment/Inventory/Booking/Fulfillment/Logistics continue through their respective authorities; outcome lineage tracks them without collapsing states.
+
+For an independent seller, steps 6–10 require a separate approved proof-of-control and external seller Quote adapter. Until that exists, preserve the response as external/unverified evidence and do not create a durable seller-authored Proposal or fabricate a tenant.
+
+### X.8 Bounded next work packages and leverage
+
+**MKT-SOURCE-01 — Seller-scoped buyer/customer mapping**
+- Inventory existing customer relationship and buyer organization records.
+- Define the mapping authority, confirmation/revocation and privacy contract.
+- Verify whether an existing relationship model can be reused before proposing persistence.
+- Test wrong seller scope, unconfirmed mapping, revoked mapping, buyer identity mismatch and cross-tenant customer ID.
+- No new authentication provider or universal customer registry.
+
+**MKT-SOURCE-02 — Proposal-to-Quote source relationship**
+- Define exact immutable source references and stable handoff correlation.
+- Reuse canonical Quote creation, Pricing, idempotency, audit and B4 conversion.
+- Test duplicate selection, retry after timeout-after-commit, changed Proposal version, Quote replay conflict, seller authorization revocation and cross-seller attachment.
+- Ensure Quote and Proposal histories remain separately owned.
+
+**MKT-SOURCE-03 — Typed offer target adapter**
+- Inventory supported Product, Service, Offering and external snapshot paths.
+- Define only the adapters required by the first validated journeys.
+- Keep unsupported and unclassified targets visibly pending/clarification-required.
+- No second Catalog, Pricing or Quote engine.
+
+**MKT-SOURCE-04 — Policy and lifecycle gate closure**
+- Reconcile PR #487–#490 and accept/amend their policy recommendations explicitly.
+- Do not treat draft recommendations as accepted policy.
+- Preserve the current identity/OIDC pause and buyer-ownership gate.
+- Close privacy, visibility, moderation, delivery, retention, deadline, amendment and dispute policy before durable public sourcing.
+
+### X.9 Acceptance criteria for the first connected-seller handoff
+
+- Only a server-verified buyer Requirement and exact seller-addressed Invitation can produce a durable Proposal.
+- Only a currently authorized seller actor can submit the Proposal; Listing management and Supplier Network roles do not imply this authority.
+- A Proposal is immutable by version and remains distinct from a Quote.
+- Buyer selection points to one exact Proposal version and has no automatic commercial side effect.
+- Seller-scoped customer mapping is confirmed and valid before Quote creation.
+- The selected Proposal target resolves to the seller's current canonical Catalog/Offering or an explicitly supported external adapter.
+- Seller explicitly creates the canonical Quote under the existing tenant-scoped Commerce authorization and idempotency contract.
+- The Quote is linked to the exact Requirement revision, Invitation, Proposal version and buyer selection through typed provenance, not free-text notes.
+- Repeated/uncertain handoff produces one Quote or a clear reconciliation state, never duplicates.
+- Quote acceptance and B4 Order conversion remain unchanged and canonical.
+- No automatic Procurement Award/PO, Payment capture, Inventory reservation, Booking, Fulfillment or Logistics commitment occurs merely because a Proposal is selected or Quote is created.
+- Independent sellers are not forced into Workspace and are not represented by fabricated tenants/customers/Catalog rows.
+- Privacy and seller-to-seller isolation are tested across every read projection.
+
+### X.10 Evidence and decision
+
+**Source-confirmed:**
+- #488 explicitly defines Proposal as a versioned Marketplace response, separate from Quote/Order/Procurement records, and requires explicit seller-authorized Quote handoff.
+- #489 explicitly marks durable Requirement/Invitation/Proposal runtime as not ready and identifies buyer ownership, seller participation, Proposal permission, public policy and customer mapping as blockers.
+- #490 recommendations are not accepted policy; its POL-01–POL-15 gates must not be silently treated as approved.
+- Current main Quote route requires tenant session, `b2b:quotes:manage`, and an Idempotency-Key.
+- Current main `createQuote` requires a seller-organization customer record and resolves Catalog/Offering targets within the seller's domain.
+- Current main Quote persistence inspected here does not include Marketplace Requirement/Invitation/Proposal source references.
+- B4 accepted Quote → seller Order remains a separate existing canonical path.
+
+**Not verified:** no runtime sourcing flow, customer mapping, Quote handoff, browser journey, automated test, Android preview or external-seller adapter was executed.
+
+**Decision:** do not begin durable Requirement/Invitation/Proposal or Quote-handoff implementation yet. First close the buyer ownership and seller-specific customer mapping contracts, accept Proposal authority policy, and define the source relationship and target adapter. Then implement one connected-seller vertical slice using the existing Commerce Quote and B4 Order paths. Add independent-seller response as a separate later gate without narrowing the overall Marketplace target.
+
+**Appendix X is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment, issue or PR policy state was changed.
