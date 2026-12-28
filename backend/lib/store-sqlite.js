@@ -5379,6 +5379,45 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
     const last = page[page.length - 1];
     cursor = { name: String(last.organization_name || ''), id: String(last.organization_id) };
   }
+  // Public discovery is read-only and has one visibility class. Batch its
+  // child collections by participant page instead of issuing seven queries
+  // per supplier. Keep the tenant-scoped path unchanged because its
+  // relationship-dependent visibility rules differ.
+  const publicChildRows = new Map();
+  if (publicOnly) {
+    const childCollections = [
+      ['catalog', 'SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id IN (__IDS__) AND l.status=\'ACTIVE\' AND l.visibility=\'PUBLIC\'', 'organization_id'],
+      ['capabilities', 'SELECT * FROM supplier_network_capabilities WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['areas', 'SELECT * FROM supplier_network_service_areas WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['capacities', 'SELECT * FROM supplier_network_capacity_signals WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['commercial', 'SELECT * FROM supplier_network_commercial_terms WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['qualifications', 'SELECT * FROM supplier_network_qualifications WHERE organization_id IN (__IDS__) AND status IN (\'VERIFIED\',\'DOCUMENTED\') AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['trust', 'SELECT evidence_type,claim,evidence_state,visibility,observed_at,supplier_organization_id FROM supplier_network_trust_evidence WHERE supplier_organization_id IN (__IDS__) AND visibility=\'PUBLIC\' ORDER BY observed_at DESC,id ASC', 'supplier_organization_id'],
+    ];
+    for (let offset = 0; offset < participants.length; offset += 500) {
+      const page = participants.slice(offset, offset + 500);
+      const ids = page.map(item => String(item.organization_id));
+      for (const id of ids) {
+        publicChildRows.set(id, {
+          catalog: [], capabilities: [], areas: [], capacities: [],
+          commercial: [], qualifications: [], trust: [],
+        });
+      }
+      const placeholders = ids.map(() => '?').join(',');
+      for (const [collection, sql, ownerColumn] of childCollections) {
+        const rows = db.prepare(sql.replace('__IDS__', placeholders)).all(...ids);
+        for (const row of rows) {
+          const ownerId = String(row[ownerColumn]);
+          const grouped = publicChildRows.get(ownerId);
+          if (grouped) grouped[collection].push(row);
+        }
+      }
+    }
+  }
+  const emptyChildRows = {
+    catalog: [], capabilities: [], areas: [], capacities: [],
+    commercial: [], qualifications: [], trust: [],
+  };
   const results=[];
   for(const supplier of participants){
     const sid=String(supplier.organization_id);
@@ -5386,13 +5425,14 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
     const visible = v => publicOnly ? v === 'PUBLIC' : supplierNetworkDiscoveryVisible(buyerOrg,sid,v);
     if(!visible(supplier.profile_visibility)) continue;
     const profile={displayName:supplier.display_name,description:supplier.description||'',businessCategories:parseJSON(supplier.business_categories_json,[]),serviceSummary:supplier.service_summary||'',visibility:supplier.profile_visibility,publishedAt:supplier.published_at||null};
-    const catalog=db.prepare(`SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const capabilities=db.prepare(`SELECT * FROM supplier_network_capabilities WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const areas=db.prepare(`SELECT * FROM supplier_network_service_areas WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const capacities=db.prepare(`SELECT * FROM supplier_network_capacity_signals WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const commercial=db.prepare(`SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const qualifications=db.prepare(`SELECT * FROM supplier_network_qualifications WHERE organization_id=? AND status IN ('VERIFIED','DOCUMENTED')`).all(sid).filter(r=>visible(r.visibility)).filter(r=>!r.valid_until || new Date(r.valid_until).getTime()>=Date.now());
-    const trust=db.prepare(`SELECT evidence_type,claim,evidence_state,visibility,observed_at FROM supplier_network_trust_evidence WHERE supplier_organization_id=? ORDER BY observed_at DESC,id ASC`).all(sid).filter(r=>visible(r.visibility));
+    const childRows = publicOnly ? (publicChildRows.get(sid) || emptyChildRows) : null;
+    const catalog=(publicOnly ? childRows.catalog : db.prepare(`SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const capabilities=(publicOnly ? childRows.capabilities : db.prepare(`SELECT * FROM supplier_network_capabilities WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const areas=(publicOnly ? childRows.areas : db.prepare(`SELECT * FROM supplier_network_service_areas WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const capacities=(publicOnly ? childRows.capacities : db.prepare(`SELECT * FROM supplier_network_capacity_signals WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const commercial=(publicOnly ? childRows.commercial : db.prepare(`SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const qualifications=(publicOnly ? childRows.qualifications : db.prepare(`SELECT * FROM supplier_network_qualifications WHERE organization_id=? AND status IN ('VERIFIED','DOCUMENTED')`).all(sid)).filter(r=>visible(r.visibility)).filter(r=>!r.valid_until || new Date(r.valid_until).getTime()>=Date.now());
+    const trust=(publicOnly ? childRows.trust : db.prepare(`SELECT evidence_type,claim,evidence_state,visibility,observed_at FROM supplier_network_trust_evidence WHERE supplier_organization_id=? ORDER BY observed_at DESC,id ASC`).all(sid)).filter(r=>visible(r.visibility));
     const publicSearchFields = [
       supplier.organization_name, profile.displayName, profile.description, profile.serviceSummary,
       ...profile.businessCategories,
