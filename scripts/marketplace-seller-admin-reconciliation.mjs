@@ -349,8 +349,16 @@ function selfTest() {
   addMember(seed, 'demoted-membership', 'demoted-user', 'owner');
   addMember(seed, 'promoted-membership', 'promoted-user', 'manager');
   addMemberWithUnhashedCreation(seed, 'unhashed-history-membership', 'unhashed-history-user', 'owner');
+  addMember(seed, 'failed-transition-membership', 'failed-transition-user', 'owner');
   changeFixtureMemberRole(seed, 'demoted-membership', 'demoted-user', 'owner', 'manager');
   changeFixtureMemberRole(seed, 'promoted-membership', 'promoted-user', 'manager', 'owner');
+  insertFixtureAudit(seed, {
+    action: ROLE_CHANGED,
+    entityType: 'membership',
+    entityId: 'failed-transition-membership',
+    metadata: { userId: 'failed-transition-user', changedByUserId: 'manager-user', from: 'owner', to: 'manager' },
+    result: 'failure',
+  });
   addAssignment(seed, 'owner-grant', 'target', 'target-user', 'owner-user');
   addAssignment(seed, 'manager-grant', 'target', 'target-user', 'manager-user');
   addAssignment(seed, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
@@ -386,7 +394,7 @@ function selfTest() {
     assert.equal(byId['unhashed-history-grant'].reasonCodes[0], 'ACTOR_ROLE_HISTORY_HASH_MISSING');
     assert.equal(byId['failed-transition-grant'].authorityClassification, 'OWNER_CONFIRMED', JSON.stringify(byId['failed-transition-grant']));
     assert.equal(byId['failed-transition-grant'].actorRoleAtAssignment, 'owner');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 20);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 21);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
       /readonly|read-only/i,
