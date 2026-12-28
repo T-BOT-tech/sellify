@@ -30,6 +30,7 @@ permissions:
 jobs:
   mobile-browser-persistence:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,3 +40,11 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node phase0/marketplace-requirement-draft-browser-regression.mjs
+      - name: Upload browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketplace-requirement-browser-diagnostics
+          path: marketplace-requirement-before-click.png
+          if-no-files-found: ignore
+          retention-days: 7
