@@ -173,7 +173,7 @@ function analyzeDatabase(db) {
       actorUserId: null,
       actorRoleAtAssignment: null,
       proposalPermissionCandidate: false,
-      proposalPermissionCandidateReason: 'NOT_ASSESSED',
+      proposalPermissionCandidateReason: 'AUTHORITY_OR_AUDIT_NOT_CONFIRMED',
     };
 
     if (!row.organization_id) {
