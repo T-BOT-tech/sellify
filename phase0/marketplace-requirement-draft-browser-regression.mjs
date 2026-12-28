@@ -120,7 +120,7 @@ try {
   // Intercept API paths across origins so this browser test remains hermetic.
   await page.route('**/api/**', route => {
     const requestUrl = new URL(route.request().url());
-    const normalizedPath = requestUrl.pathname.replace(/\\/+$/, '');
+    const normalizedPath = requestUrl.pathname.replace(/\/+$/, '');
     if (normalizedPath.endsWith('/api/discovery')) {
       discoveryRequests.push({
         method: route.request().method(),
@@ -250,7 +250,7 @@ try {
   });
   const discoveryResponsePromise = page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.pathname.replace(/\\/+$/, '').endsWith('/api/discovery');
+    return url.pathname.replace(/\/+$/, '').endsWith('/api/discovery');
   }, { timeout: 10000 });
   await draftCard.getByRole('button', { name: 'Find public suppliers' }).click();
   let discoveryResponse;
