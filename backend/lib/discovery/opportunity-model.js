@@ -29,8 +29,10 @@ function normalizeAction(action = {}) {
 export function buildDiscoveryOpportunity({ intent = {}, candidate = {}, explanation = {}, evidence = [], actions = [] } = {}) {
   if (!explanation?.eligible) return null;
   const source = candidate.source || null;
-  const sourceEntityId = candidate.sourceEntityId || null;
-  const organizationId = candidate.organizationId || candidate.organization?.id || null;
+  const publicSupplier = source === 'supplier-network.public';
+  const discoveryIdentity = candidate.discoveryIdentity || candidate.sourceEntityId || candidate.organizationId || candidate.organization?.id || null;
+  const sourceEntityId = publicSupplier ? null : (candidate.sourceEntityId || null);
+  const organizationId = publicSupplier ? null : (candidate.organizationId || candidate.organization?.id || null);
   const normalizedActions = (Array.isArray(actions) && actions.length ? actions : (Array.isArray(candidate.actions) ? candidate.actions : [])).map(normalizeAction).filter(Boolean);
   const evidenceInput = Array.isArray(evidence) && evidence.length ? evidence : (Array.isArray(candidate.evidence) ? candidate.evidence : []);
   const normalizedEvidence = evidenceInput.map(e => Object.freeze({ ...e }));
@@ -38,7 +40,7 @@ export function buildDiscoveryOpportunity({ intent = {}, candidate = {}, explana
 
   return Object.freeze({
     opportunityVersion: DISCOVERY_OPPORTUNITY_VERSION,
-    opportunityId: stableId([source, sourceEntityId, organizationId, JSON.stringify(intent)]),
+    opportunityId: stableId([source, discoveryIdentity, organizationId, JSON.stringify(intent)]),
     derived: true,
     persistent: false,
     intent: Object.freeze({ ...intent }),
