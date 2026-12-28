@@ -6,7 +6,7 @@ on:
       - scripts/marketplace-seller-admin-reconciliation.mjs
       - .github/workflows/marketplace-seller-admin-reconciliation.yml
   push:
-    branches: [main]
+    branches: ['**']
     paths:
       - scripts/marketplace-seller-admin-reconciliation.mjs
       - .github/workflows/marketplace-seller-admin-reconciliation.yml
