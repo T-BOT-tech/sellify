@@ -65,6 +65,9 @@ const supplier = result.candidates.find(candidate =>
   candidate.profile?.displayName?.startsWith('Public Sesame Supplier ')
 );
 assert.ok(supplier, 'requirement text should be searchable through the existing public supplier provider');
+const publicationEvidence = supplier.evidence.find(item => item.type === 'PUBLIC_SUPPLIER_PROFILE');
+assert.ok(publicationEvidence?.publishedAt, 'buyer requirement matching must preserve the supplier profile publication timestamp');
+assert.equal(publicationEvidence.observedAt, undefined, 'publication time must not be mislabeled as evidence observation time');
 assert.equal(supplier.organizationId, undefined, 'public supplier result must not expose internal organization ID');
 assert.equal(supplier.sourceEntityId, undefined, 'public supplier result must not expose internal source ID');
 assert.equal(supplier.organization?.id, undefined, 'public supplier organization must not expose internal ID');
