@@ -291,6 +291,16 @@ function addMember(db, id, userId, role) {
   insertFixtureAudit(db, { action: CREATED, entityType: 'membership', entityId: id, metadata: { userId, role } });
 }
 
+function changeFixtureMemberRole(db, membershipId, userId, from, to) {
+  db.prepare('UPDATE memberships SET role = ? WHERE id = ?').run(to, membershipId);
+  insertFixtureAudit(db, {
+    action: ROLE_CHANGED,
+    entityType: 'membership',
+    entityId: membershipId,
+    metadata: { userId, changedByUserId: 'owner-user', from, to },
+  });
+}
+
 function addAssignment(db, id, targetMembershipId, targetUserId, actorUserId, actorColumn = null, scopeType = 'ORGANIZATION', scopeId = null) {
   db.prepare('INSERT INTO membership_roles VALUES (?, ?, ?, ?, ?, ?)').run(id, targetMembershipId, ROLE, 'active', scopeType, scopeId);
   insertFixtureAudit(db, {
@@ -328,7 +338,11 @@ function selfTest() {
     assert.equal(byId['unknown-grant'].authorityClassification, 'UNKNOWN');
     assert.equal(byId['conflict-grant'].authorityClassification, 'INCONSISTENT');
     assert.equal(byId['location-grant'].scopeClassification, 'INVALID_SCOPE');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 8);
+    assert.equal(byId['demoted-grant'].authorityClassification, 'NON_OWNER_CONFIRMED');
+    assert.equal(byId['promoted-grant'].authorityClassification, 'OWNER_CONFIRMED');
+    assert.equal(byId['tampered-grant'].authorityClassification, 'INCONSISTENT');
+    assert.equal(byId['tampered-grant'].reasonCodes[0], 'AUDIT_EVENT_HASH_MISMATCH');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 15);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
       /readonly|read-only/i,
@@ -337,7 +351,8 @@ function selfTest() {
     console.log('Seller-admin reconciliation classification fixtures: PASS');
     console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
     console.log('SQLite read-only open and write rejection: PASS');
-    console.log('Append-only audit hash-chain verification: PASS');
+    console.log('Historical owner promotion/demotion reconstruction: PASS');
+    console.log('Append-only audit hash-chain verification and tamper detection: PASS');
   } finally {
     db.close();
     rmSync(directory, { recursive: true, force: true });
