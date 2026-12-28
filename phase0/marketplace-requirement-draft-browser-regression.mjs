@@ -73,19 +73,9 @@ async function enterMarketplace(page) {
     await page.evaluate(() => window.switchTab('marketplace'));
   }
   await page.locator('#tab-marketplace').waitFor({ state: 'visible', timeout: 15000 });
-  // Guest-mode boot may open Settings to prompt for optional workspace setup.
-  // Close that unrelated modal so it cannot block the public Marketplace journey.
   await page.getByRole('button', { name: 'Describe what you need' }).waitFor({ state: 'visible', timeout: 15000 });
-  const openSettings = page.locator('#settingsModal.open');
-  if (await openSettings.count()) {
-    const closeSettings = openSettings.locator('button[aria-label="Close Settings"]');
-    await closeSettings.waitFor({ state: 'visible', timeout: 5000 });
-    // A floating mobile navigation control can overlap the modal in the
-    // emulated viewport. Invoke the actual close button's DOM click handler
-    // rather than letting Playwright's pointer hit-testing click the nav.
-    await closeSettings.evaluate(button => button.click());
-    await openSettings.waitFor({ state: 'detached', timeout: 5000 });
-  }
+  assert.equal(await page.locator('#settingsModal.open').count(), 0,
+    'public browser entry must not open the seller Settings modal');
 }
 
 try {
@@ -107,23 +97,9 @@ try {
       requirementWrites.push(request.method() + ' ' + request.url());
     }
   });
-  await page.addInitScript(() => {
-    window.Telegram = { WebApp: {
-      initData: 'marketplace-local-draft-browser-fixture',
-      initDataUnsafe: { user: { id: 991177, first_name: 'Marketplace', last_name: 'Browser Test' } },
-      themeParams: {}, colorScheme: 'light',
-      ready() {}, expand() {}, setBackgroundColor() {}, setHeaderColor() {},
-    } };
-  });
-  await page.route(baseUrl + '/auth/telegram', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
-      user: { id: 'marketplace-browser-user', displayName: 'Marketplace Browser Test' },
-      memberships: [],
-      challenge: { token: 'local-draft-browser-challenge' },
-    }),
-  }));
+  // Exercise the public browser/web experience, not Telegram's silent-auth
+  // branch. A public Marketplace visitor must be able to browse and prepare
+  // a local Requirement without a Telegram identity or tenant session.
   await page.route(baseUrl + '/api/**', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
