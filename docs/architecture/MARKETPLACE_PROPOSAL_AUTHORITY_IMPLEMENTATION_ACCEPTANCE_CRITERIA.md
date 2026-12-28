@@ -132,7 +132,7 @@ The current authorization resolver evaluates contextual-role scope, then reduces
 - Do not globally change the existing scope behavior of seller-admin's current Marketplace order permissions merely to constrain this new action.
 - Test organization-scoped allow, location-scoped deny, resource-scoped deny, and preservation of existing unrelated permission behavior.
 
-## 8A. Existing seller-admin assignment reconciliation before permission enablement
+### AC-A7 — existing seller-admin assignment reconciliation before permission enablement
 
 The current source permits both owners and managers to assign/reactivate and revoke contextual roles, including seller-admin. The store command also permits an actor to target their own active membership. Therefore changing the command to owner-only prevents future manager delegation, but it does not establish who created already-active seller-admin assignments.
 
