@@ -384,7 +384,7 @@ function selfTest() {
     assert.equal(byId['legacy-unhashed-grant'].auditChainClassification, 'UNKNOWN');
     assert.equal(byId['unhashed-history-grant'].authorityClassification, 'UNKNOWN');
     assert.equal(byId['unhashed-history-grant'].reasonCodes[0], 'ACTOR_ROLE_HISTORY_HASH_MISSING');
-    assert.equal(byId['failed-transition-grant'].authorityClassification, 'OWNER_CONFIRMED');
+    assert.equal(byId['failed-transition-grant'].authorityClassification, 'OWNER_CONFIRMED', JSON.stringify(byId['failed-transition-grant']));
     assert.equal(byId['failed-transition-grant'].actorRoleAtAssignment, 'owner');
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 20);
     assert.throws(
