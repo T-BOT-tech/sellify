@@ -1,10 +1,14 @@
 # Sellify documentation index
 
-**Index snapshot:** 2026-11-21  
+**Index snapshot:** 2026-12-28  
 **Repository:** `T-BOT-tech/sellify`  
 **Rule:** current source and verified runtime evidence outrank historical plans, handoffs, and phase snapshots.
 
 This index separates current operating references from historical evidence. It does not declare every document current merely because it remains in the repository.
+
+## Strategic architecture continuity
+
+- [Sellify Architecture Continuity and Agent Handoff](SELLIFY_ARCHITECTURE_CONTINUITY.md) — **current cross-agent strategic handoff**. Start here for the 2033 direction, accepted architecture principles, completed Tranches 1–22, U-01–U-08 conclusions and next recommended work. It is not implementation certification. Root `AGENTS.md` makes this a mandatory agent entry point.
 
 ## Binding product and architecture decisions
 
@@ -14,7 +18,7 @@ This index separates current operating references from historical evidence. It d
 
 | Document | Purpose | Use |
 |---|---|---|
-| [Implementation Register](SELLIFY_IMPLEMENTATION_REGISTER.md) | Current integration status, branch policy, evidence rules, and retained branch inventory | **Primary operational register.** Refresh against live GitHub before acting. |
+| [Implementation Register](SELLIFY_IMPLEMENTATION_REGISTER.md) | Current integration status, branch policy, evidence rules, and retained branch inventory | **Primary operational register.** Its recorded snapshot is 2026-11-21; refresh against live GitHub before acting. |
 | [Service Capability Composition Map and Gap Register](SELLIFY_SERVICE_CAPABILITY_COMPOSITION_MAP_AND_GAP_REGISTER_2026-11-19.md) | Service capability ownership, composition boundaries, and evidence-quality follow-up | Focused service/capacity audit snapshot; its source baseline predates PR #282 and #291. Re-audit before treating it as a current-main certification. |
 | [SC-03 Resource and Appointment Source Audit](SC03_SERVICE_RESOURCE_AND_APPOINTMENT_FEASIBILITY_SOURCE_AUDIT_2026-11-19.md) | Detailed service resource, availability, booking, authorization, and regression evidence | Historical focused audit, updated for the November 21 authorization-boundary correction; not a whole-repository audit or production certification. |
 | [Payment Authority Map](../PAYMENT_AUTHORITY_MAP.md) | Payment ownership and authority boundaries | Reference for payment-domain changes; verify against current payment source and GAP-1 records. |
@@ -57,7 +61,7 @@ Examples that must not be mistaken for current architecture or current source in
 
 - [Phase 6 Architecture Inventory](../phase0/ARCHITECTURE-INVENTORY.md) — a historical Phase 6 snapshot, not the current architecture map.
 - [Consolidated P1 Manifest](../SELLIFY-CONSOLIDATED-P1-MANIFEST.md) — a September 19 source/evidence snapshot, not the live source of truth.
-- [AI Handoff](../SELLIFY_AI_HANDOFF.md) — contains legacy source-ZIP and project-direction instructions; do not follow those historical instructions over current `main`, the current product constitution, and the implementation register.
+- [AI Handoff](../SELLIFY_AI_HANDOFF.md) — contains legacy source-ZIP and project-direction instructions; do not follow those historical instructions over current `AGENTS.md`, the current product constitution, and the implementation register.
 - Dated phase handoffs and cumulative exit records — preserve as audit trail; check their recorded commit, runtime, and scope before relying on a status claim.
 
 ## Phase evidence navigation
