@@ -4153,3 +4153,43 @@ Do not expand this into an implementation task until the exact desired buyer int
 This appendix is source inspection only. No tests, live browser journey, Android preview or production transaction was executed. The regression file's presence and assertions do not establish that its tests passed during this audit. The finding is source-confirmed at the request/store boundary; real buyer-visible impact and exact stale-listing timing still require a functioning journey or a narrowly targeted regression.
 
 **Status:** documentation-only audit addition. No application code, schema, migration, permission, authentication, test, deployment or production behavior changed.
+
+
+---
+
+## Appendix AA — Refine checkout price-consistency finding after tracing listing refresh
+
+**Audit date:** 2026-12-28  
+**Source baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
+**Related finding:** Appendix Z.
+
+### AA.1 Additional source evidence
+
+| Source | SHA | Confirmed behavior |
+|---|---|---|
+| `app/src/marketplace/listings.js` | `90789d378e0f056cefa804850cedc4c82978d592` | `fetchMarketplaceListings()` fetches `/api/marketplace/search`; on a successful non-empty result it replaces in-memory listing data, rebases compatible cart entries, persists the listing cache and rerenders. On fetch failure it retains cached listings for offline operation. |
+| `app/src/marketplace/checkout.js` | `67020e8a6d0f8af226c800045253f3cbe690cc5a` | Checkout resolves each cart line against the current in-memory `marketplaceListings` array and falls back to the cart's stored listing snapshot. Opening/submitting checkout does not itself await a new listing fetch. |
+| `backend/lib/store-sqlite.js` | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | Order calculation uses the seller Catalog's current price and currency; submitted buyer price/currency do not become authority. |
+
+### AA.2 Corrected interpretation
+
+Appendix Z must not be read as saying that Marketplace never refreshes a cart price. A refresh mechanism exists and can update the listing and cart snapshots when its request succeeds and returns results.
+
+The narrower unresolved condition is the interval after the last successful listing refresh and before the first checkout submission. The checkout modal/submission path uses the current in-memory listing or falls back to a stored cart snapshot; it does not itself guarantee a fresh server read or an atomic expected-price/currency comparison at the order-creation boundary.
+
+Therefore the risk is conditional, not universal:
+- If a recent successful listing refresh updated the cart before buyer review, the displayed snapshot may already reflect the new price.
+- If the refresh did not happen, failed, returned no results, or the seller changed terms after the last refresh, the buyer's snapshot may be stale.
+- The server still protects seller pricing authority, but source inspection does not prove that the buyer explicitly confirms a changed server-side amount before the order is created.
+
+### AA.3 Priority adjustment
+
+Keep this as **one bounded validation item**, not a confirmed production defect and not an implementation mandate.
+
+The decisive test is to change seller Catalog price/currency after the buyer's last successful listing refresh, then submit the checkout. Establish whether the buyer sees and explicitly confirms the new amount before the first order is created. Also verify that a committed idempotent retry returns the original order without re-evaluation.
+
+If the existing UI refresh/review behavior already prevents silent acceptance under the supported journey, close or downgrade the finding. If it does not, specify the smallest server/client contract change that preserves Catalog authority, offline truthfulness and idempotency.
+
+No general price history, Pricing engine, Quote requirement, workflow framework, or new authority is justified by this finding.
+
+**Status:** source-tracing refinement only. No tests, browser journey, Android preview or production transaction was executed. No runtime, schema, migration, permissions, tests, deployment or production behavior changed.
