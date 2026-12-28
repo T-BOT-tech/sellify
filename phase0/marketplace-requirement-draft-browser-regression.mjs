@@ -222,7 +222,7 @@ try {
 
   await form.locator('[name="details"]').fill('Updated grade and moisture specification.');
   await form.locator('[data-requirement-save]').click();
-  await page.getByText('Updated grade and moisture specification.', { exact: true }).waitFor();
+  await page.getByText('Draft saved on this device. It has not been sent to anyone.', { exact: true }).waitFor();
   drafts = await readDrafts(page);
   assert.equal(drafts.length, 1, 'editing must update rather than duplicate the local draft');
   assert.equal(drafts[0].details, 'Updated grade and moisture specification.');
