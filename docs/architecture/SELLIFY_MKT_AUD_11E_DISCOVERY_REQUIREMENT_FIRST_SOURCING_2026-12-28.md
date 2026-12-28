@@ -104,6 +104,31 @@ Return focus to the Marketplace pilot journey itself:
 
 Do not expand durable sourcing, supplier invitations, Proposal submission, buyer identity, Customer mapping, cross-seller federation or advanced orchestration until the above pilot evidence shows which one is the next necessary dependency. This is sequencing, not a reduction of the 2033 vision.
 
+### 1.2 Direct-purchase checkpoint — buyer-confirmed price and currency
+
+**Why this is in scope:** A buyer's displayed commercial terms must remain consistent with the terms accepted at checkout. This is a concrete purchase-journey trust requirement, not a proposal for a new pricing engine.
+
+**Current-main evidence (baseline `56ce6332571670af1a42bc9bf952aa28dac81014`):**
+
+| Evidence | What the source establishes |
+|---|---|
+| `app/src/marketplace/checkout.js` (blob `67020e8a6d0f8af226c800045253f3cbe690cc5a`) | Builds each checkout line with the displayed `price` and `currency`, alongside seller/item references and quantity. |
+| `app/src/marketplace/listings.js` (blob `90789d378e0f056cefa804850cedc4c82978d592`) | Refreshes listings and rebases compatible cart entries to the current listing. It explicitly warns about unit, precision and delivery-rule changes, but no equivalent buyer-review warning is present for price/currency changes. |
+| `backend/server.js` (blob `3a9eb659639604d015e1e9456aa5c04ccaf7dce5`) | Passes the request's item array to `createMarketplaceOrder`; it does not itself enforce a submitted-price/currency precondition. |
+| `backend/lib/store-sqlite.js` (blob `d605e67c52c571b1a574c13c9a633c35fde16dfa`) | Resolves the canonical Catalog row and uses `row.price_minor` and seller Organization currency. The inspected request hash covers buyer identity/name/phone, seller/item/quantity and delivery details; it does not include the buyer's submitted price/currency. The returned order contains canonical totals. |
+| `phase0/marketplace-fractional-cart-ui-regression.mjs` (blob `8f3faba21415d2f47f058bb5f088e0e9b52f98b7`) | Checks that the UI handles `MARKETPLACE_PRICE_CHANGED` and `MARKETPLACE_CURRENCY_CHANGED`, but these assertions are source-shape checks, not proof the server emits those conditions. |
+| `phase0/phase11.4-marketplace-integrity-regression.mjs` (blob `e580ba96e56a602176d828ffd2aead7e1b34e263`) | Covers canonical server-side price calculation, idempotency, multi-currency totals, inventory and Payment Core boundaries. The inspected cases do not exercise a buyer-submitted price/currency snapshot that becomes stale before checkout. |
+
+**Finding:** The server correctly refuses to trust browser-authored prices as commercial truth. However, the current inspected path does not demonstrate that it rejects a stale buyer quote before committing the order. The UI's expected stale-price/currency error handling is not connected to an identified server-side precondition. A buyer may therefore see one cart total while the server creates the order using a newer Catalog price or seller currency, without a demonstrated explicit reconfirmation step.
+
+**Confidence and limits:** This is a source-level contract gap with a concrete test-coverage gap, not a verified production incident. No runtime checkout or mobile browser test was run in this audit. Do not describe the behavior as a confirmed customer loss or exploit.
+
+**Disposition:** PRIORITIZE a narrow contract-validation step before treating direct Marketplace checkout as pilot-verified. Do not replace Pricing, Catalog, checkout, Inventory or Payment. Do not create a new service or schema merely for this issue.
+
+**Bounded validation:** Exercise the actual buyer flow with (a) unchanged price/currency, (b) Catalog price changed after the buyer loads/adds the item, (c) seller currency changed, (d) retry after an ambiguous response, (e) legacy Telegram handoff and any older client payloads. Establish whether the server must reject stale commercial snapshots with a definitive conflict, refresh the authoritative listing, require buyer review/reconfirmation, and then accept a new idempotent intent. Verify rejected stale intents create no order, SALE movement, inventory reservation, payment allocation or settlement. Verify accepted order totals/currency match the terms shown at the final buyer confirmation. Keep legacy compatibility explicit; never infer a missing buyer snapshot is a match.
+
+**Potential smallest solution, only if validation confirms it:** Treat the client-supplied price/currency as an untrusted *comparison snapshot*, never as a price input. Compare it to the server's current Catalog/Organization values, return a stable conflict on mismatch, and let the existing UI refresh and obtain explicit buyer confirmation before creating a new idempotent intent. This is a candidate, not an implementation instruction or authorization.
+
 ## 2. Governing product direction
 
 The governing source is Sellify Part 2 (Stages 9B–9G), which supersedes earlier sequencing where they differ. It establishes that Marketplace search is broader than product search and must support intents such as:
