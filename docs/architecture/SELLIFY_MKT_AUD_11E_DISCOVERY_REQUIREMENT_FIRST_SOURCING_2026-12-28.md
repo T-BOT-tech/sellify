@@ -4245,3 +4245,10 @@ PRs #467 and #468 remain draft and unmerged. No merge to `main`, deployment, pro
 ### AB.7.5 Full CI completion follow-up
 
 The previously pending PR #467 full Sellify CI run `52378033303` has now completed: **PASS — all five jobs succeeded** on exact head `e3d2635600d5354843657b739a4747f6f0fa5499`. This completes the full-CI validation statement in AB.7.2. It does not change the evidence limits in AB.7.4: no production-scale, populated-many-supplier, concurrent-write or physical Android certification is claimed.
+
+
+### AB.7.6 PR #468 exact-head full CI completion
+
+The previously pending PR #468 full Sellify CI run `52378160216` has completed successfully on exact combined head `f540b17ef96987785b9d5d5c0061ed6bf35234ac`: **PASS — all five jobs succeeded**. The exact-head targeted workflows and browser persistence regression listed in AB.7.3 also passed.
+
+This closes the full-CI validation gap for that branch head. The result is CI evidence only: it does not certify a physical Android device, production behavior, real buyer identity/authority, durable server-side Requirement submission, supplier operational availability, or a complete commercial sourcing-to-Quote journey. PR #468 remains draft and unmerged; no deployment or `main` change is implied.
