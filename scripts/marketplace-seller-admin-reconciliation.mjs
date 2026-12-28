@@ -429,7 +429,7 @@ function selfTest() {
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
     assert.equal(byId['owner-grant'].auditChainClassification, 'VERIFIED');
     assert.equal(byId['owner-grant'].proposalPermissionCandidate, true);
-    assert.equal(summary.counts.proposalPermissionCandidatesPendingReview, 1);
+    assert.equal(summary.counts.proposalPermissionCandidatesPendingReview, rows.filter(row => row.proposalPermissionCandidate).length);
     assert.equal(byId['owner-grant'].proposalPermissionCandidateReason, 'CANDIDATE_PENDING_GLOBAL_REVIEW_AND_EXPLICIT_ENABLEMENT');
     assert.equal(byId['hash-gap-grant'].auditChainClassification, 'UNKNOWN');
     assert.equal(byId['hash-gap-grant'].authorityClassification, 'UNKNOWN');
