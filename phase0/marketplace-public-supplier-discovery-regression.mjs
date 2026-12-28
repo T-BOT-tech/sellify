@@ -148,6 +148,9 @@ assert.equal(candidate.source, 'supplier-network.public');
 assert.equal(candidate.sourceAuthority, 'supplier_network');
 assert.equal(candidate.entityType, 'supplier');
 assert.equal(candidate.organization.name, rows[0].profile.displayName);
+assert.ok(candidate.evidence[0]?.publishedAt, 'public supplier evidence must preserve the actual profile publication timestamp');
+assert.equal(candidate.evidence[0]?.observedAt, undefined,
+  'publication time must not be mislabeled as evidence observation time');
 assert.equal(candidate.catalog[0].productId, undefined, 'public supplier catalog must not expose internal product IDs');
 assert.equal(candidate.capacitySignals[0].subjectId, undefined, 'public capacity evidence must not expose internal subject IDs');
 assert.equal(candidate.organization.id, undefined, 'public supplier organization must not expose its internal ID');
