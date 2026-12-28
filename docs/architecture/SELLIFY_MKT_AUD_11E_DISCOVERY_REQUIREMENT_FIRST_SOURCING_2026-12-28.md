@@ -1810,3 +1810,118 @@ For CAPABILITY capacity subjects, `subjectId` refers to the capability row's UUI
 **Evidence sources:** `backend/lib/store-sqlite.js` on `marketplace/public-supplier-discovery`, blob `b44df0aee55cb685c803656fe8f3b2fbb8ff5c12`; `backend/lib/discovery/public-supplier-network-provider.js` on the same branch, blob `f3065413876e0e41e6cd51599a553f0b944c31e3`. Relevant definitions are migrations 1, 6, 30–36; `discoverSupplierNetworkWithVisibility()`; Organization migration creation; Supplier Network upsert paths; and the provider's `normalize()` projection.
 
 This is a source-level trace. It does not establish that the current public HTTP endpoint is deployed or that every public response has been browser-verified.
+
+
+---
+
+## Appendix N — Existing Organization, Catalog and Commerce reference-contract reconciliation (MKT-DISC-03C-2, 2026-12-28)
+
+### N.1 Scope and inspected source revisions
+
+This appendix follows M.8 by checking whether current owner domains already expose a governed public reference that the public Supplier Network projection can reuse. It distinguishes persisted entity keys, API/provider identifiers, display codes, derived Discovery identifiers and provider-specific external references.
+
+Inspected sources:
+
+| Source | Revision | Relevant responsibility |
+|---|---|---|
+| `backend/lib/store-sqlite.js` on current `main` | blob `d605e67c52c571b1a574c13c9a633c35fde16dfa` | Organization migration/creation, Catalog key and save path, Marketplace search projection |
+| `backend/lib/discovery/marketplace-product-provider.js` on current `main` | blob `0e8d29c633eb562ebc6eebd6eb5713b779222ae1` | Catalog-backed Marketplace result normalization and action affordances |
+| `backend/lib/discovery/marketplace-organization-provider.js` on current `main` | blob `c53753f8fdca89a4daefd491036ec03b729d44a0` | Organization discovery projection |
+| `backend/lib/discovery/supplier-network-provider.js` on current `main` | blob `a4f3be03aeb137d83c466a7d1deeecd8d3ac2a39` | Tenant-scoped Supplier Network projection |
+| `backend/lib/discovery/provider-registry.js` on current `main` | blob `6dfe134e4340a33421cb30f3967af23babb01b36` | Provider registration and metadata |
+| `backend/lib/discovery/unified-discovery.js` on current `main` | blob `436401c246aa2dae9b000bc9df49126b5585049d` | Provider federation, candidate normalization, matching/ranking |
+| `backend/lib/discovery/public-supplier-network-provider.js` on `marketplace/public-supplier-discovery` | blob `f3065413876e0e41e6cd51599a553f0b944c31e3` | Proposed public supplier result and capacity projection |
+| `backend/lib/store-sqlite.js` on `marketplace/public-supplier-discovery` | blob `b44df0aee55cb685c803656fe8f3b2fbb8ff5c12` | Proposed public supplier read path and per-record visibility filters |
+
+The targeted code search did not find a general `publicId`, `public_id`, `publicReference` or `entityReference` contract. This is a bounded search result, not proof that no specialized public identifiers exist anywhere in the repository or external integrations.
+
+### N.2 Reference taxonomy — what the inspected code actually has
+
+| Domain/object | Existing identifier or reference | What it means | Public-reference disposition |
+|---|---|---|---|
+| Organization | `organizations.id`; created with `crypto.randomUUID()` for migrated tenants; canonical FK used by tenants and Supplier Network | Internal Organization authority/storage key | UUID format does not itself make it a governed public identifier. No separate public Organization reference was found in the inspected path. |
+| Catalog Product/Service | Composite Catalog key `(chat_id, product_id)`; `saveCatalog()` persists caller-supplied `product.id` as `product_id` | Tenant-scoped canonical Catalog identity | Not globally unique by itself; caller-controlled format/predictability. Do not expose as a global public product ID. |
+| Marketplace discovery item | `listing_id = ${chat_id}_${product_id}` in `searchMarketplaceListings()` | Derived composite identifier over tenant and Catalog key; no separate persisted Listing row is established by this path | Not a public Listing identity. It embeds the tenant key and Catalog key. |
+| Marketplace provider product | `sourceEntityId = row.listing_id`; `productReference = { sellerId: row.seller_id, productId: row.item_id }` | Provider-specific source locator | Exposes the same derived tenant/Catalog identifiers in multiple shapes; not a governed cross-channel reference. |
+| Marketplace organization | `sourceEntityId = row.id`, `organizationId = row.id`, `organization.id = row.id` | Organization primary key repeated in provider result | Repetition does not create a separate reference contract. |
+| Supplier Network profile | `organization_id` is both profile primary key and FK to Organization | One Supplier Network profile per canonical Organization | Reuses Organization identity; no independent public profile ID. |
+| Supplier Network child records | UUID primary keys for Catalog listing, capability, service area, capacity, commercial terms and qualification records | Owner-domain storage/CRUD identifiers | Existing CRUD IDs are not automatically safe or governed public references. Public projection should not expose them raw. |
+| Supplier capability | Supplier-defined normalized `code`, unique within its Organization | Business-facing capability code | Useful display/semantic key only with its Organization context; not globally unique and not a substitute for row identity. |
+| Capacity subject | `subjectType` + `subjectId`; PRODUCT points to seller Catalog `product_id`, CAPABILITY points to capability-row UUID | Polymorphic foreign reference | Type alone is insufficient for a public reference. It must be authority-qualified and resolved by its owner; raw `subjectId` must not be emitted publicly. |
+| External payment reference | `external_reference` scoped by Organization and provider in Payment uniqueness rules | Provider transaction/deduplication reference | Domain- and provider-specific; not a generic public entity reference. |
+| Discovery provider ID | e.g. `commerce.marketplace`, `commerce.organization`, `supplier-network.public` | Provider registration key/version | Identifies the provider, not an entity or source record. |
+| Discovery candidate source locator | `sourceAuthority` + `sourceEntityId` | Informal provider result provenance/locator | Currently weakly typed; each provider chooses its own identifier semantics. |
+| Derived Opportunity | Constructed from ranked candidates by the Opportunity model | Non-persistent derived match | Not a durable entity identity or transaction reference. |
+
+### N.3 Important source-level implications
+
+**Catalog and Marketplace.** The current Catalog table uses `(chat_id, product_id)` as its primary key. `saveCatalog()` accepts records with a supplied `id`; the Catalog store does not generate a globally unique Product ID. The Marketplace search projection synthesizes `listing_id` by concatenating `chat_id` and `product_id`, and returns `seller_id` and `item_id` separately. The product provider forwards these as `sourceEntityId`, `sellerId` and `productId`. This is a usable internal lookup tuple for the current implementation, not a safe public reference contract. It also reinforces the earlier conclusion that the current `marketplace_listed` flag-backed projection is not evidence of a Marketplace-owned persisted Listing lifecycle.
+
+**Organization.** Organization is the canonical identity owner. Its UUID-backed primary key is referenced by tenant and Supplier Network records. The Marketplace organization provider currently places that internal key in `sourceEntityId`, `organizationId` and `organization.id`. No inspected contract establishes that this UUID is intended to be a public identifier, can be disclosed to anonymous clients, or has a public lifecycle/rotation policy.
+
+**Supplier Network.** The public discovery store path explicitly selects only active, discoverable supplier participants with PUBLISHED profiles whose profile visibility is PUBLIC. It then independently filters Catalog listing, capability, service area, capacity, commercial term, qualification and trust records by their own visibility. This is an important disclosure control. It does not, however, turn the selected row IDs into public references. The public provider omits most child row IDs but emits Organization IDs and capacity `subjectId`. The latter is polymorphic and may identify either a Catalog product key or a capability-row UUID.
+
+**Evidence timestamp correction.** The public supplier store query selects `p.published_at`, but constructs the returned `profile` object without a `publishedAt` property. The public provider's evidence method then reads `row.profile?.publishedAt`. On this inspected path that value is therefore absent, so the profile evidence `observedAt` resolves to null. Even if it were passed through, publication time would remain distinct from observation time for capacity, qualifications or other child evidence.
+
+**Discovery envelope.** The registry validates provider functions and provider metadata but does not validate candidate identifier semantics. Unified Discovery combines provider-normalized candidate fields with `evidence` and `actions`, then matches/ranks them. It does not add a canonical authority-qualified entity reference, source revision or public-reference validation layer. Existing `sourceAuthority` + `sourceEntityId` is therefore provenance convention, not a complete interoperable reference contract.
+
+### N.4 Decision — no universal ID platform and no premature public-ID migration
+
+The evidence does **not** justify adding a universal identifier service, a new Marketplace identity authority, or a migration that replaces every existing domain key.
+
+Adopt the following bounded rules:
+
+1. **Keep canonical owner keys internal by default.** Organization, Catalog, Supplier Network and Commerce retain their current canonical keys and authority. A UUID, composite key or business code is not automatically public.
+2. **Do not reuse the current Marketplace `listing_id` as a public Listing reference.** It is a derived `chat_id + product_id` composite, not a persisted Listing identity.
+3. **Do not expose raw `organizationId`, `sellerId`, `productId`, capability row IDs or capacity `subjectId` from the public supplier projection.** Return public display data and a safe reference only where the consumer needs one.
+4. **Do not mint durable references for every search result pre-emptively.** A result that is only displayed can remain a transient projection with provider/source provenance and no resolvable public entity reference.
+5. **When a journey needs a durable cross-channel or partner reference, the owning authority defines it.** Prefer an existing owner-governed public reference if one is found. Otherwise create a narrow authority-owned opaque mapping for that entity kind, with explicit stability, collision resistance, rotation/revocation, tenant isolation, lookup authorization and lifecycle semantics.
+6. **Resolve actions through the owner domain.** A reference is a locator, not authority. Every view, invitation, Proposal, Quote, checkout or other command must re-resolve the current entity and re-check visibility, participant authority, state and action preconditions server-side.
+7. **Keep external references namespaced.** External partner identifiers must retain issuer/authority, tenant or represented-party scope, identifier type and source revision; never assume they are interchangeable with Sellify IDs.
+8. **Keep evidence references separate from entity references.** An Organization/Product reference identifies the subject; an evidence reference identifies a particular assertion/snapshot. Do not use a subject key as evidence identity.
+9. **Do not expose a raw capacity-signal row ID simply to make evidence traceable.** Until a durable evidence detail/verification journey requires stable resolution, expose a safe field-level provenance projection and explicit UNKNOWN values. If such a journey is required, Supplier Network should own the opaque evidence reference and its resolver.
+10. **Do not treat provider result IDs, provider IDs, display names, vendor codes, capability codes or derived Opportunity IDs as interchangeable.**
+
+### N.5 Minimal interoperable Discovery reference shape
+
+For future typed Discovery contracts, use a small semantic envelope rather than a universal ID registry:
+
+- `authority`: canonical owner domain, e.g. `organizations`, `catalog`, `supplier_network`, `commerce`, or a named external issuer.
+- `entityKind`: owner-defined kind, e.g. Organization, Catalog Product, Offering Version, Supplier Capability, Capacity Evidence.
+- `reference`: optional opaque owner-issued reference; absent when the result is display-only and no durable action needs it.
+- `revision`: owner source revision/version when the source exposes one; otherwise UNKNOWN, not inferred from `updatedAt` or publication time.
+- `provider` and `providerVersion`: adapter identity/version, separate from the owner authority and contract version.
+- `visibility`: disclosure classification and audience basis, not proof of authorization or verification.
+- `evidence[]`: independently authority-qualified assertion records with their own provenance and temporal semantics.
+- `affordances[]`: semantic action kinds, owner authority, eligible channels and preconditions; execution always revalidates with the owner.
+
+This is a proposed contract shape for later schema work, not an approved runtime API. It is compatible with the MKT-DISC-02 envelope proposal while clarifying that `source.entityReference` is optional and owner-issued rather than a forced universal identifier.
+
+### N.6 Regression and validation implications
+
+Add these cases to the existing MKT-DISC-02/03 regression plan; reuse Phase 19 matching and Phase 21 evidence fixtures rather than creating another identity or evidence engine:
+
+- Marketplace Product reference never contains `chat_id` or a raw caller-supplied `product_id`.
+- Marketplace listing discovery ID is not advertised as a durable/public Listing ID.
+- Organization primary key is absent from anonymous public output unless/until an owner-governed public reference is explicitly approved.
+- Supplier Network capability code is organization-qualified; capability row UUID is not public.
+- Capacity `subjectType`/subject resolution is authority-qualified; raw `subjectId` is absent from public output.
+- Evidence reference cannot be confused with subject reference; no evidence ID is fabricated when no resolvable owner reference exists.
+- Public profile, child-record visibility, source status and lifecycle revocation are enforced on every public read/projection.
+- `publishedAt` is never mapped to evidence `observedAt`; missing evidence observation/validity remains UNKNOWN.
+- Discovery provider version, owner revision and contract version are distinct and tested independently.
+- Any action submitted with an opaque reference re-resolves through the owner and rejects stale, revoked, hidden, cross-tenant or unauthorized targets.
+- External partner references cannot be resolved outside their issuer/represented-party scope.
+
+No source code, schema, migration, permissions, tests, runtime behavior, deployment or production changes are part of this appendix. No tests or browser journeys were executed.
+
+### N.7 Updated next-step order
+
+1. **MKT-DISC-03C-3:** finish public child-record visibility, unpublish/revocation and cache invalidation review; this is the next blocker because safe IDs do not compensate for a stale disclosure decision.
+2. **MKT-DISC-02B:** settle the typed Discovery contract and compatibility strategy, preserving current #468 response compatibility until an explicit adapter/version transition is defined.
+3. **MKT-DISC-02C:** map semantic affordances to owner-domain commands and correct the existing provider action mismatches; never execute raw provider-supplied paths as authority.
+4. **MKT-DISC-03C-4:** add provider → matcher → anonymous HTTP identifier/provenance/visibility regressions.
+5. **MKT-DISC-03C-5 / MKT-DISC-10:** verify the Requirement lookup and complete mobile browser journey, including withdrawal and stale-response cases.
+6. **Only after a concrete consumer requires durable public references:** create a narrowly scoped reference contract at the owning authority. Do not start with a cross-platform identifier service.
+
+**Disposition:** Reuse canonical Organization, Catalog, Supplier Network and Commerce authorities. Keep current internal keys and existing read paths. Adapt the Discovery envelope and public projections to distinguish owner references, provider locators, external identifiers and evidence provenance. Do not add a universal identity/reference subsystem.
