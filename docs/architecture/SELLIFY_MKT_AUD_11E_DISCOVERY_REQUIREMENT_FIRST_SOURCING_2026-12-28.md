@@ -4160,3 +4160,20 @@ On PR #467 head `247106b6c364f1c03e588f8df9a29e6678a994bf`:
 The fixture deliberately gives the 502 suppliers empty child collections. It isolates the per-participant query overhead but does not represent populated supplier records, production data volume, concurrent requests, cold-start effects or a production database. The timing is a CI-runner baseline, not an SLO or a capacity claim. The result confirms that the >500 pagination correction does not reduce candidate hydration work.
 
 Next performance work should compare the baseline with a measured batched-read design while preserving public visibility, evidence provenance, ranking, filter semantics, deterministic ordering and the existing Discovery Fabric consumer contract. Concurrent-write consistency remains untested.
+
+### AB.6 Public-only child-read batching and measured improvement
+
+The public-only discovery path was changed on PR #467 to batch its seven child collections (catalog, capabilities, service areas, capacity, commercial terms, qualifications and trust evidence) by participant page of up to 500 organizations. The tenant-scoped discovery path remains unchanged because it has relationship-dependent visibility semantics. The batch SQL explicitly selects only PUBLIC child rows; the existing in-memory visibility checks and result shaping remain in place.
+
+A regression guard now requires the 502-supplier fixture to use no more than 20 prepared SQL statements per measured discovery pass.
+
+On exact PR #467 head `ddf9732e2845b2c27b842748ba25502d8c118da2`:
+
+- Public Supplier Network discovery workflow `52376166159`: **PASS**.
+- Supplier Network performance visibility workflow `52376166220`: **PASS**.
+- Supplier Network discovery HTTP authorization, trust qualification visibility, capacity evidence lifecycle, activation authorization, public seller discovery and cart currency workflows: **PASS**.
+- Measured fixture: 502 eligible public suppliers; **16 prepared SQL statements per pass** (three consecutive measured passes).
+- Measured durations: 3.86 ms, 3.56 ms and 3.63 ms; median **3.63 ms**.
+- Compared with AB.5's earlier 3,516 statements/pass and 95.30 ms median, this fixture observed approximately **99.5% fewer prepared statements** and approximately **96.2% lower median duration**. This is a same-regression CI comparison, not a production performance guarantee.
+
+The test fixture still has empty child collections for the 502 scale suppliers. Existing populated public catalog/capability/capacity fixtures continue to exercise response shaping and visibility, but this benchmark does not yet quantify large populated child collections, memory usage, concurrent requests or concurrent-write consistency. The measured result validates query batching and a substantial reduction in statement preparation for this fixture; it is not production-scale certification. Full Sellify CI run `52376166136` was still in progress when this appendix update was prepared.
