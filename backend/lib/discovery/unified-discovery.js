@@ -65,10 +65,10 @@ export async function discoverUnified({ intent = {}, providerIds = DEFAULT_DISCO
     candidateCount: candidates.length,
     eligibleCount: ranked.length,
     returnedCount: limitedRanked.length,
-    candidates: Object.freeze(limitedRanked.map(item => Object.freeze({
-      ...item.candidate,
-      match: item.explanation,
-    }))),
+    candidates: Object.freeze(limitedRanked.map(item => {
+      const { discoveryIdentity, ...publicCandidate } = item.candidate;
+      return Object.freeze({ ...publicCandidate, match: item.explanation });
+    })),
     opportunities: Object.freeze(limitedOpportunities),
     excludedCandidateCount: candidates.length - ranked.length,
     actionExecution: false,

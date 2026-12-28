@@ -43,6 +43,37 @@ function setMarketplaceListings(next) { marketplaceListings = next; }
 let marketSearchQuery = '';
 let marketActiveCategory = 'ALL';
 let marketplaceSellerCandidates = [];
+let marketplacePublicSupplierCandidates = [];
+
+function renderMarketplacePublicSuppliers() {
+  if (!marketplacePublicSupplierCandidates.length) return '';
+  return `
+    <section class="market-public-suppliers" aria-label="Public Supplier Network profiles">
+      <div class="market-public-suppliers-heading">
+        <h3>Public supplier network</h3>
+        <small>Supplier profiles explicitly published for public discovery</small>
+      </div>
+      <div class="market-public-suppliers-list">
+        ${marketplacePublicSupplierCandidates.map(candidate => {
+          const profile = candidate.profile || {};
+          const name = profile.displayName || candidate.organization?.name || 'Public supplier';
+          const categories = Array.isArray(profile.businessCategories) ? profile.businessCategories.slice(0, 3) : [];
+          const products = Array.isArray(candidate.catalog) ? candidate.catalog.map(item => item.productName).filter(Boolean).slice(0, 3) : [];
+          const capabilities = Array.isArray(candidate.capabilities) ? candidate.capabilities.map(item => item.name).filter(Boolean).slice(0, 3) : [];
+          const offerings = [...new Set([...products, ...capabilities])];
+          return `
+            <article class="market-public-supplier-card">
+              <strong>${escapeHtml(name)}</strong>
+              ${profile.description ? `<p>${escapeHtml(profile.description)}</p>` : ''}
+              ${categories.length ? `<small>${escapeHtml(categories.join(' · '))}</small>` : ''}
+              ${offerings.length ? `<span>Products / capabilities: ${escapeHtml(offerings.join(' · '))}</span>` : ''}
+              ${profile.serviceSummary ? `<small>${escapeHtml(profile.serviceSummary)}</small>` : ''}
+              <small class="market-public-supplier-disclaimer">Public supplier profile. Not a quote, stock confirmation or supply commitment.</small>
+            </article>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
 let marketplaceSellerDiscoveryTimer = null;
 let marketplaceSellerDiscoveryRequest = 0;
 
@@ -75,7 +106,7 @@ export async function fetchMarketplaceSellerDiscovery(search = marketSearchQuery
   const requestId = ++marketplaceSellerDiscoveryRequest;
   const syncBase = config.syncUrl || window.location.origin;
   const params = new URLSearchParams({
-    providers: 'commerce.marketplace,commerce.organization',
+    providers: 'commerce.marketplace,commerce.organization,supplier-network.public',
     limit: '50',
   });
   if (String(search || '').trim()) params.set('search', String(search).trim());
@@ -84,14 +115,19 @@ export async function fetchMarketplaceSellerDiscovery(search = marketSearchQuery
     if (!response.ok) throw new Error(`Discovery request failed: ${response.status}`);
     const data = await response.json();
     if (requestId !== marketplaceSellerDiscoveryRequest) return;
-    marketplaceSellerCandidates = (Array.isArray(data.candidates) ? data.candidates : [])
+    const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+    marketplaceSellerCandidates = candidates
       .filter(candidate => candidate?.entityType === 'seller_organization')
+      .slice(0, 12);
+    marketplacePublicSupplierCandidates = candidates
+      .filter(candidate => candidate?.entityType === 'supplier' && candidate?.source === 'supplier-network.public')
       .slice(0, 12);
     renderMarketplace();
   } catch (error) {
     if (requestId !== marketplaceSellerDiscoveryRequest) return;
     console.warn('[Marketplace] Public seller discovery unavailable:', error);
     marketplaceSellerCandidates = [];
+    marketplacePublicSupplierCandidates = [];
     renderMarketplace();
   }
 }
@@ -207,7 +243,7 @@ export function renderMarketplace() {
       <div class="empty">
         <svg class="icon"><use href="#i-search"/></svg> No items found matching "${escapeHtml(marketSearchQuery || marketActiveCategory)}"<br>
         <small style="opacity:0.7;">Try another search or describe what you need below.</small>
-      </div>` + renderMarketplaceSellerDiscovery() + renderMarketplaceRequirementRecovery(marketSearchQuery, true);
+      </div>` + renderMarketplaceSellerDiscovery() + renderMarketplacePublicSuppliers() + renderMarketplaceRequirementRecovery(marketSearchQuery, true);
     bindMarketplaceRequirementRecovery(container, renderMarketplace);
     return;
   }
@@ -278,7 +314,7 @@ export function renderMarketplace() {
               : (deliveryRuleChanged ? '<small class="market-quantity-warning">Delivery quantity rules changed. Review the cart selection.</small>' : '')))}
       </div>
     `;
-  }).join('') + renderMarketplaceSellerDiscovery() + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
+  }).join('') + renderMarketplaceSellerDiscovery() + renderMarketplacePublicSuppliers() + renderMarketplaceRequirementRecovery(marketSearchQuery, false);
 
   bindMarketplaceRequirementRecovery(container, renderMarketplace);
   updateMultiCartBar();

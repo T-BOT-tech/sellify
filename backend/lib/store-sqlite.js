@@ -5329,10 +5329,10 @@ function marketplaceIntegrationVisible(buyerOrg, supplierOrg, visibility){return
 function marketplacePresenceForOrganization(organizationId){const rows=db.prepare(`SELECT cp.chat_id AS sellerId,cp.product_id,cp.price_minor,cp.stock,cp.currency,cp.updated_at FROM catalog_products cp JOIN tenants t ON t.chat_id=cp.chat_id WHERE t.organization_id=? AND cp.marketplace_listed=1 ORDER BY cp.updated_at DESC,cp.product_id ASC`).all(String(organizationId));return {present:rows.length>0,listingCount:rows.length,listings:rows.slice(0,50).map(r=>({sellerId:r.sellerId,productId:r.product_id,priceMinor:r.price_minor,stock:r.stock==null?null:Number(r.stock),currency:r.currency,updatedAt:r.updated_at}))};}
 export async function getSupplierNetworkMarketplaceIntegration(chatId,supplierOrganizationId='',actor=null){ensureDatabase();const viewerOrg=await tenantOrganizationId(chatId);assertProcurementActor(viewerOrg,actor);const target=String(supplierOrganizationId||viewerOrg).trim();const org=db.prepare('SELECT id,name,country,currency,timezone FROM organizations WHERE id=?').get(target);if(!org)throw Object.assign(new Error('Organization not found'),{statusCode:404,code:'ORGANIZATION_NOT_FOUND'});const participation=supplierParticipantRow(target);if(target!==String(viewerOrg)&&(!participation||participation.status!=='ACTIVE'||!participation.discoverable))throw Object.assign(new Error('Supplier organization is not available for network integration'),{statusCode:404,code:'SUPPLIER_NOT_AVAILABLE'});const profile=db.prepare('SELECT * FROM supplier_network_profiles WHERE organization_id=?').get(target);if(!profile||profile.status!=='PUBLISHED'||!marketplaceIntegrationVisible(viewerOrg,target,profile.visibility))throw Object.assign(new Error('Supplier network profile is not available'),{statusCode:404,code:'SUPPLIER_PROFILE_NOT_AVAILABLE'});const marketplace=marketplacePresenceForOrganization(target);const catalog=db.prepare(`SELECT l.*,p.marketplace_listed,p.price_minor AS marketplace_price_minor,p.stock AS marketplace_stock,p.currency AS marketplace_currency,p.updated_at AS marketplace_updated_at FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT chat_id FROM tenants WHERE organization_id=l.organization_id ORDER BY chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE' ORDER BY l.updated_at DESC,l.id ASC`).all(target).filter(r=>marketplaceIntegrationVisible(viewerOrg,target,r.visibility));const marketplaceByProduct=new Map(marketplace.listings.map(x=>[String(x.productId),x]));const linkedCatalog=catalog.slice(0,100).map(r=>({id:r.id,productId:r.product_id,supplierSku:r.supplier_sku,unit:r.unit,indicativePriceMinor:r.indicative_price_minor,currency:r.currency,leadTimeDays:r.lead_time_days,availabilityStatus:r.availability_status,marketplace:marketplaceByProduct.has(String(r.product_id))?{listed:true,...marketplaceByProduct.get(String(r.product_id))}:{listed:false}}));const result={organization:{id:org.id,name:org.name,country:org.country,currency:org.currency,timezone:org.timezone},identity:{canonicalOrganizationId:org.id,marketplaceSellerIdentity:'organization',procurementSupplierIdentity:'organization',sameCanonicalIdentity:true},roles:{procurementSupplier:!!participation,procurementSupplierActive:participation?.status==='ACTIVE',supplierNetworkPublished:true,marketplacePresence:marketplace.present},marketplace:{listingCount:marketplace.listingCount,listings:marketplace.listings},supplierNetwork:{catalogCount:catalog.length,catalogListings:linkedCatalog},authority:{marketplaceListings:'commerce',supplierParticipation:'procurement',supplierNetworkData:'supplier_network'},mutation:{marketplace:false,supplierNetwork:false,procurement:false,inventory:false,payment:false}};audit(String(chatId),'supplier.network.marketplace_integration.viewed','supplier_network_marketplace_integration',target,{targetOrganizationId:target,marketplaceListingCount:marketplace.listingCount,catalogCount:catalog.length},{organizationId:viewerOrg,actorId:actor?.userId||null});return result;}
 
-export async function discoverSupplierNetwork(chatId, input={}, actor=null){
+async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=null, { publicOnly = false } = {}){
   ensureDatabase();
-  const buyerOrg=await tenantOrganizationId(chatId);
-  assertProcurementActor(buyerOrg,actor);
+  const buyerOrg = publicOnly ? null : await tenantOrganizationId(chatId);
+  if (!publicOnly) assertProcurementActor(buyerOrg,actor);
   const q=String(input.search||input.q||'').trim().toLowerCase();
   const productId=String(input.productId||input.product_id||'').trim();
   const capabilityCode=String(input.capabilityCode||input.capability_code||'').trim().toUpperCase();
@@ -5345,28 +5345,110 @@ export async function discoverSupplierNetwork(chatId, input={}, actor=null){
   const wholesale=input.wholesale===true||String(input.wholesale||'').toLowerCase()==='true';
   const bulk=input.bulkOrder===true||String(input.bulkOrder||'').toLowerCase()==='true';
   const qualificationType=String(input.qualificationType||input.qualification_type||'').trim();
+  const unit=String(input.unit||'').trim().toLowerCase();
+  const availabilityFrom=String(input.availabilityFrom??input.availability_from??'').trim();
+  const availabilityTo=String(input.availabilityTo??input.availability_to??'').trim();
+  const availabilityFromMs=availabilityFrom ? Date.parse(availabilityFrom) : null;
+  const availabilityToMs=availabilityTo ? Date.parse(availabilityTo) : null;
+  if((availabilityFrom && !Number.isFinite(availabilityFromMs)) || (availabilityTo && !Number.isFinite(availabilityToMs)) || (availabilityFromMs!=null && availabilityToMs!=null && availabilityFromMs>availabilityToMs)){
+    throw Object.assign(new Error('availabilityFrom and availabilityTo must define a valid ordered date range'),{statusCode:400,code:'INVALID_DISCOVERY_AVAILABILITY_WINDOW'});
+  }
   const n=Math.min(100,Math.max(1,Number(input.limit)||25));
-  const participants=db.prepare(`SELECT sp.organization_id,sp.discoverable,o.name AS organization_name,o.country,o.currency,o.timezone,p.display_name,p.description,p.business_categories_json,p.service_summary,p.visibility AS profile_visibility,p.status AS profile_status,p.published_at FROM procurement_supplier_participants sp JOIN organizations o ON o.id=sp.organization_id JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id WHERE sp.status='ACTIVE' AND sp.discoverable=1 AND p.status='PUBLISHED' AND sp.organization_id<>? ORDER BY o.name COLLATE NOCASE ASC,sp.organization_id ASC LIMIT 500`).all(String(buyerOrg));
+  // Keyset-page the eligible participant set. A fixed first-page LIMIT would
+  // silently hide relevant suppliers whose names sort after participant 500.
+  // Keep the stable (organization name, organization ID) ordering so equal
+  // names are neither skipped nor duplicated between pages.
+  const participantSelect = `SELECT sp.organization_id,sp.discoverable,o.name AS organization_name,o.country,o.currency,o.timezone,p.display_name,p.description,p.business_categories_json,p.service_summary,p.visibility AS profile_visibility,p.status AS profile_status,p.published_at FROM procurement_supplier_participants sp JOIN organizations o ON o.id=sp.organization_id JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id WHERE sp.status='ACTIVE' AND sp.discoverable=1 AND p.status='PUBLISHED' AND p.visibility='PUBLIC'`;
+  const participantParams = [];
+  const participantBase = publicOnly
+    ? participantSelect
+    : participantSelect.replace("p.visibility='PUBLIC'", "sp.organization_id<>? AND p.visibility IN ('PUBLIC','NETWORK','RELATIONSHIP')");
+  if (!publicOnly) participantParams.push(String(buyerOrg));
+  const participants = [];
+  let cursor = null;
+  while (true) {
+    const pageSql = participantBase + (cursor
+      ? " AND (o.name COLLATE NOCASE > ? OR (o.name COLLATE NOCASE = ? AND sp.organization_id > ?))"
+      : "") + " ORDER BY o.name COLLATE NOCASE ASC,sp.organization_id ASC LIMIT 500";
+    const pageParams = cursor
+      ? [...participantParams, cursor.name, cursor.name, cursor.id]
+      : participantParams;
+    const page = db.prepare(pageSql).all(...pageParams);
+    participants.push(...page);
+    if (page.length < 500) break;
+    const last = page[page.length - 1];
+    cursor = { name: String(last.organization_name || ''), id: String(last.organization_id) };
+  }
+  // Public discovery is read-only and has one visibility class. Batch its
+  // child collections by participant page instead of issuing seven queries
+  // per supplier. Keep the tenant-scoped path unchanged because its
+  // relationship-dependent visibility rules differ.
+  const publicChildRows = new Map();
+  if (publicOnly) {
+    const childCollections = [
+      ['catalog', 'SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id IN (__IDS__) AND l.status=\'ACTIVE\' AND l.visibility=\'PUBLIC\'', 'organization_id'],
+      ['capabilities', 'SELECT * FROM supplier_network_capabilities WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['areas', 'SELECT * FROM supplier_network_service_areas WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['capacities', 'SELECT * FROM supplier_network_capacity_signals WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['commercial', 'SELECT * FROM supplier_network_commercial_terms WHERE organization_id IN (__IDS__) AND status=\'ACTIVE\' AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['qualifications', 'SELECT * FROM supplier_network_qualifications WHERE organization_id IN (__IDS__) AND status IN (\'VERIFIED\',\'DOCUMENTED\') AND visibility=\'PUBLIC\'', 'organization_id'],
+      ['trust', 'SELECT evidence_type,claim,evidence_state,visibility,observed_at,supplier_organization_id FROM supplier_network_trust_evidence WHERE supplier_organization_id IN (__IDS__) AND visibility=\'PUBLIC\' ORDER BY observed_at DESC,id ASC', 'supplier_organization_id'],
+    ];
+    for (let offset = 0; offset < participants.length; offset += 500) {
+      const page = participants.slice(offset, offset + 500);
+      const ids = page.map(item => String(item.organization_id));
+      for (const id of ids) {
+        publicChildRows.set(id, {
+          catalog: [], capabilities: [], areas: [], capacities: [],
+          commercial: [], qualifications: [], trust: [],
+        });
+      }
+      const placeholders = ids.map(() => '?').join(',');
+      for (const [collection, sql, ownerColumn] of childCollections) {
+        const rows = db.prepare(sql.replace('__IDS__', placeholders)).all(...ids);
+        for (const row of rows) {
+          const ownerId = String(row[ownerColumn]);
+          const grouped = publicChildRows.get(ownerId);
+          if (grouped) grouped[collection].push(row);
+        }
+      }
+    }
+  }
+  const emptyChildRows = {
+    catalog: [], capabilities: [], areas: [], capacities: [],
+    commercial: [], qualifications: [], trust: [],
+  };
   const results=[];
   for(const supplier of participants){
     const sid=String(supplier.organization_id);
-    const relationship=Boolean(db.prepare("SELECT 1 FROM procurement_supplier_relationships WHERE buyer_organization_id=? AND supplier_organization_id=? AND status='ACTIVE'").get(String(buyerOrg),sid));
-    const visible=v=>supplierNetworkDiscoveryVisible(buyerOrg,sid,v);
+    const relationship = !publicOnly && Boolean(db.prepare("SELECT 1 FROM procurement_supplier_relationships WHERE buyer_organization_id=? AND supplier_organization_id=? AND status='ACTIVE'").get(String(buyerOrg),sid));
+    const visible = v => publicOnly ? v === 'PUBLIC' : supplierNetworkDiscoveryVisible(buyerOrg,sid,v);
     if(!visible(supplier.profile_visibility)) continue;
-    const profile={displayName:supplier.display_name,description:supplier.description||'',businessCategories:parseJSON(supplier.business_categories_json,[]),serviceSummary:supplier.service_summary||'',visibility:supplier.profile_visibility};
-    const searchBlob=[supplier.organization_name,profile.displayName,profile.description,profile.serviceSummary,...profile.businessCategories].join(' ').toLowerCase();
-    if(q && !searchBlob.includes(q)) continue;
-    const catalog=db.prepare(`SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const capabilities=db.prepare(`SELECT * FROM supplier_network_capabilities WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const areas=db.prepare(`SELECT * FROM supplier_network_service_areas WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const capacities=db.prepare(`SELECT * FROM supplier_network_capacity_signals WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const commercial=db.prepare(`SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
-    const qualifications=db.prepare(`SELECT * FROM supplier_network_qualifications WHERE organization_id=? AND status IN ('VERIFIED','DOCUMENTED')`).all(sid).filter(r=>visible(r.visibility)).filter(r=>!r.valid_until || new Date(r.valid_until).getTime()>=Date.now());
-    const trust=db.prepare(`SELECT evidence_type,claim,evidence_state,visibility,observed_at FROM supplier_network_trust_evidence WHERE supplier_organization_id=? ORDER BY observed_at DESC,id ASC`).all(sid).filter(r=>visible(r.visibility));
+    const profile={displayName:supplier.display_name,description:supplier.description||'',businessCategories:parseJSON(supplier.business_categories_json,[]),serviceSummary:supplier.service_summary||'',visibility:supplier.profile_visibility,publishedAt:supplier.published_at||null};
+    const childRows = publicOnly ? (publicChildRows.get(sid) || emptyChildRows) : null;
+    const catalog=(publicOnly ? childRows.catalog : db.prepare(`SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const capabilities=(publicOnly ? childRows.capabilities : db.prepare(`SELECT * FROM supplier_network_capabilities WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const areas=(publicOnly ? childRows.areas : db.prepare(`SELECT * FROM supplier_network_service_areas WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const capacities=(publicOnly ? childRows.capacities : db.prepare(`SELECT * FROM supplier_network_capacity_signals WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const commercial=(publicOnly ? childRows.commercial : db.prepare(`SELECT * FROM supplier_network_commercial_terms WHERE organization_id=? AND status='ACTIVE'`).all(sid)).filter(r=>visible(r.visibility));
+    const qualifications=(publicOnly ? childRows.qualifications : db.prepare(`SELECT * FROM supplier_network_qualifications WHERE organization_id=? AND status IN ('VERIFIED','DOCUMENTED')`).all(sid)).filter(r=>visible(r.visibility)).filter(r=>!r.valid_until || new Date(r.valid_until).getTime()>=Date.now());
+    const trust=(publicOnly ? childRows.trust : db.prepare(`SELECT evidence_type,claim,evidence_state,visibility,observed_at FROM supplier_network_trust_evidence WHERE supplier_organization_id=? ORDER BY observed_at DESC,id ASC`).all(sid)).filter(r=>visible(r.visibility));
+    const publicSearchFields = [
+      supplier.organization_name, profile.displayName, profile.description, profile.serviceSummary,
+      ...profile.businessCategories,
+      ...catalog.flatMap(item => {
+        const product = parseJSON(item.product_json, {}) || {};
+        return [product.name, product.title, item.description, item.unit];
+      }),
+      ...capabilities.flatMap(item => [item.name, item.code, item.category]),
+      ...areas.flatMap(item => [item.display_name, item.country_code, item.geo_code]),
+    ];
+    if (q && !publicSearchFields.join(' ').toLowerCase().includes(q)) continue;
     const matches=[];
     let score=0;
     let productMatches=catalog;
     if(productId){productMatches=catalog.filter(r=>String(r.product_id)===productId); if(productMatches.length){score+=30;matches.push({dimension:'PRODUCT',reason:'Canonical product match',productId});}}
+    if(unit) productMatches=productMatches.filter(r=>String(r.unit||'').trim().toLowerCase()===unit);
     let capabilityMatches=capabilities;
     if(capabilityCode){capabilityMatches=capabilities.filter(r=>String(r.code).toUpperCase()===capabilityCode); if(capabilityMatches.length){score+=20;matches.push({dimension:'CAPABILITY',reason:'Capability match',code:capabilityCode});}}
     let areaMatches=areas;
@@ -5382,6 +5464,18 @@ export async function discoverSupplierNetwork(chatId, input={}, actor=null){
         || (requestedCapability && r.subject_type === 'CAPABILITY' && String(r.subject_id) === String(requestedCapability.id))
       );
     }
+    if(unit) capacityMatches=capacityMatches.filter(r=>String(r.unit||'').trim().toLowerCase()===unit);
+    if(availabilityFromMs!=null || availabilityToMs!=null){
+      capacityMatches=capacityMatches.filter(r=>{
+        const periodStartMs=Date.parse(r.period_start);
+        const periodEndMs=Date.parse(r.period_end);
+        return Number.isFinite(periodStartMs) && Number.isFinite(periodEndMs)
+          && (availabilityFromMs==null || periodStartMs<=availabilityFromMs)
+          && (availabilityToMs==null || periodEndMs>=availabilityToMs);
+      });
+      if(capacityMatches.length) matches.push({dimension:'AVAILABILITY_WINDOW',reason:'Declared capacity covers requested date window'});
+    }
+    if(unit && (productMatches.length || capacityMatches.length)){score+=5;matches.push({dimension:'UNIT',reason:'Supplier listing or capacity uses requested unit',unit});}
     if(minQty!=null){capacityMatches=capacityMatches.filter(r=>Number(r.quantity)>=minQty); if(capacityMatches.length){score+=10;matches.push({dimension:'CAPACITY',reason:'Declared capacity meets requested minimum',minimumQuantity:minQty});}}
     else if(capacities.length){score+=5;matches.push({dimension:'CAPACITY',reason:'Declared capacity signal available'});}
     let commercialMatches=commercial;
@@ -5393,18 +5487,31 @@ export async function discoverSupplierNetwork(chatId, input={}, actor=null){
     else if(qualifications.some(r=>r.status==='VERIFIED')){score+=5;matches.push({dimension:'QUALIFICATION',reason:'Verified qualification evidence available'});}
     if(relationship){score+=5;matches.push({dimension:'RELATIONSHIP',reason:'Active procurement relationship exists'});}
     if(productId && !productMatches.length) continue;
+    if(unit && !productMatches.length && !capacityMatches.length) continue;
+    if((availabilityFromMs!=null || availabilityToMs!=null) && !capacityMatches.length) continue;
     if(capabilityCode && !capabilityMatches.length) continue;
     if(countryCode && !areaMatches.length) continue;
     if(geoCode && !areaMatches.length) continue;
     if(minQty!=null && !capacityMatches.length) continue;
     if((currency||wholesale||bulk) && !commercialMatches.length) continue;
     if(qualificationType && !qualifications.some(r=>String(r.qualification_type)===qualificationType)) continue;
-    results.push({organizationId:sid,organizationName:supplier.organization_name,profile,relationshipActive:relationship,matchScore:score,matchReasons:matches,catalog:productMatches.slice(0,20).map(r=>({id:r.id,productId:r.product_id,productName:(parseJSON(r.product_json,{})?.name||parseJSON(r.product_json,{})?.title||null),supplierSku:r.supplier_sku,unit:r.unit,indicativePriceMinor:r.indicative_price_minor,currency:r.currency,leadTimeDays:r.lead_time_days,availabilityStatus:r.availability_status})),capabilities:capabilities.filter(r=>!capabilityCode||String(r.code).toUpperCase()===capabilityCode).slice(0,20).map(r=>({id:r.id,code:r.code,name:r.name,category:r.category})),serviceAreas:areaMatches.slice(0,20).map(r=>({id:r.id,scopeType:r.scope_type,countryCode:r.country_code,geoCode:r.geo_code,displayName:r.display_name,radiusKm:r.radius_km})),capacitySignals:capacityMatches.slice(0,20).map(r=>({id:r.id,subjectType:r.subject_type,subjectId:r.subject_id,quantity:Number(r.quantity),unit:r.unit,periodType:r.period_type,periodStart:r.period_start,periodEnd:r.period_end,availability:r.availability,observedAt:r.observed_at||null,validUntil:r.valid_until||null})),commercialTerms:commercialMatches.slice(0,20).map(r=>({id:r.id,subjectType:r.subject_type,subjectId:r.subject_id,supportedCurrencies:parseJSON(r.supported_currencies_json,[]),paymentTerms:parseJSON(r.payment_terms_json,[]),leadTimeMinDays:r.lead_time_min_days,leadTimeMaxDays:r.lead_time_max_days,wholesaleCapable:Boolean(r.wholesale_capable),bulkOrderCapable:Boolean(r.bulk_order_capable),deliveryTerms:parseJSON(r.delivery_terms_json,[])})),qualifications:qualifications.slice(0,20).map(r=>({id:r.id,qualificationType:r.qualification_type,title:r.title,issuer:r.issuer,status:r.status,validUntil:r.valid_until,verifiedAt:r.verified_at})),trustEvidence:trust.slice(0,20).map(r=>({evidenceType:r.evidence_type,claim:r.claim,evidenceState:r.evidence_state,observedAt:r.observed_at})),marketplace:marketplacePresenceForOrganization(sid)});
+    results.push({organizationId:sid,organizationName:supplier.organization_name,profile,relationshipActive:relationship,matchScore:score,matchReasons:matches,catalog:productMatches.slice(0,20).map(r=>({id:r.id,productId:r.product_id,productName:(parseJSON(r.product_json,{})?.name||parseJSON(r.product_json,{})?.title||null),supplierSku:r.supplier_sku,unit:r.unit,indicativePriceMinor:r.indicative_price_minor,currency:r.currency,leadTimeDays:r.lead_time_days,availabilityStatus:r.availability_status})),capabilities:capabilities.filter(r=>!capabilityCode||String(r.code).toUpperCase()===capabilityCode).slice(0,20).map(r=>({id:r.id,code:r.code,name:r.name,category:r.category})),serviceAreas:areaMatches.slice(0,20).map(r=>({id:r.id,scopeType:r.scope_type,countryCode:r.country_code,geoCode:r.geo_code,displayName:r.display_name,radiusKm:r.radius_km})),capacitySignals:capacityMatches.slice(0,20).map(r=>({id:r.id,subjectType:r.subject_type,subjectId:r.subject_id,quantity:Number(r.quantity),unit:r.unit,periodType:r.period_type,periodStart:r.period_start,periodEnd:r.period_end,availability:r.availability,observedAt:r.observed_at||null,validUntil:r.valid_until||null})),commercialTerms:commercialMatches.slice(0,20).map(r=>({id:r.id,subjectType:r.subject_type,subjectId:r.subject_id,supportedCurrencies:parseJSON(r.supported_currencies_json,[]),paymentTerms:parseJSON(r.payment_terms_json,[]),leadTimeMinDays:r.lead_time_min_days,leadTimeMaxDays:r.lead_time_max_days,wholesaleCapable:Boolean(r.wholesale_capable),bulkOrderCapable:Boolean(r.bulk_order_capable),deliveryTerms:parseJSON(r.delivery_terms_json,[])})),qualifications:qualifications.slice(0,20).map(r=>({id:r.id,qualificationType:r.qualification_type,title:r.title,issuer:r.issuer,status:r.status,validUntil:r.valid_until,verifiedAt:r.verified_at})),trustEvidence:trust.slice(0,20).map(r=>({evidenceType:r.evidence_type,claim:r.claim,evidenceState:r.evidence_state,observedAt:r.observed_at})),marketplace:publicOnly ? null : marketplacePresenceForOrganization(sid)});
   }
   results.sort((a,b)=>b.matchScore-a.matchScore||a.organizationName.localeCompare(b.organizationName)||a.organizationId.localeCompare(b.organizationId));
   const out=results.slice(0,n);
-  audit(String(chatId),'supplier.network.discovery.performed','supplier_network_discovery',String(buyerOrg),{filters:{search:q||null,productId:productId||null,capabilityCode:capabilityCode||null,countryCode:countryCode||null,geoCode:geoCode||null,currency:currency||null,minimumQuantity:minQty,wholesale,bulkOrder:bulk,qualificationType:qualificationType||null,unit:String(input.unit||'').trim()||null,availabilityFrom:input.availabilityFrom||input.availability_from||null,availabilityTo:input.availabilityTo||input.availability_to||null},resultCount:out.length},{organizationId:buyerOrg,actorId:actor?.userId||null});
+  if (!publicOnly) {
+    audit(String(chatId),'supplier.network.discovery.performed','supplier_network_discovery',String(buyerOrg),{filters:{search:q||null,productId:productId||null,capabilityCode:capabilityCode||null,countryCode:countryCode||null,geoCode:geoCode||null,currency:currency||null,minimumQuantity:minQty,wholesale,bulkOrder:bulk,qualificationType:qualificationType||null,unit:String(input.unit||'').trim()||null,availabilityFrom:input.availabilityFrom||input.availability_from||null,availabilityTo:input.availabilityTo||input.availability_to||null},resultCount:out.length},{organizationId:buyerOrg,actorId:actor?.userId||null});
+  
+  }
   return out;
+}
+
+export async function discoverSupplierNetwork(chatId, input = {}, actor = null) {
+  return discoverSupplierNetworkWithVisibility(chatId, input, actor);
+}
+
+export async function discoverPublicSupplierNetwork(input = {}) {
+  return discoverSupplierNetworkWithVisibility(null, input, null, { publicOnly: true });
 }
 
 export async function getProcurementComparison(chatId, comparisonId, actor = null) {

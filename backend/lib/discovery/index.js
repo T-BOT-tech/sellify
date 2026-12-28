@@ -3,8 +3,9 @@ import { registerDiscoveryProvider, getDiscoveryProvider, listDiscoveryProviders
 import { marketplaceProductDiscoveryProvider } from './marketplace-product-provider.js';
 import { marketplaceOrganizationDiscoveryProvider } from './marketplace-organization-provider.js';
 import { supplierNetworkDiscoveryProvider } from './supplier-network-provider.js';
+import { publicSupplierNetworkDiscoveryProvider } from './public-supplier-network-provider.js';
 
-for (const provider of [marketplaceProductDiscoveryProvider, marketplaceOrganizationDiscoveryProvider, supplierNetworkDiscoveryProvider]) {
+for (const provider of [marketplaceProductDiscoveryProvider, marketplaceOrganizationDiscoveryProvider, supplierNetworkDiscoveryProvider, publicSupplierNetworkDiscoveryProvider]) {
   if (!listDiscoveryProviders().some(p => p.providerId === provider.providerId)) registerDiscoveryProvider(provider);
 }
 

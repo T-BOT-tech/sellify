@@ -2127,3 +2127,36 @@
     .market-seller-discovery-heading small { text-align: left; }
     .market-seller-discovery-list { grid-template-columns: 1fr; }
   }
+
+
+  .market-public-suppliers {
+    margin: 14px 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-2, #f5f7f6);
+  }
+  .market-public-suppliers-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .market-public-suppliers-heading h3 { margin: 0; font-size: 13px; }
+  .market-public-suppliers-heading small { font-size: 10px; opacity: .68; text-align: right; }
+  .market-public-suppliers-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 7px; }
+  .market-public-supplier-card {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    padding: 11px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .market-public-supplier-card strong { font-size: 12px; overflow-wrap: anywhere; }
+  .market-public-supplier-card p { margin: 0; font-size: 11px; line-height: 1.45; }
+  .market-public-supplier-card span,
+  .market-public-supplier-card small { font-size: 10px; opacity: .78; overflow-wrap: anywhere; }
+  .market-public-supplier-card .market-public-supplier-disclaimer { opacity: .62; }
+  @media (max-width: 480px) {
+    .market-public-suppliers-heading { align-items: flex-start; flex-direction: column; }
+    .market-public-suppliers-heading small { text-align: left; }
+    .market-public-suppliers-list { grid-template-columns: 1fr; }
+  }
