@@ -332,7 +332,7 @@ function selfTest() {
   addAssignment(seed, 'demoted-grant', 'target', 'target-user', 'demoted-user');
   addAssignment(seed, 'promoted-grant', 'target', 'target-user', 'promoted-user');
   addAssignment(seed, 'tampered-grant', 'target', 'target-user', 'owner-user');
-  seed.prepare(\"UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'\").run();
+  seed.prepare("UPDATE audit_events SET metadata_json = '{}' WHERE entity_type = 'membership_role' AND entity_id = 'tampered-grant'").run();
   seed.close();
 
   const db = new DatabaseSync(databasePath, { readOnly: true });
