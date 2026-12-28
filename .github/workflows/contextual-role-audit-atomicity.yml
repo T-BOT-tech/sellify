@@ -1,0 +1,36 @@
+name: Contextual Role Audit Atomicity
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/lib/store-sqlite.js
+      - phase0/contextual-role-audit-atomicity-regression.mjs
+      - phase0/gap-5-iam-membership-contextual-role-regression.mjs
+      - .github/workflows/contextual-role-audit-atomicity.yml
+  pull_request:
+    paths:
+      - backend/lib/store-sqlite.js
+      - phase0/contextual-role-audit-atomicity-regression.mjs
+      - phase0/gap-5-iam-membership-contextual-role-regression.mjs
+      - .github/workflows/contextual-role-audit-atomicity.yml
+
+permissions:
+  contents: read
+
+jobs:
+  contextual_role_audit_atomicity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm install --ignore-scripts
+      - name: Existing IAM membership/contextual role regression
+        run: npm run test:gap-5-iam
+      - name: Contextual role audit atomicity regression
+        run: node phase0/contextual-role-audit-atomicity-regression.mjs
