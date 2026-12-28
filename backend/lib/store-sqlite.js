@@ -5354,9 +5354,35 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
     throw Object.assign(new Error('availabilityFrom and availabilityTo must define a valid ordered date range'),{statusCode:400,code:'INVALID_DISCOVERY_AVAILABILITY_WINDOW'});
   }
   const n=Math.min(100,Math.max(1,Number(input.limit)||25));
-  const participants = publicOnly
-    ? db.prepare(`SELECT sp.organization_id,sp.discoverable,o.name AS organization_name,o.country,o.currency,o.timezone,p.display_name,p.description,p.business_categories_json,p.service_summary,p.visibility AS profile_visibility,p.status AS profile_status,p.published_at FROM procurement_supplier_participants sp JOIN organizations o ON o.id=sp.organization_id JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id WHERE sp.status='ACTIVE' AND sp.discoverable=1 AND p.status='PUBLISHED' AND p.visibility='PUBLIC' ORDER BY o.name COLLATE NOCASE ASC,sp.organization_id ASC LIMIT 500`).all()
-    : db.prepare(`SELECT sp.organization_id,sp.discoverable,o.name AS organization_name,o.country,o.currency,o.timezone,p.display_name,p.description,p.business_categories_json,p.service_summary,p.visibility AS profile_visibility,p.status AS profile_status,p.published_at FROM procurement_supplier_participants sp JOIN organizations o ON o.id=sp.organization_id JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id WHERE sp.status='ACTIVE' AND sp.discoverable=1 AND p.status='PUBLISHED' AND sp.organization_id<>? ORDER BY o.name COLLATE NOCASE ASC,sp.organization_id ASC LIMIT 500`).all(String(buyerOrg));
+  // Keyset-page the eligible participant set. A fixed first-page LIMIT would
+  // silently hide relevant suppliers whose names sort after participant 500.
+  // Keep the stable (organization name, organization ID) ordering so equal
+  // names are neither skipped nor duplicated between pages.
+  const participantSelect = `SELECT sp.organization_id,sp.discoverable,o.name AS organization_name,o.country,o.currency,o.timezone,p.display_name,p.description,p.business_categories_json,p.service_summary,p.visibility AS profile_visibility,p.status AS profile_status,p.published_at FROM procurement_supplier_participants sp JOIN organizations o ON o.id=sp.organization_id JOIN supplier_network_profiles p ON p.organization_id=sp.organization_id WHERE sp.status='ACTIVE' AND sp.discoverable=1 AND p.status='PUBLISHED' AND p.visibility='PUBLIC'`;
+  const participantParams = [];
+  if (!publicOnly) {
+    // Preserve the existing tenant-scoped self-exclusion behavior.
+    participantSelect;
+  }
+  const participantBase = publicOnly
+    ? participantSelect
+    : participantSelect.replace("p.visibility='PUBLIC'", "sp.organization_id<>? AND p.visibility IN ('PUBLIC','NETWORK','RELATIONSHIP')");
+  if (!publicOnly) participantParams.push(String(buyerOrg));
+  const participants = [];
+  let cursor = null;
+  while (true) {
+    const pageSql = participantBase + (cursor
+      ? " AND (o.name COLLATE NOCASE > ? OR (o.name COLLATE NOCASE = ? AND sp.organization_id > ?))"
+      : "") + " ORDER BY o.name COLLATE NOCASE ASC,sp.organization_id ASC LIMIT 500";
+    const pageParams = cursor
+      ? [...participantParams, cursor.name, cursor.name, cursor.id]
+      : participantParams;
+    const page = db.prepare(pageSql).all(...pageParams);
+    participants.push(...page);
+    if (page.length < 500) break;
+    const last = page[page.length - 1];
+    cursor = { name: String(last.organization_name || ''), id: String(last.organization_id) };
+  }
   const results=[];
   for(const supplier of participants){
     const sid=String(supplier.organization_id);
