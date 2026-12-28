@@ -4136,12 +4136,11 @@ Before making further performance changes, measure representative participant co
 
 ### AB.4 PR and release boundary
 
-- PR #467 remains draft and unmerged at head `247106b6c364f1c03e588f8df9a29e6678a994bf`.
-- PR #468 remains draft and unmerged. Its base now points to the exact current #467 head `247106b6c364f1c03e588f8df9a29e6678a994bf`; its current head is `c5f590d65188aa6a10f0e2c711447bf728c8933b`.
-- The stacked history was integrated using clean two-parent merge commits after comparing both branch diffs from their shared merge base and confirming disjoint changed paths. The resulting #468 comparison is 0 commits behind its base. This is a merge-based integration, not a linear rebase.
-- The #467 public Supplier Network discovery benchmark workflow passed on #467 head. Full Sellify CI run `52372793340` completed with all five jobs successful on that exact head.
-- On the new combined PR #468 head `c5f590d65188aa6a10f0e2c711447bf728c8933b`, the dedicated Marketplace Requirement Public Supplier Matching regression passed (`52373077632`), including the new publication-provenance assertions. The mobile-viewport browser persistence workflow also passed (`52373077650`): save → IndexedDB → reload → resume/edit → delete, with no Requirement/RFQ/invitation write requests.
-- The other targeted Marketplace, Supplier Network, pricing and authorization workflows observed on that #468 head also completed successfully. Full Sellify CI run `52373077698` was still in progress when this audit update was prepared.
+- PR #467 remains draft and unmerged at head `ddf9732e2845b2c27b842748ba25502d8c118da2`.
+- PR #468 remains draft and unmerged. Its base points to the exact current #467 head `ddf9732e2845b2c27b842748ba25502d8c118da2`; its current head is `ca15331636f57435811a801d0fad45768e642db1`.
+- The stacked history was integrated using clean two-parent merge commits after comparing branch diffs from the shared merge base and confirming disjoint changed paths. The current #468 comparison is 0 commits behind its base. This is merge-based integration, not a linear rebase.
+- PR #467 targeted public discovery, performance visibility, authorization, trust, capacity, activation, public seller and currency workflows passed on head `ddf9732e2845b2c27b842748ba25502d8c118da2`. Full Sellify CI run `52376166136` was still running when this update was prepared.
+- PR #468 has been advanced to include the batching optimization. Its new exact-head matching, browser persistence and full CI workflows are queued/running; prior PR #468 PASS records apply to the earlier head only.
 
 No merge, deployment, production transaction, schema migration or main-branch change is implied by these test results.
 
