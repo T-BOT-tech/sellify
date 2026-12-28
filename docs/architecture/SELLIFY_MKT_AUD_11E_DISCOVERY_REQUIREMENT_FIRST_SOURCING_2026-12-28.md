@@ -4240,3 +4240,8 @@ PR #468 was advanced to use the exact #467 head `e3d2635600d5354843657b739a4747f
 The populated fixture proves projection and visibility behavior for the tested records; it does not establish large-scale performance with many populated suppliers, memory bounds, concurrent-read/write consistency, or physical Android-device/browser behavior. The 390×844 browser test is mobile-sized Chromium coverage, not a physical Android certification.
 
 PRs #467 and #468 remain draft and unmerged. No merge to `main`, deployment, production transaction, schema migration or production behavior change is implied by these test results.
+
+
+### AB.7.5 Full CI completion follow-up
+
+The previously pending PR #467 full Sellify CI run `52378033303` has now completed: **PASS — all five jobs succeeded** on exact head `e3d2635600d5354843657b739a4747f6f0fa5499`. This completes the full-CI validation statement in AB.7.2. It does not change the evidence limits in AB.7.4: no production-scale, populated-many-supplier, concurrent-write or physical Android certification is claimed.
