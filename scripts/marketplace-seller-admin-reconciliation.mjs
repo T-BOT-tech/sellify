@@ -443,6 +443,7 @@ function selfTest() {
     assert.equal(byId['location-grant'].scopeClassification, 'INVALID_SCOPE');
     assert.equal(byId['demoted-grant'].authorityClassification, 'NON_OWNER_CONFIRMED');
     assert.equal(byId['promoted-grant'].authorityClassification, 'OWNER_CONFIRMED');
+    assert.equal(byId['promoted-grant'].proposalPermissionCandidate, true);
     assert.equal(byId['tampered-grant'].authorityClassification, 'INCONSISTENT');
     assert.equal(byId['tampered-grant'].reasonCodes[0], 'AUDIT_EVENT_HASH_MISMATCH');
     assert.equal(byId['legacy-unhashed-grant'].authorityClassification, 'UNKNOWN');
@@ -451,6 +452,7 @@ function selfTest() {
     assert.equal(byId['unhashed-history-grant'].reasonCodes[0], 'ACTOR_ROLE_HISTORY_HASH_MISSING');
     assert.equal(byId['failed-transition-grant'].authorityClassification, 'OWNER_CONFIRMED', JSON.stringify(byId['failed-transition-grant']));
     assert.equal(byId['failed-transition-grant'].actorRoleAtAssignment, 'owner');
+    assert.equal(byId['failed-transition-grant'].proposalPermissionCandidate, true);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM audit_events').get().count, 25);
     assert.throws(
       () => db.prepare('DELETE FROM audit_events').run(),
