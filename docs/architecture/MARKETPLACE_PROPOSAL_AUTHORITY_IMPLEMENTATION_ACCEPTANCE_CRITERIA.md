@@ -123,6 +123,32 @@ If canonical owners retain wildcard authorization, they must still pass every se
 
 Hiding or disabling the submit control is supplementary UX. The server command must independently deny unauthorized writes.
 
+### AC-A6 — Proposal permission must respect contextual-role scope
+
+The current authorization resolver evaluates contextual-role scope, then reduces effective roles to role identifiers before permission lookup. If `marketplace_proposals:submit` is added to the existing `marketplace_seller_admin` permission set without an additional scope condition, an already-active LOCATION-scoped seller-admin assignment could inherit Proposal submission authority at that location.
+
+- The new Proposal permission must be effective for `marketplace_seller_admin` only when the active assignment is `scope_type = ORGANIZATION` with a null scope ID.
+- LOCATION- or RESOURCE-scoped seller-admin assignments must not confer Proposal submission.
+- Do not globally change the existing scope behavior of seller-admin's current Marketplace order permissions merely to constrain this new action.
+- Test organization-scoped allow, location-scoped deny, resource-scoped deny, and preservation of existing unrelated permission behavior.
+
+## 8A. Existing seller-admin assignment reconciliation before permission enablement
+
+The current source permits both owners and managers to assign/reactivate and revoke contextual roles, including seller-admin. The store command also permits an actor to target their own active membership. Therefore changing the command to owner-only prevents future manager delegation, but it does not establish who created already-active seller-admin assignments.
+
+**Before enabling `marketplace_proposals:submit`:**
+
+1. Enumerate active `marketplace_seller_admin` assignments across all supported scopes using the canonical membership-role records.
+2. Reconcile each active assignment with its append-only assignment audit evidence, including actor, target, organization and scope.
+3. Identify assignments created or reactivated by a manager, assignments whose actor provenance is missing/ambiguous, and non-organization-scoped assignments.
+4. Require canonical-owner ratification of any existing active seller-admin assignment whose provenance does not satisfy the approved owner-only rule. Do not silently grandfather it or infer approval from current status.
+5. Revoke or leave ineligible assignments without Proposal permission until the owner-authorized state is established. Preserve audit history; do not rewrite historical actor attribution.
+6. Verify that no manager can retain Proposal submission merely through a legacy manager-created or self-assigned seller-admin role.
+
+This is a pre-enablement reconciliation gate, not an instruction to perform an unapproved production data mutation. The repository does not prove the current production assignment population or its audit completeness.
+
+**Implementation leverage:** use the existing `membership_roles` records and append-only audit events; do not create a parallel delegation registry. A read-only reconciliation report/test fixture should be sufficient to establish the required evidence before any controlled remediation is proposed.
+
 ## 6. Proposal command acceptance criteria
 
 A future connected-seller submit command must verify, at the authoritative command boundary:
