@@ -148,7 +148,16 @@ assert.equal(candidate.source, 'supplier-network.public');
 assert.equal(candidate.sourceAuthority, 'supplier_network');
 assert.equal(candidate.entityType, 'supplier');
 assert.equal(candidate.organization.name, rows[0].profile.displayName);
-assert.equal(candidate.catalog[0].productId, productId);
+assert.equal(candidate.catalog[0].productId, undefined, 'public supplier catalog must not expose internal product IDs');
+assert.equal(candidate.capacitySignals[0].subjectId, undefined, 'public capacity evidence must not expose internal subject IDs');
+assert.equal(candidate.organization.id, undefined, 'public supplier organization must not expose its internal ID');
+assert.equal(candidate.organizationId, undefined, 'public supplier candidate must not expose its organization ID');
+assert.equal(candidate.sourceEntityId, undefined, 'public supplier candidate must not expose its source entity ID');
+assert.equal(candidate.discoveryIdentity, undefined, 'internal matching identity must not escape the Discovery Fabric');
+const publicPayload = JSON.stringify({ candidates: [candidate], opportunities: result.opportunities });
+for (const internalId of [publicSupplier.organizationId, productId]) {
+  assert.equal(publicPayload.includes(internalId), false, 'public candidate and opportunity payloads must not contain internal identifiers');
+}
 assert.equal(candidate.capacitySignals[0].source, 'DECLARED');
 assert.equal(candidate.capacitySignals[0].commitment, false);
 assert.equal(candidate.availability.operationalAvailability, 'UNASSESSED');
