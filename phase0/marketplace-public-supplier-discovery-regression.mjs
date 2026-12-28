@@ -8,6 +8,10 @@ import {
   upsertSupplierNetworkCapability,
   upsertSupplierNetworkCatalogListing,
   upsertSupplierNetworkCapacity,
+  upsertSupplierNetworkServiceArea,
+  upsertSupplierNetworkCommercialTerms,
+  upsertSupplierNetworkQualification,
+  refreshSupplierNetworkTrustEvidence,
   discoverPublicSupplierNetwork,
   discoverSupplierNetwork,
 } from '../backend/lib/store-sqlite.js';
@@ -86,6 +90,70 @@ await upsertSupplierNetworkCapacity(publicSupplier.tenant.chatId, {
   visibility: 'PUBLIC',
 }, publicSupplier.actor);
 
+// Populate every public-discovery child collection. The trust-evidence domain
+// deliberately has no PUBLIC visibility state (NETWORK/RELATIONSHIP/PRIVATE
+// only), so a real trust row must remain absent from anonymous public results.
+await upsertSupplierNetworkServiceArea(publicSupplier.tenant.chatId, {
+  scopeType: 'REGION',
+  countryCode: 'ET',
+  geoCode: 'ET-OR',
+  displayName: 'Oromia',
+  visibility: 'PUBLIC',
+}, publicSupplier.actor);
+await upsertSupplierNetworkServiceArea(publicSupplier.tenant.chatId, {
+  scopeType: 'REGION',
+  countryCode: 'ET',
+  geoCode: 'ET-PRIVATE',
+  displayName: 'Confidential service region',
+  visibility: 'NETWORK',
+}, publicSupplier.actor);
+await upsertSupplierNetworkCommercialTerms(publicSupplier.tenant.chatId, {
+  subjectType: 'NETWORK',
+  supportedCurrencies: ['ETB'],
+  paymentTerms: ['ADVANCE'],
+  leadTimeMinDays: 3,
+  leadTimeMaxDays: 7,
+  wholesaleCapable: true,
+  bulkOrderCapable: true,
+  deliveryTerms: ['DELIVERED'],
+  visibility: 'PUBLIC',
+}, publicSupplier.actor);
+await upsertSupplierNetworkCommercialTerms(publicSupplier.tenant.chatId, {
+  subjectType: 'PRODUCT',
+  subjectId: hiddenProductId,
+  supportedCurrencies: ['USD'],
+  wholesaleCapable: true,
+  visibility: 'NETWORK',
+}, publicSupplier.actor);
+await upsertSupplierNetworkQualification(publicSupplier.tenant.chatId, {
+  qualificationType: 'BUSINESS_LICENSE',
+  title: 'Public business license',
+  issuer: 'Regional Trade Authority',
+  referenceNumber: 'PUBLIC-LICENSE-' + suffix,
+  evidence: { documentRef: 'public-license-' + suffix },
+  validFrom: '2026-01-01T00:00:00.000Z',
+  validUntil: '2027-12-31T23:59:59.999Z',
+  visibility: 'PUBLIC',
+  status: 'VERIFIED',
+}, publicSupplier.actor);
+await upsertSupplierNetworkQualification(publicSupplier.tenant.chatId, {
+  qualificationType: 'CONFIDENTIAL_LICENSE',
+  title: 'Confidential business license',
+  issuer: 'Private issuer',
+  referenceNumber: 'PRIVATE-LICENSE-' + suffix,
+  evidence: { documentRef: 'private-license-' + suffix },
+  validFrom: '2026-01-01T00:00:00.000Z',
+  validUntil: '2027-12-31T23:59:59.999Z',
+  visibility: 'PRIVATE',
+  status: 'VERIFIED',
+}, publicSupplier.actor);
+await refreshSupplierNetworkTrustEvidence(
+  publicSupplier.tenant.chatId,
+  publicSupplier.organizationId,
+  {},
+  publicSupplier.actor,
+);
+
 // A PUBLIC profile may be discoverable while its NETWORK catalog record is not.
 const hiddenProductId = 'network_private_' + suffix;
 db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)').run(
@@ -114,6 +182,23 @@ assert.equal(rows[0].profile.visibility, 'PUBLIC');
 assert.equal(rows[0].catalog.some(item => item.productId === productId), true);
 assert.equal(rows[0].catalog.some(item => item.productId === hiddenProductId), false,
   'NETWORK catalog listings must not leak through a PUBLIC supplier profile');
+assert.equal(rows[0].serviceAreas.some(item => item.displayName === 'Oromia'), true,
+  'PUBLIC service areas must be included in public discovery');
+assert.equal(rows[0].serviceAreas.some(item => item.displayName === 'Confidential service region'), false,
+  'NETWORK service areas must not leak through a PUBLIC supplier profile');
+assert.equal(rows[0].commercialTerms.some(item => item.supportedCurrencies.includes('ETB')), true,
+  'PUBLIC commercial terms must be included in public discovery');
+assert.equal(rows[0].commercialTerms.some(item => item.supportedCurrencies.includes('USD')), false,
+  'NETWORK commercial terms must not leak through a PUBLIC supplier profile');
+assert.equal(rows[0].qualifications.some(item => item.title === 'Public business license'), true,
+  'PUBLIC verified qualifications must be included in public discovery');
+assert.equal(rows[0].qualifications.some(item => item.title === 'Confidential business license'), false,
+  'PRIVATE qualifications must not leak through a PUBLIC supplier profile');
+assert.equal(rows[0].trustEvidence.length, 0,
+  'trust evidence with NETWORK visibility must not be exposed in anonymous public discovery');
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM supplier_network_trust_evidence WHERE supplier_organization_id=? AND visibility='NETWORK'").get(publicSupplier.organizationId).n > 0, true,
+  'the fixture must contain actual trust evidence while preserving its non-public visibility');
+
 assert.equal(rows.some(item => item.organizationId === networkSupplier.organizationId), false,
   'NETWORK profiles must not be exposed publicly');
 assert.equal(rows.some(item => item.organizationId === undiscoverableSupplier.organizationId), false,
