@@ -67,6 +67,12 @@ const capability = await upsertSupplierNetworkCapability(publicSupplier.tenant.c
   category: 'distribution',
   visibility: 'PUBLIC',
 }, publicSupplier.actor);
+await upsertSupplierNetworkCapability(publicSupplier.tenant.chatId, {
+  code: 'PRIVATE_CAPABILITY',
+  name: 'Confidential supply capability',
+  category: 'distribution',
+  visibility: 'NETWORK',
+}, publicSupplier.actor);
 await upsertSupplierNetworkCatalogListing(publicSupplier.tenant.chatId, {
   productId,
   description: 'Public coffee supply listing',
@@ -88,6 +94,17 @@ await upsertSupplierNetworkCapacity(publicSupplier.tenant.chatId, {
   periodEnd: '2026-12-31T23:59:59.999Z',
   availability: 'AVAILABLE',
   visibility: 'PUBLIC',
+}, publicSupplier.actor);
+await upsertSupplierNetworkCapacity(publicSupplier.tenant.chatId, {
+  subjectType: 'PRODUCT',
+  subjectId: productId,
+  quantity: 900,
+  unit: 'kg',
+  periodType: 'RANGE',
+  periodStart: '2026-12-01T00:00:00.000Z',
+  periodEnd: '2026-12-31T23:59:59.999Z',
+  availability: 'AVAILABLE',
+  visibility: 'NETWORK',
 }, publicSupplier.actor);
 
 // Populate every public-discovery child collection. The trust-evidence domain
@@ -135,6 +152,7 @@ await upsertSupplierNetworkQualification(publicSupplier.tenant.chatId, {
   validUntil: '2027-12-31T23:59:59.999Z',
   visibility: 'PUBLIC',
   status: 'VERIFIED',
+  verifiedByUserId: publicSupplier.user.id,
 }, publicSupplier.actor);
 await upsertSupplierNetworkQualification(publicSupplier.tenant.chatId, {
   qualificationType: 'CONFIDENTIAL_LICENSE',
@@ -182,6 +200,14 @@ assert.equal(rows[0].profile.visibility, 'PUBLIC');
 assert.equal(rows[0].catalog.some(item => item.productId === productId), true);
 assert.equal(rows[0].catalog.some(item => item.productId === hiddenProductId), false,
   'NETWORK catalog listings must not leak through a PUBLIC supplier profile');
+assert.equal(rows[0].capabilities.some(item => item.code === 'COFFEE_WHOLESALE'), true,
+  'PUBLIC capabilities must be included in public discovery');
+assert.equal(rows[0].capabilities.some(item => item.code === 'PRIVATE_CAPABILITY'), false,
+  'NETWORK capabilities must not leak through a PUBLIC supplier profile');
+assert.equal(rows[0].capacitySignals.some(item => item.quantity === 500), true,
+  'PUBLIC capacity signals must be included in public discovery');
+assert.equal(rows[0].capacitySignals.some(item => item.quantity === 900), false,
+  'NETWORK capacity signals must not leak through a PUBLIC supplier profile');
 assert.equal(rows[0].serviceAreas.some(item => item.displayName === 'Oromia'), true,
   'PUBLIC service areas must be included in public discovery');
 assert.equal(rows[0].serviceAreas.some(item => item.displayName === 'Confidential service region'), false,
