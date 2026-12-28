@@ -102,8 +102,12 @@ try {
   const pageErrors = [];
   const requirementWrites = [];
   const discoveryRequests = [];
+  const apiTraffic = [];
   page.on('pageerror', error => pageErrors.push(error.stack || error.message));
   page.on('request', request => {
+    if (new URL(request.url()).pathname.includes('/api/')) {
+      apiTraffic.push({ event: 'request', method: request.method(), url: request.url() });
+    }
     if (/requirement|rfq|supplier-invitation/i.test(new URL(request.url()).pathname)
       && !['GET', 'HEAD'].includes(request.method())) {
       requirementWrites.push(request.method() + ' ' + request.url());
@@ -116,7 +120,8 @@ try {
   // Intercept API paths across origins so this browser test remains hermetic.
   await page.route('**/api/**', route => {
     const requestUrl = new URL(route.request().url());
-    if (requestUrl.pathname === '/api/discovery') {
+    const normalizedPath = requestUrl.pathname.replace(/\\/+$/, '');
+    if (normalizedPath.endsWith('/api/discovery')) {
       discoveryRequests.push({
         method: route.request().method(),
         providers: requestUrl.searchParams.get('providers'),
@@ -243,7 +248,21 @@ try {
   const draftCard = page.locator('.market-requirement-draft').filter({
     hasText: '200 kg washed coffee, grade 1',
   });
+  const discoveryResponsePromise = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.replace(/\\/+$/, '').endsWith('/api/discovery');
+  }, { timeout: 10000 });
   await draftCard.getByRole('button', { name: 'Find public suppliers' }).click();
+  let discoveryResponse;
+  try {
+    discoveryResponse = await discoveryResponsePromise;
+    apiTraffic.push({ event: 'response', status: discoveryResponse.status(), url: discoveryResponse.url() });
+    console.log('Requirement discovery HTTP response:', JSON.stringify({ status: discoveryResponse.status(), url: discoveryResponse.url(), body: await discoveryResponse.clone().json().catch(() => null) }));
+  } catch (error) {
+    console.error('Requirement discovery request diagnostics:', JSON.stringify({ discoveryRequests, apiTraffic, pageErrors, currentUrl: page.url() }));
+    throw error;
+  }
+  assert.equal(discoveryResponse.status(), 200, 'public discovery request must receive the test fixture response');
   const supplierResults = page.locator('.market-requirement-supplier-results');
   await supplierResults.getByText('Public Coffee Supplier Test', { exact: true }).waitFor();
   await supplierResults.getByText('Washed Coffee Grade 1', { exact: false }).waitFor();
