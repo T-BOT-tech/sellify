@@ -3750,3 +3750,148 @@ For an independent seller, steps 6–10 require a separate approved proof-of-con
 **Decision:** do not begin durable Requirement/Invitation/Proposal or Quote-handoff implementation yet. First close the buyer ownership and seller-specific customer mapping contracts, accept Proposal authority policy, and define the source relationship and target adapter. Then implement one connected-seller vertical slice using the existing Commerce Quote and B4 Order paths. Add independent-seller response as a separate later gate without narrowing the overall Marketplace target.
 
 **Appendix X is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment, issue or PR policy state was changed.
+
+
+---
+
+## Appendix Y — Reuse of canonical Customer domain; distinction between customer records and Marketplace buyer authority
+
+**Audit date:** 2026-12-28  
+**Main baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
+**Related Appendix:** X — Requirement/Proposal → Commerce Quote handoff  
+**Status:** source-confirmed Customer-domain reuse analysis; no runtime changes.
+
+### Y.1 Correction and refinement to Appendix X
+
+Appendix X correctly identified that canonical Quote creation requires a seller-Organization-owned Customer record. This appendix refines the proposed work: Sellify does not need a second Customer master or a new universal customer registry.
+
+Current main already contains a canonical Customer domain. The unresolved requirement is not “create Customer”; it is **establish whether a Marketplace buyer party is legitimately represented by, and mapped to, a specific seller-owned Customer record for this commercial interaction**.
+
+A Customer record is a seller's business relationship/contact record. It is not, by itself:
+- a verified natural-person identity;
+- proof that a person represents a buyer Organization;
+- proof of authority to submit a Requirement or accept a Quote;
+- a cross-seller identity;
+- proof that the seller and buyer have consented to link their records;
+- a global identifier suitable for anonymous public discovery.
+
+### Y.2 Current-main evidence
+
+| Source | SHA | Finding |
+|---|---|---|
+| `phase10.4-CUSTOMER-DOMAIN.md` | `bce4e08a8fb88a1bed6d3f25ba1c6cd62f112743` | Canonical Customer belongs to one Organization; optional default location; business/retail type; seller-scoped CRUD and authorization |
+| `backend/lib/store-sqlite.js` | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | Customer persistence, organization scoping, natural-key lookup, sync upsert, business-customer assertion and Quote validation |
+| `backend/server.js` | `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Tenant-session and central authorization on customer list/get/create/update |
+| `backend/lib/store-sqlite.js` — Quote path | same SHA | `createQuote` calls `assertQuoteCustomer(organizationId, customerId)`, which delegates to `assertBusinessCustomer` |
+
+### Y.3 What the existing Customer domain actually provides
+
+The Phase 10.4 Customer contract describes:
+- one Customer owned by one Organization;
+- optional default Location without duplicating a Customer per branch;
+- customer type `retail` or `business`;
+- name, phone, email, address, tax ID, notes, status and source;
+- tenant-scoped routes for list, create, get and update;
+- owner/manager/cashier customer management and staff view permissions;
+- local-first customer registry and offline order synchronization;
+- preservation of legacy order name/phone fields and the existing B2B account model.
+
+The store enforces Organization scope when loading a Customer. The Quote path requires a business Customer, not merely any Customer. The `assertBusinessCustomer` helper selects by both Customer ID and Organization ID, returns `CUSTOMER_NOT_FOUND` when it does not exist in that Organization, and returns `B2B_CUSTOMER_REQUIRED` when its type is not `business`.
+
+This is a valuable existing control. Marketplace handoff should call the canonical Quote command and let this owner-side validation remain authoritative.
+
+### Y.4 Existing natural-key synchronization is not a Marketplace relationship contract
+
+Current store logic includes `findCustomerByNaturalKey(organizationId, phone, name)`:
+- phone match is attempted first within the seller Organization;
+- if no phone is supplied, normalized name matching is attempted among records with an empty phone;
+- inactive customers are excluded from that lookup;
+- sync upsert can update the matched record or create a new one;
+- a supplied Customer ID is resolved only within the current Organization.
+
+The Customer-domain document explicitly characterizes phone/name matching as pragmatic MVP deduplication, with future merge tooling outside its current scope.
+
+**Do not reuse this natural-key matcher as proof of Marketplace buyer-party identity or authority.** Two distinct people or businesses may share contact details or names; details can be stale, shared or mistyped. A match can identify a possible existing seller record, not establish who is acting, whom they represent, or whether they are authorized to commit.
+
+Do not automatically promote a retail Customer to business, change Customer type, merge records, or create a Customer solely because a public buyer supplied a name, phone or email. The seller's existing Customer-management policy and explicit authorized action remain in force.
+
+### Y.5 Correct minimal relationship model
+
+Reuse the current seller-owned Customer as the target. Add a Marketplace-owned, seller-scoped relationship only if no existing approved relationship contract already provides it.
+
+Conceptual relationship:
+
+```
+Marketplace buyer party / represented Organization
+          |
+          | verified representation + seller-side confirmation
+          v
+Marketplace ↔ seller relationship record
+          |
+          | references, does not own
+          v
+Seller Organization → canonical Customer (business)
+          |
+          | existing Quote validation
+          v
+Canonical Commerce Quote
+```
+
+Minimum relationship facts:
+- Marketplace relationship ID and revision;
+- buyer party reference qualified by its owning authority;
+- represented Organization reference where applicable;
+- seller Organization reference;
+- seller's canonical Customer ID;
+- relationship state: `UNRESOLVED`, `PROPOSED`, `CONFIRMED`, `REJECTED`, `REVOKED`;
+- confirmation evidence, confirming actor and authority;
+- permitted purpose/scope and visibility;
+- effective time, expiry/review time and revocation history;
+- provenance and correlation to the Requirement/Proposal/Quote handoff.
+
+The relationship is not a new identity provider, identity proofing system, CRM, customer master or universal party registry. It references existing authority-owned identities and Customer records. If an existing platform relationship can safely provide the needed evidence, reuse it rather than add another table.
+
+### Y.6 Safe interaction and recovery
+
+- **Known confirmed relationship:** the seller's authorized actor can select the mapped business Customer; canonical Quote creation revalidates Organization ownership and business type.
+- **Possible natural-key match:** present it only as a seller-side candidate for review. It does not confirm a relationship.
+- **No matching Customer:** seller's authorized Customer-management workflow may create a business Customer after collecting appropriate information and evidence; Marketplace must not create it with seller authority it does not possess.
+- **Customer exists but is retail:** do not silently convert it. Seller must resolve classification under its existing policy.
+- **Mapping rejected/revoked/expired:** block new handoff and preserve historical Quote/source links; do not rewrite old commercial records.
+- **Customer becomes inactive or changes:** define whether an already-created Quote remains valid under Commerce policy; do not silently substitute another Customer.
+- **Buyer is anonymous/local-only:** buyer can continue private Requirement preparation, but no seller-visible durable relationship or Quote should be inferred.
+- **Cross-seller:** each seller has its own Customer authority and mapping. A buyer's mapping to Seller A must not be reused for Seller B.
+
+The precise evidence needed for buyer representation and seller confirmation remains a policy decision. This does not authorize resuming the paused OIDC/provider implementation.
+
+### Y.7 Revised work packages
+
+Replace the broad interpretation of `MKT-SOURCE-01` in Appendix X with this narrower sequence:
+
+1. **Reuse audit:** inventory existing buyer/Organization membership and relationship records; determine whether any existing contract provides verified representation, seller confirmation, purpose, revocation and audit.
+2. **Customer compatibility:** verify that the selected seller Customer is active, Organization-scoped and `business`; keep existing Customer CRUD and sync behavior unchanged.
+3. **Relationship contract:** define the smallest Marketplace-to-seller Customer relationship contract only if step 1 finds a genuine gap.
+4. **Quote handoff:** pass only the canonical seller Customer ID to existing `createQuote`; preserve relationship/source provenance separately.
+5. **Policy and negative validation:** test ambiguous name/phone matches, shared contacts, wrong seller, cross-tenant ID, retail Customer, inactive/revoked Customer, revoked relationship, seller actor without Customer-management/Quote authority, retry and historical record retention.
+
+### Y.8 Leverage across Sellify experiences and channels
+
+One confirmed relationship can be referenced consistently by:
+- Marketplace buyer sourcing and My Activity;
+- seller portal/Seller Center proposal review;
+- Business Workspace Customer and Quote views;
+- approved partner API and embedded commerce;
+- mobile/PWA offline preparation and later server reconciliation;
+- outcome lineage and dispute review.
+
+Each experience receives only the audience-authorized projection. A public Marketplace must not expose seller CRM details, contact data, tax IDs, internal Customer IDs or private relationship evidence. Offline UI can prepare a proposed mapping or selection, but cannot show it as confirmed until the owning authority confirms it.
+
+This gives Seller Center and Workspace a shared commercial relationship without forcing every buyer into a seller's Workspace, duplicating Customer records, or making channel identity authoritative.
+
+### Y.9 Revised decision
+
+**Reuse the canonical Customer domain. Do not build another Customer entity.** The real gap is the authority-backed, seller-specific relationship between a Marketplace buyer party and an existing seller-owned business Customer record, if an existing relationship model cannot already satisfy it.
+
+The natural-key matcher remains an MVP deduplication aid, not identity or representation proof. Existing Quote business-Customer and Organization checks remain mandatory. The Marketplace relationship, if required, must be independently auditable and revocable without changing the authority or ownership of the Customer or Quote.
+
+**Evidence status:** source-confirmed for the Customer model, seller scoping, sync matching and Quote validation. Not verified for a Marketplace buyer-to-seller Customer relationship because no such end-to-end runtime flow was found in this audit. No tests or browser journeys were run. No implementation, schema, migration, permission, authentication, deployment, issue or PR policy state was changed.
