@@ -120,6 +120,19 @@ try {
 
   const openRequirement = page.getByRole('button', { name: 'Describe what you need' });
   await openRequirement.evaluate(button => button.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  const tapGeometry = await page.evaluate(() => {
+    const target = document.querySelector('[data-requirement-action="open"]');
+    const nav = document.querySelector('#navAdd');
+    const rect = element => {
+      if (!element) return null;
+      const r = element.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height, top: r.top, bottom: r.bottom };
+    };
+    const t = rect(target);
+    const hit = t ? document.elementFromPoint(t.x + t.width / 2, t.y + t.height / 2) : null;
+    return { viewport: { width: innerWidth, height: innerHeight }, target: t, navAdd: rect(nav), tabbar: rect(document.querySelector('nav.tabbar')), hitTarget: hit?.outerHTML?.slice(0, 240) || null };
+  });
+  console.log('Requirement CTA mobile hit-test geometry:', JSON.stringify(tapGeometry));
   await openRequirement.click();
   const form = page.locator('[data-requirement-form]');
   await form.waitFor({ state: 'visible' });
