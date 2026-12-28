@@ -116,7 +116,7 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
       type: 'PUBLIC_SUPPLIER_PROFILE',
       sourceAuthority: 'supplier_network',
       visibility: 'PUBLIC',
-      observedAt: row.profile?.publishedAt || null,
+      publishedAt: row.profile?.publishedAt || null,
     }];
   },
   actions() {
