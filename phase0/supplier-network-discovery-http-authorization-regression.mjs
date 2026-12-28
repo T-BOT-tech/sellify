@@ -80,6 +80,7 @@ try {
     status: 'PUBLISHED',
   }, { userId: owner.id });
 
+  const tenantOrganizationId = store.getDatabaseForTests().prepare('SELECT organization_id FROM tenants WHERE chat_id=?').get(tenant.chatId)?.organization_id;
   const marketplaceProductId = 'public_discovery_' + suffix;
   store.getDatabaseForTests().prepare(
     'INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)'
@@ -243,7 +244,7 @@ try {
   assert.equal(publicSupplierOpportunity.candidate.sourceEntityId, null);
   assert.equal(publicSupplierOpportunity.candidate.organizationId, null);
   const publicSupplierPayload = JSON.stringify({ candidate: publicSupplierCandidate, opportunity: publicSupplierOpportunity });
-  for (const internalId of [tenant.organizationId, marketplaceProductId]) {
+  for (const internalId of [tenantOrganizationId, marketplaceProductId]) {
     if (internalId) assert.equal(publicSupplierPayload.includes(internalId), false,
       'anonymous supplier candidate and opportunity must not disclose internal IDs');
   }
