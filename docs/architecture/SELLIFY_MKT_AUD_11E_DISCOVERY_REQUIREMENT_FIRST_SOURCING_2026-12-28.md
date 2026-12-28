@@ -4101,3 +4101,43 @@ If the existing UI refresh/review behavior already prevents silent acceptance un
 No general price history, Pricing engine, Quote requirement, workflow framework, or new authority is justified by this finding.
 
 **Status:** source-tracing refinement only. No tests, browser journey, Android preview or production transaction was executed. No runtime, schema, migration, permissions, tests, deployment or production behavior changed.
+
+---
+
+## Appendix AB — Public Supplier Network discovery completeness beyond the first 500 participants
+
+**Audit date:** 2026-12-28  
+**Related implementation:** PR #467, branch `marketplace/public-supplier-discovery`.  
+**Related consumer:** PR #468, buyer Requirement-to-public-supplier matching.
+
+### AB.1 Defect and bounded correction
+
+The public Supplier Network discovery path previously selected only the first 500 eligible participants in organization-name order before applying the search and matching logic in application code. A relevant supplier after that first page could therefore be omitted even when its public profile or published child records matched the buyer's search.
+
+The correction replaces the single fixed first-page read with keyset pagination over the eligible participant set. Pages are ordered by organization name using `COLLATE NOCASE`, then organization ID as a deterministic tie-breaker. The next page uses the last row's name and ID as its cursor. Existing public eligibility rules, visibility filtering, matching, ranking and output limit remain in place.
+
+### AB.2 Regression evidence
+
+A scale regression inserts 500 alphabetically earlier public decoy suppliers and one matching public supplier after them. It then searches for the target's distinctive public profile text and asserts that exactly the target is returned.
+
+- Public Supplier Network discovery workflow: `52369615959` — **PASS**, including the matching supplier beyond the first 500 participants.
+- Full Sellify CI workflow: `52369616246` — **PASS**, all five jobs, on PR #467 head `f227ec427ffabbb6a1b16148b821a16015d334e9`.
+- Additional supplier trust qualification, discovery HTTP authorization, activation authorization, pricing, cart currency, public seller discovery, local Requirement and Supplier Network capacity/performance visibility workflows on that head also completed successfully.
+
+This establishes the tested completeness case and regression coverage. It is not a claim of production-scale capacity or performance.
+
+### AB.3 Remaining performance and consistency limits
+
+The current implementation still materializes all eligible participant rows before evaluating their public child records. For each participant it separately reads catalog, capabilities, service areas, capacity, commercial terms, qualifications and trust evidence. Keyset pagination removes the silent first-page omission but does not by itself reduce the total candidate work or eliminate the per-participant query pattern.
+
+No latency benchmark, query-count benchmark, concurrent-write consistency test or larger-scale load test was part of the cited passing regression. The result must not be described as a performance optimization or a complete scalability certification.
+
+Before making further performance changes, measure representative participant counts and query counts, then determine whether public search terms and supported filters can be safely pushed into SQL without changing visibility semantics, matching results, stable ordering or the existing Discovery Fabric consumer contract. Avoid raising the page size or introducing a separate search index without evidence.
+
+### AB.4 PR and release boundary
+
+PR #467 remains draft and unmerged. PR #468's browser persistence regression passed on its own earlier merge ref, but its base still points to the earlier #467 head and must be restacked and revalidated against the updated #467 branch before the stacked work can be considered jointly validated.
+
+No merge, deployment, production transaction, schema migration or main-branch change is implied by these test results.
+
+**Status:** implementation and targeted regression are present on the draft PR #467 branch; the >500 completeness case and full CI are verified on the cited head. Performance benchmarking, concurrent consistency and downstream PR #468 restacking remain open.
