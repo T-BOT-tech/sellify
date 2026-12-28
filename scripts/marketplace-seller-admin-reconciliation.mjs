@@ -134,6 +134,10 @@ function analyzeDatabase(db) {
       result.reasonCodes.push('ASSIGNMENT_AUDIT_HISTORY_MISSING');
       return result;
     }
+    if (!latest.organization_id || !same(latest.organization_id, row.organization_id)) {
+      result.reasonCodes.push('ASSIGNMENT_EVENT_ORGANIZATION_PROVENANCE_MISSING_OR_MISMATCHED');
+      return result;
+    }
     if (latest.result !== 'success') {
       result.authorityClassification = 'INCONSISTENT';
       result.reasonCodes.push('LATEST_ASSIGNMENT_AUDIT_NOT_SUCCESSFUL');
