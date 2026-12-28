@@ -202,7 +202,39 @@ The MKT-AUD-11E draft records exact-head CI success for #465–#467, but it also
 
 The same audit says durable buyer Requirement submission requires a server-verifiable buyer principal/represented-party authority. Connected-seller Proposal authorship requires an explicit seller-side authority; existing Marketplace order roles do not automatically grant Proposal authorship. A seller-side Quote handoff also requires a verified buyer Customer relationship and explicit seller action. The current Customer contact match is not proof of buyer identity or representation. Authentication/OIDC implementation remains paused; do not resume it or invent identity mappings as a shortcut.
 
-**Most actionable next bounded activity:** review the existing MKT-DISC-02A recommendation in PR #495: approve or reject the typed Discovery result/action contract semantics (contract/provider/source versions, evidence provenance and freshness, visibility, privacy-safe references, semantic affordances, and partial-provider status). This is a decision review using existing Discovery contracts—not a new registry, search engine, route, workflow engine or runtime implementation. If approved, the existing audit sequences the schema/compatibility tests and action/source mapping next.
+**Most actionable next bounded activity:** review the existing MKT-DISC-02A recommendation in PR #495. The initial source review below narrows the decision; it is a recommendation, not an accepted contract or implementation authorization.
+
+#### MKT-DISC-02A — initial source review (proposed, not accepted)
+
+Current-main files inspected:
+- `backend/lib/discovery/unified-discovery.js` — existing `UNIFIED_DISCOVERY_VERSION` 1.0 response envelope and `unifiedDiscoveryContract()`.
+- `backend/lib/discovery/provider-registry.js` — existing provider registration with provider version, entity types, capabilities and filters.
+- `backend/lib/discovery/opportunity-model.js` — existing derived, non-persistent opportunity and action normalization.
+- `backend/lib/discovery/marketplace-product-provider.js`, `marketplace-organization-provider.js`, `supplier-network-provider.js` — existing current-main provider projections.
+- `backend/server.js` — `handleUnifiedDiscovery` provider selection and private Supplier Network authorization boundary.
+
+Recommended decision:
+
+1. **Extend the existing Discovery Fabric contract.** Keep `unifiedDiscoveryContract()` and `discoverUnified()` as the one composition authority. Do not create a second registry, search engine, result database or action framework.
+2. **Type only source-backed result kinds initially.** Current main establishes product, seller-organization and tenant-scoped supplier candidates. The separate `supplier-network.public` provider exists only in an unmerged branch. Offering and external-offer result kinds remain out until their source contracts and adapters are real.
+3. **Replace executable-looking route hints with semantic affordances.** Current provider actions carry raw HTTP methods and paths. The response should identify the owning authority, target reference, action meaning and preconditions—not tell a client to execute an arbitrary route. The owning domain must validate and execute its own command.
+4. **Preserve source provenance and uncertainty.** Distinguish contract version, provider version and canonical source revision. Carry per-evidence issuer/source, observed time and validity where the source actually supplies them. Missing revision/time remains `UNKNOWN`; never substitute discovery evaluation time for evidence freshness.
+5. **Represent provider-level partial failure.** Current federation calls providers sequentially and aborts when one throws. Add explicit provider outcomes such as `SUCCESS`, `PARTIAL`, `UNAVAILABLE`, `TIMED_OUT` and `NOT_REQUESTED` so one provider outage is not misrepresented as no supply or allowed to erase successful results.
+6. **Enforce public/private provider selection on the server.** Current `handleUnifiedDiscovery` accepts requested provider IDs and requires a tenant session when the private `supplier-network` provider is included. Keep that private boundary. Add an explicit server-side public provider allowlist before the separate public Supplier Network provider is exposed; a client-supplied provider list or audience is not authorization.
+7. **Use three-valued preconditions.** Discovery-time preconditions are advisory: `SATISFIED`, `UNSATISFIED`, `UNKNOWN`. Recheck authorization, eligibility, freshness and domain rules when the participant performs the action.
+
+Minimum acceptance evidence for this decision:
+- Positive/negative schema fixtures for each currently supported result kind and rejection of unknown kinds.
+- Public request cannot invoke tenant-only providers; private provider still requires server-side session and permission.
+- Public supplier fields and references are allowlisted; internal IDs and private evidence do not leak.
+- Stale/missing source revision or evidence timestamps remain explicitly unknown.
+- A provider timeout/failure preserves other providers' successful results and reports the affected provider.
+- No discovery affordance itself creates a Requirement, Invitation, Proposal, Quote, Order, Payment, Inventory reservation or operational commitment.
+- Every action maps to a real owning-domain journey and is revalidated by that authority.
+
+**Non-goals:** no persistent search index, new search stack, universal action registry, new workflow engine, durable Marketplace Requirement API, identity/OIDC work, new transaction route, AI/agent runtime or microservice split. The immediate value is contract safety and truthful federation, not abstraction for its own sake.
+
+This is a bounded contract decision using existing code and existing audit PR #495. It should be reviewed and accepted before any MKT-DISC-02B schema/validator or runtime task is opened.
 
 For a first low-risk public Marketplace pilot, local-only Requirement preparation plus public discovery is a candidate, but it is not a complete durable sourcing or commercial transaction. A full Requirement → Invitation → Proposal → Quote journey remains gated by the buyer and seller authority decisions. The physical-product → accepted order → Inventory/Warehouse → Fulfillment/Delivery journey remains another candidate; compare its real demand and current readiness rather than selecting it automatically.
 
