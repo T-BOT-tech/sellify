@@ -4139,8 +4139,9 @@ Before making further performance changes, measure representative participant co
 - PR #467 remains draft and unmerged at head `247106b6c364f1c03e588f8df9a29e6678a994bf`.
 - PR #468 remains draft and unmerged. Its base now points to the exact current #467 head `247106b6c364f1c03e588f8df9a29e6678a994bf`; its current head is `c5f590d65188aa6a10f0e2c711447bf728c8933b`.
 - The stacked history was integrated using clean two-parent merge commits after comparing both branch diffs from their shared merge base and confirming disjoint changed paths. The resulting #468 comparison is 0 commits behind its base. This is a merge-based integration, not a linear rebase.
-- The #467 public Supplier Network discovery benchmark workflow passed on #467 head. Full Sellify CI run `52372793340` was still in progress when this audit update was prepared.
-- PR #468's earlier mobile-viewport browser persistence workflow passed on its pre-restack head `c996f6465076ef5b43ed1fb675eb77700e2e9871`. A new assertion now checks that the merged public supplier evidence preserves publication time without mislabeling it as observation time. A full exact-head Actions run for the new combined #468 head remains outstanding.
+- The #467 public Supplier Network discovery benchmark workflow passed on #467 head. Full Sellify CI run `52372793340` completed with all five jobs successful on that exact head.
+- On the new combined PR #468 head `c5f590d65188aa6a10f0e2c711447bf728c8933b`, the dedicated Marketplace Requirement Public Supplier Matching regression passed (`52373077632`), including the new publication-provenance assertions. The mobile-viewport browser persistence workflow also passed (`52373077650`): save → IndexedDB → reload → resume/edit → delete, with no Requirement/RFQ/invitation write requests.
+- The other targeted Marketplace, Supplier Network, pricing and authorization workflows observed on that #468 head also completed successfully. Full Sellify CI run `52373077698` was still in progress when this audit update was prepared.
 
 No merge, deployment, production transaction, schema migration or main-branch change is implied by these test results.
 
