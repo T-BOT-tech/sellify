@@ -424,7 +424,6 @@ function selfTest() {
     const rows = report.rows;
     const byId = Object.fromEntries(rows.map(row => [row.assignmentId, row]));
     const summary = summarizeReport(report);
-    console.log('Candidate diagnostics: ' + JSON.stringify(rows.map(row => ({ id: row.assignmentId, candidate: row.proposalPermissionCandidate, reason: row.proposalPermissionCandidateReason, authority: row.authorityClassification, scope: row.scopeClassification }))));
     assert.equal(summary.detailRowsOmitted, true);
     assert.equal(Object.hasOwn(summary, 'rows'), false);
     assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
