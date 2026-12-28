@@ -120,7 +120,7 @@ await upsertSupplierNetworkCommercialTerms(publicSupplier.tenant.chatId, {
 }, publicSupplier.actor);
 await upsertSupplierNetworkCommercialTerms(publicSupplier.tenant.chatId, {
   subjectType: 'PRODUCT',
-  subjectId: hiddenProductId,
+  subjectId: productId,
   supportedCurrencies: ['USD'],
   wholesaleCapable: true,
   visibility: 'NETWORK',
