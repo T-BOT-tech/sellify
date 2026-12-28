@@ -5363,7 +5363,7 @@ async function discoverSupplierNetworkWithVisibility(chatId, input={}, actor=nul
     const relationship = !publicOnly && Boolean(db.prepare("SELECT 1 FROM procurement_supplier_relationships WHERE buyer_organization_id=? AND supplier_organization_id=? AND status='ACTIVE'").get(String(buyerOrg),sid));
     const visible = v => publicOnly ? v === 'PUBLIC' : supplierNetworkDiscoveryVisible(buyerOrg,sid,v);
     if(!visible(supplier.profile_visibility)) continue;
-    const profile={displayName:supplier.display_name,description:supplier.description||'',businessCategories:parseJSON(supplier.business_categories_json,[]),serviceSummary:supplier.service_summary||'',visibility:supplier.profile_visibility};
+    const profile={displayName:supplier.display_name,description:supplier.description||'',businessCategories:parseJSON(supplier.business_categories_json,[]),serviceSummary:supplier.service_summary||'',visibility:supplier.profile_visibility,publishedAt:supplier.published_at||null};
     const catalog=db.prepare(`SELECT l.*,p.product_json FROM supplier_network_catalog_listings l LEFT JOIN catalog_products p ON p.chat_id=(SELECT t.chat_id FROM tenants t WHERE t.organization_id=l.organization_id ORDER BY t.chat_id LIMIT 1) AND p.product_id=l.product_id WHERE l.organization_id=? AND l.status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
     const capabilities=db.prepare(`SELECT * FROM supplier_network_capabilities WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
     const areas=db.prepare(`SELECT * FROM supplier_network_service_areas WHERE organization_id=? AND status='ACTIVE'`).all(sid).filter(r=>visible(r.visibility));
