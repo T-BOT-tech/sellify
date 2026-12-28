@@ -3268,3 +3268,253 @@ Add the following explicit decision to Issue #446 and the accepted Listing/Selle
 **Appendix V conclusion:** MKT-REF-01 is not an additional identity subsystem. It is a missing public contract for the Marketplace-owned entities that Issue #446 already intends to create. Add the decision to that contract before implementation so all future experiences reuse one governed reference model.
 
 **Appendix V is documentation-only.** No issue, PR, runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior was changed.
+
+
+---
+
+## Appendix W — Commercial outcome lineage, component execution and evidence-backed completion
+
+**Audit date:** 2026-12-28  
+**Main baseline:** `56ce6332571670af1a42bc9bf952aa28dac81014`  
+**Purpose:** connect requirement-first sourcing and Marketplace Listing work to the wider Sellify commercial journey: proposal, quote, accepted order, domain-owned commitments, execution, evidence, settlement and outcome.  
+**Related strategic sources:** Part 2 Stages 9B–9G (especially multi-party commerce, outcome-based commerce, lifecycle architecture, canonical events and critical journeys); Commercial Architecture Refinement v1.1 (component traceability, partial outcomes and domain-owned operational commitments).  
+**Status:** Source/document reconciliation and architecture gap analysis; no runtime journey or tests executed in this appendix.
+
+### W.1 The strategic opportunity is a verified commercial outcome, not merely a successful checkout
+
+Part 2 explicitly expands Sellify beyond listing and checkout into a connected network journey:
+
+`Discover → Express intent → Match and compose → Commit → Coordinate execution → Assure and settle → Expand and improve`
+
+The journey is deliberately non-linear. Different commercial models can enter, repeat or skip stages. The governing outcome is one coherent customer proposition while preserving independent authority for every seller, supplier, logistics provider, service provider, verifier and payment participant.
+
+The current Marketplace audit work is already addressing the front half:
+- public and supplier discovery;
+- buyer-local and durable Requirement boundaries;
+- Invitations, supplier Proposals and Clarifications;
+- explicit handoff to the canonical Commerce Quote;
+- Listing and Seller Participation;
+- public seller/listing references and safe cross-channel discovery.
+
+The next leverage point is to ensure that the accepted commercial proposition can be followed through the real commitments and evidence that make the outcome true. Without this connection, Sellify risks making discovery and negotiation increasingly capable while leaving the buyer's final result fragmented across unrelated order, booking, fulfillment, logistics, payment and evidence screens.
+
+**Target principle:** one coherent outcome view, many domain-owned commitments, and a traceable evidence chain. Do not create one universal order state machine or one new outcome authority that takes ownership away from existing domains.
+
+### W.2 Important source reconciliation — the Quote-to-Order bridge is no longer missing
+
+A material documentation drift was found.
+
+The current-main Offering Composition contract (`docs/SELLIFY_OFFERING_COMPOSITION_CONTRACT_v1.0.md`, blob `10bcbd75c6d7376a0a40484d7c7ad30fd42caddb`) still describes the accepted Quote → canonical Commerce Order bridge as missing and lists it as future implementation work.
+
+The current-main commercial-core audit (`docs/architecture/SELLIFY_COMMERCIAL_CORE_CURRENT_MAIN_WAVE0_EVIDENCE_AUDIT.md`, blob `8ab2c8996882f033eee4f1f1192ba8714ca62791`) reports that accepted Quote → Commerce Order conversion is implemented and CI-tested. It also classifies Offering component operational traceability as partial and complete accepted-Order operational orchestration as flow-specific/domain-owned rather than universal.
+
+The current-main B4 contract (`docs/commerce/B4-accepted-quote-to-commerce-order-contract.md`, blob `61514c060c94d786c09fb39277d3bbc50a4f3c04`) and regression (`phase0/b4-accepted-quote-to-commerce-order-regression.mjs`, blob `714d7438d419830fa22393160561b16789603dd2`) substantiate the newer state:
+- Migration 92 records one conversion per organization/Quote and protects idempotency-key use.
+- `createOrderFromAcceptedQuote` uses a transactional conversion, preserves Quote line snapshots, records conversion lineage and writes its audit event in the same transaction.
+- The route is authenticated and tenant/organization scoped.
+- The regression covers replay/conflict, concurrent retry convergence, snapshot preservation, authorization denial, tenant isolation, audit-failure rollback and canonical Orders projection.
+- Hybrid Offering components appear on converted Order lines with Offering/version/component references.
+- Conversion creates an UNPAID payment linkage shell, not captured funds or a ledger posting.
+- Conversion does not create a Service Booking, reserve/move Inventory or post a financial ledger entry.
+
+**Correct current classification:** Quote → Commerce Order conversion exists and is regression-covered on the audited main baseline. Do not reopen or rebuild it. The remaining gap is the next traceability/handoff stage.
+
+The Offering contract should be corrected in a separate documentation-only maintenance change after the current owner approves its exact status language. At minimum, distinguish:
+1. Offering management foundation — implemented.
+2. Offering-aware Quote snapshots — implemented within current B2B Quote contract.
+3. Accepted Quote → canonical Commerce Order — implemented and CI-tested.
+4. Component → domain request/commitment → execution/evidence traceability — partial/incomplete.
+5. Public Marketplace Offering selection — not established in the current checkout path.
+6. Complete cross-domain outcome view — not established as a universal capability.
+
+The older Batch B progress and other historical handoffs must also be labeled as point-in-time snapshots, not current status. Do not silently rewrite historical audit conclusions; add a dated superseding status or current-main addendum.
+
+### W.3 Existing authority and handoff map
+
+| Journey fact | Current canonical owner | Current evidence and boundary |
+|---|---|---|
+| Requirement, Invitation, supplier Proposal and Clarification | Marketplace sourcing capability (target design; durable implementation status must be rechecked) | Distinct from internal Procurement Demand/RFQ and from Discovery Opportunity. |
+| Seller commercial Quote | Commerce / B2B Quote | Server-evaluated Catalog and Offering snapshots; Quote lifecycle and acceptance. |
+| Accepted sell-side Order | Commerce | B4 conversion preserves accepted Quote facts and conversion lineage. Not the buyer's Procurement Purchase Order. |
+| Payment transaction, evidence, refund and settlement | Payment Core | B4 creates only an UNPAID linkage shell; Payment Core owns subsequent financial lifecycle. |
+| Physical stock and movements | Inventory | Separate movement/reservation authority; Quote conversion does not reserve or move stock. |
+| Service appointment/resource commitment | Service Booking and its resource/scheduling authority | Separate lifecycle; not created merely by Quote conversion. |
+| Delivery and fulfillment | Core Fulfillment / Logistics | Existing domain authorities and regressions; handoff is flow-specific, not automatic for every Order. |
+| Supplier purchase/receiving | Procurement and Inventory | Buyer-side Purchase Order and receiving remain distinct from seller Commerce Order. |
+| Evidence review and trust decision | Trust/Verification and the relevant governance authority | Evidence submission is not the same as verification or eligibility decision. |
+| Dispute, appeal and remedy | Governance/Cases plus the affected commercial/operational owner | A case must not rewrite accepted commercial facts or fabricate completion. |
+| Overall buyer-facing outcome | Derived experience/read model over owner facts | May coordinate and summarize; must not become a competing canonical commitment authority. |
+
+### W.4 Traceability is the missing connective tissue
+
+The target lineage for a composed or multi-party outcome is:
+
+```text
+Marketplace Requirement
+  → Invitation(s)
+  → Supplier Proposal(s) and Clarification(s)
+  → Commerce Quote
+  → accepted Quote snapshot
+  → Commerce Order
+  → Order line / Offering component
+  → domain-owned request
+  → accepted/rejected domain commitment
+  → scheduling / allocation / assignment
+  → execution
+  → evidence submission
+  → evidence review / outcome assessment
+  → component completion or exception
+  → overall outcome projection
+  → Payment / settlement and any dispute or remedy
+```
+
+This is a **reference and evidence graph**, not a proposal for a graph database or universal workflow engine. Each edge must be typed, scoped, provenance-bearing and owned by the domain that creates it.
+
+Current evidence establishes the Quote → Order conversion and some Offering metadata on converted Order lines. It does not establish complete durable links from each component/Order line to every relevant operational request, accepted commitment, execution record and evidence record. The commercial-core audit explicitly classifies this area as partial/incomplete.
+
+For Marketplace sourcing, the Requirement/Proposal-to-Quote relationship must also remain explicit. A proposal is not itself a canonical seller Quote; the explicit Commerce handoff remains necessary. The buyer's Requirement and supplier's Proposal must not be rewritten into an accepted Order.
+
+### W.5 Minimum cross-domain lineage contract
+
+Before implementing a shared buyer outcome projection, define the smallest common reference envelope for cross-domain relationships. It should include:
+
+- `relationshipId`: stable identifier for the specific lineage edge or handoff, not a new universal business entity.
+- `relationshipType`: explicit semantic edge, such as `QUOTE_LINE_FROM_PROPOSAL`, `ORDER_LINE_FROM_OFFERING_COMPONENT`, `ORDER_LINE_TO_SERVICE_REQUEST`, `ORDER_LINE_TO_FULFILLMENT`, `ORDER_TO_PAYMENT`.
+- `source`: owner-qualified source entity and revision.
+- `target`: owner-qualified target entity and revision, once created.
+- `commercialContext`: Quote/Order and relevant line/component reference, where applicable.
+- `participantContext`: represented party, acting participant and explicit authority context where the operation requires it.
+- `scope`: tenant/organization/location or external relationship scope as applicable.
+- `state`: handoff state owned by the initiating/receiving contract; never copy a domain's state into a new authority without provenance.
+- `timestamps`: requested, accepted/rejected, last observed and completed times as separate facts.
+- `provenance`: originating command/event/reference and source revision.
+- `idempotency/concurrency`: safe retry and stale-write behavior for the handoff.
+- `visibility`: audience-specific projection policy; internal provider IDs and private evidence are not public by default.
+
+Do not require every edge to contain every field when irrelevant. Do require owner-qualified references, stable relationship semantics, provenance and safe retry behavior. Prefer existing canonical IDs and audit/outbox contracts where they satisfy these semantics.
+
+### W.6 State model: never flatten a multi-party outcome into one misleading status
+
+The overall experience should derive an understandable summary from component facts while preserving each component's own lifecycle. At minimum distinguish:
+
+- Not requested.
+- Request pending delivery.
+- Received / awaiting assessment.
+- Accepted or rejected by the owning domain.
+- Scheduled / awaiting allocation.
+- Allocated / assigned.
+- In execution.
+- Evidence pending.
+- Evidence submitted / under review.
+- Completed and verified (only where the responsible authority has made that decision).
+- Partially completed.
+- Blocked / exception.
+- Cancelled / withdrawn.
+- Unknown / stale / reconciliation required.
+
+These are conceptual cross-domain presentation states, not a universal state enum to impose on Inventory, Booking, Logistics, Fulfillment, Payment or Trust.
+
+Rules:
+- A sent command is not an accepted commitment.
+- A notification is not proof that a domain accepted a request.
+- Order accepted is not Inventory reserved, Booking confirmed, delivery assigned or work completed.
+- Evidence uploaded is not evidence verified.
+- Payment authorized, captured, settled and reconciled remain distinct Payment Core facts.
+- A timeout or missing response is UNKNOWN until the owner domain is reconciled.
+- One failed component must not erase already completed components.
+- Partial completion, substitution, cancellation, refund and compensation must preserve accepted terms and the affected participant's authority.
+- The parent outcome may be `PARTIALLY_COMPLETE`, `BLOCKED` or `RECONCILIATION_REQUIRED` even when some component commitments are complete.
+
+### W.7 Cross-experience and hybrid UI leverage
+
+One lineage contract enables several purpose-built experiences without duplicating commercial state:
+
+| Experience | High-value presentation |
+|---|---|
+| Public Marketplace / buyer My Activity | One coherent request/Quote/Order/outcome timeline; distinguish pending, accepted, unknown, partial and verified facts. |
+| Seller Center | Only the seller's own Quote, Order lines, commitments, required actions, evidence and exceptions. |
+| Business Workspace | Cross-channel commercial and operational overview with owner-authorized actions and blockers. |
+| Supplier/provider experience | Only the participant's assigned proposal, supply/service commitment, execution and evidence responsibilities. |
+| Network Operations | Moderation, trust evidence, policy decisions, escalations and disputes under explicit platform authority. |
+| Partner API / embedded experience | Typed, scoped references and status projections; no access to unrelated parties' records. |
+| Mobile/PWA offline | Cached public/authorized read models and locally prepared evidence/actions with explicit pending sync; never display local queue state as accepted or verified. |
+
+Use the hybrid UI selectively:
+- Stable designed UI for the overall outcome shell and critical decision controls.
+- Reactive state for quantities, component selection, progress and exceptions.
+- Local-first capture for drafts and evidence queues, with visible provisional state.
+- Workflow/state-machine UI for accept/reject, schedule, assign, execute, verify and dispute transitions.
+- Streaming/refreshable projections only where a real owner event or polling contract exists.
+- Schema-driven UI for bounded, validated evidence and request forms.
+- Headless APIs for partners and embedded channels.
+- Future generative/agentic presentation remains deferred; human approval and server authority remain mandatory.
+
+### W.8 Reuse and revenue leverage
+
+The strongest reuse is not a new universal workflow engine. It is the same small set of cross-domain contracts and evidence semantics reused across high-value commercial scenarios:
+
+1. **Product + service outcomes:** product Order line links to Inventory/Fulfillment; installation line links to Service Booking; both appear in one buyer outcome.
+2. **Wholesale and sourcing:** Requirement → Proposals → Quote → Order → supplier/receiving/fulfillment links, while Procurement retains its separate buyer-side PO.
+3. **Agricultural/commercial field outcomes:** a buyer's requirement can compose inputs, transport, field service and evidence without forcing all providers into one Sellify tenant.
+4. **Rental and asset use:** commercial acceptance remains separate from asset reservation, handover, return inspection and damage evidence.
+5. **Subscriptions/recurring services:** each period or service instance has its own commitment and evidence; recurring billing authority remains distinct.
+6. **Cross-border/multi-provider commerce:** seller, logistics, inspection and financial participants keep their own authority and evidence, while the buyer sees one explainable outcome.
+
+This enables new network revenue from sourcing coordination, partner services, verification, logistics/fulfillment integrations and outcome-based propositions. These are opportunity hypotheses, not proven revenue forecasts. Prioritize only after the corresponding participant journey, willingness-to-pay and operating cost are validated.
+
+### W.9 Bounded implementation package — MKT-OUT-01
+
+**Outcome:** make component-level and multi-party commercial outcomes traceable from accepted commercial facts to domain-owned commitments and evidence, without creating duplicate operational authority.
+
+**Prerequisites:**
+- Preserve the completed B4 Quote → Order bridge; do not rebuild it.
+- Reconcile current main, B4 contract/regression and the exact domain source contracts again before implementation.
+- Reconcile the stale Offering/Pricing/Batch B documents through a dated status correction.
+- Confirm the Marketplace Requirement/Proposal durable lifecycle and the explicit Proposal → Commerce Quote handoff before including sourcing lineage.
+- Keep identity/OIDC implementation paused; use only already-authorized identity/authority contracts.
+- No migration number is reserved by this audit.
+
+**Work sequence:**
+1. Build a source-backed line-level traceability matrix for Catalog lines, Offering components, Marketplace-originated Quotes, service lines, physical goods, logistics and external seller offers.
+2. Identify which canonical domain request/commitment records already exist for each line type and the exact command that creates them.
+3. Define owner-qualified lineage references and idempotent handoff semantics. Persist only missing relationships; do not duplicate the owner domain's record.
+4. Define the outcome projection as a rebuildable, audience-scoped read model over canonical records/events. It must not authorize or mutate domain state.
+5. Add partial/unknown/stale/reconciliation states and explicit exception paths; preserve completed component facts when another component fails.
+6. Connect buyer, seller, provider and operator experiences through the same lineage contract, each with a different permission-filtered projection.
+7. Validate end-to-end on at least two materially different journeys: (a) Product + Installation + Delivery and (b) Requirement → Proposal → Quote → multi-party fulfillment.
+8. Verify retry, timeout-after-commit, duplicate delivery, stale revision, revocation, partial completion, substitution, cancellation, refund and evidence-review paths.
+
+**Acceptance criteria:**
+- Each accepted Quote line and Offering component can be traced to its corresponding canonical Order line.
+- Each operational request/commitment has a typed, owner-qualified relationship to the originating commercial line where applicable.
+- Domain state is read from the domain owner; the outcome projection does not invent or overwrite it.
+- Partial, unknown, stale and exception states remain visible and explainable.
+- A component failure does not erase successful work or misrepresent the overall outcome.
+- Payment authorization/capture/settlement and evidence submitted/verified remain distinct.
+- Buyer, seller and partner views reveal only authorized information.
+- Existing B4 conversion, Procurement PO, Payment Core, Inventory, Booking, Fulfillment and Logistics authority boundaries remain intact.
+- The same contracts support web, mobile/PWA, Workspace, Seller Center and partner APIs without channel-specific business logic forks.
+- The outcome projection can be rebuilt from canonical owner records and reliable event/audit references.
+
+**Stop conditions:**
+- Stop if the design requires a universal state machine or a new central operational authority.
+- Stop if an Order or Offering snapshot is mutated to mirror later domain state.
+- Stop if a notification, local queue, provider callback or uploaded evidence is treated as authoritative without owner validation.
+- Stop if the proposed lineage duplicates an existing domain record or requires broad speculative schema changes.
+- Stop if public/partner projections expose private participant IDs, contact data or evidence.
+- Stop if identity/OIDC or platform reviewer authority must be reactivated to make the proposed flow appear functional.
+
+### W.10 Documentation and evidence maintenance decisions
+
+The following source documents are not equally current:
+- Current-main commercial-core audit: latest audited commercial authority/status synthesis.
+- B4 conversion contract and regression: specific implementation and test evidence for Quote → Order.
+- Offering Composition contract v1.0: still useful for invariants and boundaries, but its bridge status is stale against current main.
+- Pricing Evaluation contract and Batch B progress documents: require exact current-main reconciliation before being used as delivery authority.
+- Part 2 Stages 9B–9G and Commercial Architecture Refinement v1.1: governing target architecture, not claims about current implementation.
+
+**Opportunity:** maintain a compact current-main capability status register with source SHA, evidence date, implementation status, exact tests/CI status and superseded-document pointers. This should replace repeated contradictory status statements, not become another large duplicate architecture document. The existing implementation register is stale and should not be treated as authoritative until refreshed from current main and active PRs.
+
+**Appendix W conclusion:** the next high-leverage commercial capability is not another checkout engine. It is a small, typed, auditable lineage and handoff contract that connects demand and accepted commercial facts to independent operational commitments, execution evidence and truthful outcome presentation. This is the connective layer that makes Sellify a real commercial network.
+
+**Appendix W is documentation-only.** No runtime source, tests, schema, migration, permission, authentication, deployment or production behavior was changed.
