@@ -76,9 +76,16 @@ async function enterMarketplace(page) {
   // Guest-mode boot may open Settings to prompt for optional workspace setup.
   // Close that unrelated modal so it cannot block the public Marketplace journey.
   await page.getByRole('button', { name: 'Describe what you need' }).waitFor({ state: 'visible', timeout: 15000 });
-  const closeSettings = page.locator('#settingsModal button[aria-label="Close Settings"]');
-  if (await closeSettings.isVisible().catch(() => false)) await closeSettings.click();
-  await page.locator('#settingsModal.open').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+  const openSettings = page.locator('#settingsModal.open');
+  if (await openSettings.count()) {
+    const closeSettings = openSettings.locator('button[aria-label="Close Settings"]');
+    await closeSettings.waitFor({ state: 'visible', timeout: 5000 });
+    // A floating mobile navigation control can overlap the modal in the
+    // emulated viewport. Invoke the actual close button's DOM click handler
+    // rather than letting Playwright's pointer hit-testing click the nav.
+    await closeSettings.evaluate(button => button.click());
+    await openSettings.waitFor({ state: 'detached', timeout: 5000 });
+  }
 }
 
 try {
