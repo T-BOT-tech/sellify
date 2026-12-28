@@ -1,0 +1,279 @@
+#!/usr/bin/env node
+// Read-only POL-02 prerequisite: reconcile active Marketplace seller-admin
+// assignments against append-only assignment and membership-role history.
+// This tool never runs migrations and opens the supplied database read-only.
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROLE = 'marketplace_seller_admin';
+const ASSIGN = 'membership.contextual_role.assigned';
+const REVOKE = 'membership.contextual_role.revoked';
+const CREATED = 'membership.created';
+const ROLE_CHANGED = 'membership.role_changed';
+
+function parseMetadata(value) {
+  try {
+    const parsed = JSON.parse(value || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function same(a, b) {
+  return String(a ?? '') === String(b ?? '');
+}
+
+function reconstructActorRole(db, actorUserId, chatId, organizationId, beforeEventId) {
+  const actor = db.prepare(
+    'SELECT id, user_id, role, status FROM memberships WHERE user_id = ? AND chat_id = ?'
+  ).get(actorUserId, chatId);
+  if (!actor) return { classification: 'UNKNOWN', reason: 'ACTOR_MEMBERSHIP_NOT_FOUND' };
+
+  const events = db.prepare(
+    "SELECT id, action, entity_id, metadata_json, organization_id FROM audit_events " +
+    "WHERE chat_id = ? AND entity_type = 'membership' AND entity_id = ? AND id < ? " +
+    "AND action IN (?, ?) ORDER BY id"
+  ).all(chatId, actor.id, beforeEventId, CREATED, ROLE_CHANGED);
+
+  let role = null;
+  let sawHistory = false;
+  for (const event of events) {
+    if (event.organization_id && organizationId && !same(event.organization_id, organizationId)) {
+      return { classification: 'INCONSISTENT', reason: 'ACTOR_HISTORY_ORGANIZATION_MISMATCH' };
+    }
+    const meta = parseMetadata(event.metadata_json);
+    if (!meta || !same(meta.userId, actorUserId)) {
+      return { classification: 'INCONSISTENT', reason: 'ACTOR_HISTORY_METADATA_MISMATCH' };
+    }
+    if (event.action === CREATED) {
+      const createdRole = String(meta.role || '').trim().toLowerCase();
+      if (!createdRole) return { classification: 'UNKNOWN', reason: 'MEMBERSHIP_CREATION_ROLE_MISSING' };
+      if (role !== null && role !== createdRole) {
+        return { classification: 'INCONSISTENT', reason: 'CONFLICTING_MEMBERSHIP_CREATION_HISTORY' };
+      }
+      role = createdRole;
+      sawHistory = true;
+      continue;
+    }
+    const from = String(meta.from || '').trim().toLowerCase();
+    const to = String(meta.to || '').trim().toLowerCase();
+    if (!from || !to) return { classification: 'INCONSISTENT', reason: 'ROLE_TRANSITION_METADATA_INCOMPLETE' };
+    if (role === null) {
+      role = from;
+      sawHistory = true;
+    }
+    if (role !== from) return { classification: 'INCONSISTENT', reason: 'ROLE_TRANSITION_CHAIN_MISMATCH' };
+    role = to;
+  }
+  if (!sawHistory || !role) return { classification: 'UNKNOWN', reason: 'ACTOR_ROLE_HISTORY_MISSING' };
+  return {
+    classification: role === 'owner' ? 'OWNER_CONFIRMED' : 'NON_OWNER_CONFIRMED',
+    reason: role === 'owner' ? 'OWNER_AT_ASSIGNMENT_EVENT' : 'NON_OWNER_AT_ASSIGNMENT_EVENT',
+    roleAtAssignment: role,
+    actorMembershipStatusAtReport: actor.status,
+  };
+}
+
+function analyzeDatabase(db) {
+  const required = {
+    membership_roles: ['id', 'membership_id', 'role_id', 'status', 'scope_type', 'scope_id'],
+    memberships: ['id', 'user_id', 'chat_id', 'role', 'status'],
+    tenants: ['chat_id', 'organization_id'],
+    audit_events: ['id', 'chat_id', 'organization_id', 'actor_id', 'action', 'entity_type', 'entity_id', 'metadata_json', 'result'],
+  };
+  for (const [table, columns] of Object.entries(required)) {
+    const actual = new Set(db.prepare('PRAGMA table_info(' + table + ')').all().map(row => row.name));
+    for (const column of columns) {
+      if (!actual.has(column)) throw new Error('Unsupported database schema: ' + table + '.' + column + ' is missing');
+    }
+  }
+
+  const active = db.prepare(
+    "SELECT mr.id AS assignment_id, mr.membership_id, mr.role_id, mr.status AS assignment_status, " +
+    "mr.scope_type, mr.scope_id, m.user_id AS target_user_id, m.chat_id, m.status AS target_membership_status, " +
+    "t.organization_id " +
+    "FROM membership_roles mr JOIN memberships m ON m.id = mr.membership_id " +
+    "LEFT JOIN tenants t ON t.chat_id = m.chat_id " +
+    "WHERE lower(mr.role_id) = ? AND mr.status = 'active' ORDER BY m.chat_id, mr.id"
+  ).all(ROLE);
+
+  const rows = active.map(row => {
+    const events = db.prepare(
+      "SELECT id, chat_id, organization_id, actor_id, action, entity_type, entity_id, metadata_json, result " +
+      "FROM audit_events WHERE entity_type = 'membership_role' AND entity_id = ? AND chat_id = ? " +
+      "AND action IN (?, ?) ORDER BY id"
+    ).all(row.assignment_id, row.chat_id, ASSIGN, REVOKE);
+    const latest = events.at(-1) || null;
+    const result = {
+      assignmentId: row.assignment_id,
+      membershipId: row.membership_id,
+      targetUserId: row.target_user_id,
+      chatId: row.chat_id,
+      organizationId: row.organization_id || null,
+      targetMembershipStatus: row.target_membership_status,
+      scopeType: row.scope_type,
+      scopeId: row.scope_id,
+      scopeClassification: row.scope_type === 'ORGANIZATION' && row.scope_id == null
+        ? 'VALID_ORGANIZATION_SCOPE' : 'INVALID_SCOPE',
+      authorityClassification: 'UNKNOWN',
+      reasonCodes: [],
+      latestAuditEventId: latest?.id ?? null,
+      latestAuditAction: latest?.action ?? null,
+      actorUserId: null,
+      actorRoleAtAssignment: null,
+    };
+
+    if (!latest) {
+      result.reasonCodes.push('ASSIGNMENT_AUDIT_HISTORY_MISSING');
+      return result;
+    }
+    if (latest.result !== 'success') {
+      result.authorityClassification = 'INCONSISTENT';
+      result.reasonCodes.push('LATEST_ASSIGNMENT_AUDIT_NOT_SUCCESSFUL');
+      return result;
+    }
+    if (latest.action !== ASSIGN) {
+      result.authorityClassification = 'INCONSISTENT';
+      result.reasonCodes.push('ACTIVE_ROW_CONFLICTS_WITH_LATEST_REVOCATION');
+      return result;
+    }
+    const meta = parseMetadata(latest.metadata_json);
+    if (!meta) {
+      result.authorityClassification = 'INCONSISTENT';
+      result.reasonCodes.push('ASSIGNMENT_METADATA_INVALID');
+      return result;
+    }
+    const metadataMatches = same(meta.membershipId, row.membership_id)
+      && same(meta.userId, row.target_user_id)
+      && String(meta.role || '').toLowerCase() === ROLE
+      && same(meta.scopeType, row.scope_type)
+      && same(meta.scopeId, row.scope_id);
+    if (!metadataMatches || !same(latest.chat_id, row.chat_id)
+      || (latest.organization_id && row.organization_id && !same(latest.organization_id, row.organization_id))) {
+      result.authorityClassification = 'INCONSISTENT';
+      result.reasonCodes.push('ASSIGNMENT_EVENT_TARGET_OR_SCOPE_MISMATCH');
+      return result;
+    }
+
+    const metadataActor = meta.changedByUserId == null ? null : String(meta.changedByUserId);
+    const columnActor = latest.actor_id == null ? null : String(latest.actor_id);
+    if (metadataActor && columnActor && metadataActor !== columnActor) {
+      result.authorityClassification = 'INCONSISTENT';
+      result.reasonCodes.push('ASSIGNMENT_ACTOR_FIELDS_DISAGREE');
+      return result;
+    }
+    const actorUserId = metadataActor || columnActor;
+    if (!actorUserId) {
+      result.reasonCodes.push('ASSIGNMENT_ACTOR_MISSING');
+      return result;
+    }
+    result.actorUserId = actorUserId;
+    const actorRole = reconstructActorRole(db, actorUserId, row.chat_id, row.organization_id, latest.id);
+    result.authorityClassification = actorRole.classification;
+    result.actorRoleAtAssignment = actorRole.roleAtAssignment || null;
+    result.reasonCodes.push(actorRole.reason);
+    return result;
+  });
+
+  const counts = {
+    activeAssignments: rows.length,
+    ownerConfirmed: rows.filter(r => r.authorityClassification === 'OWNER_CONFIRMED').length,
+    nonOwnerConfirmed: rows.filter(r => r.authorityClassification === 'NON_OWNER_CONFIRMED').length,
+    unknown: rows.filter(r => r.authorityClassification === 'UNKNOWN').length,
+    inconsistent: rows.filter(r => r.authorityClassification === 'INCONSISTENT').length,
+    validOrganizationScope: rows.filter(r => r.scopeClassification === 'VALID_ORGANIZATION_SCOPE').length,
+    invalidScope: rows.filter(r => r.scopeClassification === 'INVALID_SCOPE').length,
+  };
+  return {
+    reportType: 'SELLIFY_MARKETPLACE_SELLER_ADMIN_LEGACY_RECONCILIATION',
+    mode: 'READ_ONLY',
+    generatedAt: new Date().toISOString(),
+    counts,
+    rows,
+    policy: {
+      proposalPermissionEligibleOnlyWhen: 'OWNER_CONFIRMED and VALID_ORGANIZATION_SCOPE, followed by command-time policy checks',
+      unknownOrInconsistent: 'Do not enable Proposal permission; require evidence review and explicit owner ratification',
+      mutationsPerformed: false,
+    },
+  };
+}
+
+function createFixture() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(
+    'CREATE TABLE memberships (id TEXT PRIMARY KEY, user_id TEXT, chat_id TEXT, role TEXT, status TEXT);' +
+    'CREATE TABLE tenants (chat_id TEXT PRIMARY KEY, organization_id TEXT);' +
+    'CREATE TABLE membership_roles (id TEXT PRIMARY KEY, membership_id TEXT, role_id TEXT, status TEXT, scope_type TEXT, scope_id TEXT);' +
+    'CREATE TABLE audit_events (id INTEGER PRIMARY KEY, chat_id TEXT, organization_id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT, result TEXT);'
+  );
+  return db;
+}
+
+function addMember(db, id, userId, role) {
+  db.prepare('INSERT INTO memberships VALUES (?, ?, ?, ?, ?)').run(id, userId, 'chat-1', role, 'active');
+  db.prepare('INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    null, 'chat-1', 'org-1', null, CREATED, 'membership', id, JSON.stringify({ userId, role }), 'success'
+  );
+}
+
+function addAssignment(db, id, targetMembershipId, targetUserId, actorUserId, actorColumn = null, scopeType = 'ORGANIZATION', scopeId = null) {
+  db.prepare('INSERT INTO membership_roles VALUES (?, ?, ?, ?, ?, ?)').run(id, targetMembershipId, ROLE, 'active', scopeType, scopeId);
+  db.prepare('INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    null, 'chat-1', 'org-1', actorColumn, ASSIGN, 'membership_role', id,
+    JSON.stringify({ membershipId: targetMembershipId, userId: targetUserId, role: ROLE, scopeType, scopeId, changedByUserId: actorUserId }),
+    'success'
+  );
+}
+
+function selfTest() {
+  const db = createFixture();
+  try {
+    db.prepare('INSERT INTO tenants VALUES (?, ?)').run('chat-1', 'org-1');
+    addMember(db, 'target', 'target-user', 'staff');
+    addMember(db, 'owner-membership', 'owner-user', 'owner');
+    addMember(db, 'manager-membership', 'manager-user', 'manager');
+    addAssignment(db, 'owner-grant', 'target', 'target-user', 'owner-user');
+    addAssignment(db, 'manager-grant', 'target', 'target-user', 'manager-user');
+    addAssignment(db, 'unknown-grant', 'target', 'target-user', 'missing-history-user');
+    addAssignment(db, 'conflict-grant', 'target', 'target-user', 'owner-user', 'different-actor');
+    addAssignment(db, 'location-grant', 'target', 'target-user', 'owner-user', null, 'LOCATION', 'loc-1');
+    const rows = analyzeDatabase(db).rows;
+    const byId = Object.fromEntries(rows.map(row => [row.assignmentId, row]));
+    assert.equal(byId['owner-grant'].authorityClassification, 'OWNER_CONFIRMED');
+    assert.equal(byId['manager-grant'].authorityClassification, 'NON_OWNER_CONFIRMED');
+    assert.equal(byId['unknown-grant'].authorityClassification, 'UNKNOWN');
+    assert.equal(byId['conflict-grant'].authorityClassification, 'INCONSISTENT');
+    assert.equal(byId['location-grant'].scopeClassification, 'INVALID_SCOPE');
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit_events").get().count, 8);
+    console.log('Seller-admin reconciliation classification fixtures: PASS');
+    console.log('Missing, non-owner, conflicting actor, invalid scope safeguards: PASS');
+    console.log('Analyzer performs no database writes: PASS');
+  } finally {
+    db.close();
+  }
+}
+
+function main() {
+  if (process.argv.includes('--self-test')) return selfTest();
+  const dbPath = path.resolve(process.argv[2] || process.env.SELLIFY_DB_PATH || 'backend/data/sellify.sqlite');
+  if (!existsSync(dbPath)) throw new Error('Database file not found: ' + dbPath);
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only = ON;');
+    const report = analyzeDatabase(db);
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  } finally {
+    db.close();
+  }
+}
+
+try {
+  main();
+} catch (error) {
+  console.error('[seller-admin-reconciliation] ' + (error?.stack || error));
+  process.exitCode = 1;
+}
