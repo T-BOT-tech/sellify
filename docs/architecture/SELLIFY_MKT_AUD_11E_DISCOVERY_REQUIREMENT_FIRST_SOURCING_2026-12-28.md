@@ -2791,3 +2791,183 @@ Commercial leverage: trustworthy cross-provider matching, lower integration dupl
 **Decision:** proceed with the validator contract as the next bounded engineering package after exact-base source revalidation. Keep it dependency-free, pure, typed by trusted provider identity, allowlist-based and pre-matcher. Do not implement it under this strategic audit authorization.
 
 **Appendix S is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior were changed.
+
+
+---
+
+## Appendix T — Public identifier lineage, provider query bounds and Discovery coverage
+
+**Audit date:** 2026-12-28  
+**Status:** source-trace findings; design and risk classification only  
+**Parent:** Appendices R and S  
+**Scope:** trace identifiers from canonical owner records to public Discovery projections; distinguish explicit visibility controls from safe public-reference design; identify where current result limits do not bound provider work.
+
+### T.1 Exact source baseline
+
+The following revisions were inspected:
+
+| Source | Revision | Evidence |
+|---|---|---|
+| `backend/server.js` on main | `3a9eb659639604d015e1e9456aa5c04ccaf7dce5` | Unified Discovery route; request body readers |
+| `backend/lib/store-sqlite.js` on main | `d605e67c52c571b1a574c13c9a633c35fde16dfa` | Tenant Supplier Network query, Marketplace listing query |
+| `backend/lib/discovery/marketplace-product-provider.js` on main | `0e8d29c633eb562ebc6eebd6eb5713b779222ae1` | Public Marketplace product projection |
+| `backend/lib/discovery/marketplace-organization-provider.js` on main | `c53753f8fdca89a4daefd491036ec03b729d44a0` | Public seller organization projection |
+| `backend/lib/discovery/unified-discovery.js` on main | `436401c246aa2dae9b000bc9df49126b5585049d` | Provider orchestration and final result slicing |
+| `backend/lib/store-sqlite.js` on PR #468 branch | `b44df0aee55cb685c803656fe8f3b2fbb8ff5c12` | Public-only Supplier Network query path |
+| `backend/lib/discovery/public-supplier-network-provider.js` on PR #468 branch | `f3065413876e0e41e6cd51599a553f0b944c31e3` | Public Supplier Network projection |
+| PR #468 | head `e1c43d383581c345cf3c4d3c7cdfc72e0788be32` | Draft provider integration; based on PR #467 branch, not main |
+
+PR #468 is still a draft/unmerged branch in the inspected state. Its behavior is not current-main behavior or production evidence. Re-fetch all files at the exact implementation base before any work.
+
+### T.2 Public visibility controls: real and useful, but not the whole privacy contract
+
+The PR #468 public Supplier Network query does enforce meaningful source-level controls:
+
+- Supplier participation must be ACTIVE and discoverable.
+- Supplier profile must be PUBLISHED and have visibility exactly PUBLIC.
+- Each catalog listing, capability, service area, capacity signal, commercial term, qualification and trust-evidence row is filtered to visibility exactly PUBLIC.
+- Public qualifications are restricted to VERIFIED or DOCUMENTED and expired qualifications are excluded.
+- Relationship lookup is not performed for public mode; relationship state is false.
+- Public mode omits the procurement Marketplace integration projection.
+- Public mode does not write the tenant-scoped discovery audit event.
+- The public provider emits no actions.
+
+This is stronger than merely hiding fields in the UI. It is a useful foundation to retain.
+
+However, visibility authorization and identifier publication are different questions. A record being PUBLIC does not automatically make every database key inside it an approved public reference. A separate explicit reference policy is still needed.
+
+### T.3 Identifier lineage and exposure findings
+
+**A. Existing Marketplace product discovery on main**
+
+The main Store query `searchMarketplaceListings()` constructs:
+
+- `seller_id` directly from `tenants.chat_id`;
+- `listing_id` by concatenating `chat_id` and `product_id`;
+- `item_id` from the Catalog product identifier.
+
+The main Marketplace product provider then projects these into:
+
+- `productReference.sellerId`;
+- `seller.sellerId`;
+- `sourceEntityId` via the composite listing ID;
+- the checkout action's `requires.sellerId`.
+
+This means the current Discovery projection carries the legacy tenant/chat identifier into the public-facing candidate and evidence/action lineage. The inspected route permits Marketplace/organization Discovery without a tenant session when tenant Supplier Network federation is not requested. This is a concrete privacy and portability concern, not merely a theoretical concern about UUIDs.
+
+The current checkout action is already not ready for execution because its required payload does not match the inspected checkout consumer contract (Appendix D/R). Replacing the exposed chat ID with a guessed value is not an acceptable fix. The owner must define an approved seller/listing reference that resolves server-side to the correct tenant and Catalog item, without revealing the channel identity.
+
+**B. Seller organization discovery on main**
+
+The organization provider exposes `organizations.id` as `sourceEntityId`, `organizationId` and `organization.id`. The source query also selects a representative tenant internally, although the normalized public candidate does not return that representative tenant field.
+
+An organization UUID may be technically opaque, but no inspected owner contract establishes it as a stable, public, non-authorizing reference. Do not treat unpredictability as publication approval. Establish whether the existing organization ID is intended to be public and stable; otherwise use an owner-approved public reference mapping.
+
+**C. Public Supplier Network on PR #468 branch**
+
+The public-only store path returns `organizationId` as the canonical organization primary key. It also returns:
+
+- supplier catalog `productId`, which references canonical Catalog product identity;
+- capacity `subjectId`, which is the canonical product ID or the Supplier Network capability ID according to `subjectType`;
+- commercial-term `subjectId`, likewise owner-domain subject identity;
+- public qualification status and selected qualification details.
+
+The PR #468 public provider forwards `organizationId` as `sourceEntityId`, `organizationId` and `organization.id`. It forwards capacity `subjectId` into the public candidate. It strips some row IDs, but it does not yet replace all canonical references with a declared public-reference contract.
+
+The owner decision is not that all canonical IDs must be hidden. The decision is that each identifier must be classified as one of:
+1. intentionally public and stable;
+2. internal-only;
+3. partner-scoped or audience-scoped;
+4. temporary implementation identity;
+5. unresolved.
+
+Only category 1 may be emitted directly to an anonymous/public consumer. Other categories need a deliberate owner-approved reference and server-side resolution contract. A public identifier must not itself grant authority.
+
+**D. Evidence timestamp mismatch in PR #468 branch**
+
+The public store projection constructs `profile` without a `publishedAt` property, although the query selects `p.published_at` on the supplier row. The public provider evidence function reads `row.profile?.publishedAt`. On the inspected path this therefore remains null.
+
+This is not evidence that the profile was never published; the profile must be PUBLISHED to qualify. It is evidence that the provider is reading the timestamp from the wrong projection path. Do not fill `observedAt` with publication time: publication time and observation time are distinct. Either expose a separately named `publishedAt` from the selected row or leave observation time UNKNOWN until an actual observation event exists.
+
+### T.4 Resource-bound findings
+
+**A. Main Marketplace product provider**
+
+- `searchMarketplaceListings()` selects every row with `marketplace_listed = 1`; no SQL limit or cursor is applied in the inspected function.
+- It maps every row, and the provider then performs a `getTenant()` lookup for each listing via `Promise.all`.
+- Search/category/currency/seller/country filtering occurs in memory after those reads.
+- The unified Discovery final limit is applied only after provider search, normalization, matching, ranking and Opportunity construction.
+
+Thus the current returned-result limit does not bound Marketplace product query volume, tenant lookups, normalization or matching work.
+
+**B. Main organization provider**
+
+- The provider groups all organizations with at least one Marketplace-listed product.
+- It calls `.all()` without a database limit and applies search/country/currency filters in memory.
+- Its result count is therefore not bounded by the final unified response limit.
+
+**C. Public Supplier Network on PR #468 branch**
+
+- Public participant query is capped at 500 suppliers before matching and is ordered alphabetically by organization name and ID.
+- The cap is deterministic but can exclude later suppliers before matching. A highly relevant supplier after the first 500 is not considered. This is a coverage/recall limitation, not a random-order defect.
+- For each selected supplier, the store loads catalog listings, capabilities, service areas, capacity, commercial terms, qualifications and trust evidence. The child queries have no SQL row limits in the inspected function; visibility filtering occurs after each `.all()`.
+- The store then filters search and match conditions in JavaScript and only slices nested result arrays to 20 while constructing each final supplier result.
+- The overall supplier result limit is applied after all selected suppliers have been evaluated and sorted.
+- The public query has no pagination or cursor contract in the inspected path.
+
+Consequently, the 500 supplier cap and 20-item output slices do not bound all database work, and the 500 cap can reduce discovery coverage. These are measurable performance and network-liquidity risks; actual impact remains unquantified because representative dataset sizes and query timings have not been supplied.
+
+**D. Request body limit**
+
+Main `backend/server.js` applies a 2 MiB limit in its raw and JSON body readers. This protects inbound request bytes. It does not bound database reads, provider fan-out, candidate count, response bytes, ranking CPU or browser rendering. It must not be reused as a Discovery response-size target.
+
+### T.5 Risk classification and disposition
+
+| Finding | Classification | Disposition |
+|---|---|---|
+| Main Marketplace candidate exposes tenant/chat ID in seller and listing references | Confirmed public-projection privacy/portability concern | Correct public reference contract before expanding external exposure |
+| Main product query loads all listed products and performs per-row tenant lookup | Confirmed unbounded provider-work pattern | Measure; then add bounded query/pagination or a justified read projection without changing authority |
+| Main organization query loads all matching organizations before in-memory filtering | Confirmed unbounded provider-work pattern | Push safe filters/limits into owner query; preserve deterministic matching semantics |
+| #468 public supplier filters all child record visibility to PUBLIC | Positive existing control | Preserve and regression-test |
+| #468 public supplier exposes canonical org/product/capability references without explicit public-reference classification | Confirmed unresolved publication contract | Owner decision and reference-resolution contract before public release |
+| #468 public supplier uses 500 alphabetically selected participants before matching | Confirmed bounded coverage/recall limitation | Measure population and design cursor/matching strategy; do not silently raise cap |
+| #468 public supplier child queries are unbounded before 20-item projection slices | Confirmed query-work bound gap | Add source-level limits or batched bounded reads after measurement |
+| #468 profile evidence reads `row.profile.publishedAt` though store profile omits it | Confirmed projection-path mismatch | Correct field mapping; preserve timestamp semantics |
+| Main 2 MiB request-body limit | Confirmed inbound protection only | Retain; do not mistake for provider/response bound |
+
+No evidence in this appendix proves an attacker has exploited these issues. The public tenant/chat identifier is a data-minimization and interface-contract defect; assess its actual exposure and remediation urgency with the repository's security process. Do not overstate it as a demonstrated account compromise.
+
+### T.6 Bounded follow-up work packages
+
+**02B-2C — Public reference and privacy contract**
+1. Inventory every identifier emitted by public Marketplace and public Supplier Network candidates, evidence and affordances.
+2. Record owner, underlying entity, intended audience, stability, mutability, authorization significance, correlation risk and resolution path.
+3. Obtain owner confirmation for any existing identifier proposed for public use.
+4. Define a non-authorizing public seller/listing/subject reference contract, reusing existing identifiers only where the owner confirms their public semantics.
+5. Ensure partner scopes and seller delegation remain separate from public references.
+6. Add negative tests proving Telegram/chat IDs, private tenant keys, private evidence and unauthorized cross-domain identifiers never appear in public responses.
+7. Verify public reference resolution re-checks current listing visibility, seller participation and domain authority; stale or revoked references must fail closed.
+
+**02B-2B — Measured provider work and pagination contract**
+1. Capture representative counts, percentiles, query plans, timings and serialized response sizes for products, organizations and Supplier Network nested records.
+2. Record current database indexes and determine whether filters can be pushed into SQL without changing the meaning of search, ranking or eligibility.
+3. Define provider-specific bounded work, pagination/cursor and deterministic overflow behavior.
+4. Avoid N+1 tenant lookup in product discovery if an equivalent owner-authorized join/projection can provide the same data.
+5. Ensure ranking semantics are explicit across pages; do not rank only the first arbitrary page and call it global best match.
+6. Test datasets beyond each proposed boundary, including a relevant supplier/product after the old cap.
+7. Keep all canonical data in owning domains; any read projection remains rebuildable and non-authoritative.
+
+**02B-2D — Validation integration** remains as specified in Appendix S, but public identifier classification must be resolved before its public allowlists are finalized.
+
+### T.7 UI, channel and commercial leverage
+
+- Public Marketplace needs stable seller and offer links that do not reveal Telegram routing identifiers or require a Sellify tenant account.
+- Seller Center and Workspace need richer owner-authorized references, not a copy of the anonymous public projection.
+- Partner APIs need partner-scoped references and delegation; a public ID or API key alone must not confer authority.
+- Mobile/PWA and embedded storefronts need paginated, cacheable results with explicit freshness and stable cursors. Offline cache state cannot imply current publication or availability.
+- A shared owner-approved reference contract lets web, mobile, embedded and partner channels navigate the same seller/offer without leaking channel-specific identity.
+- Correct bounded discovery improves buyer search recall, supplier liquidity and response performance while retaining one canonical Supplier Network and Commerce authority.
+
+**Decision:** treat the current Marketplace tenant/chat identifier projection as the first public-reference correction priority. In parallel, measure provider work before choosing limits. Preserve PR #468's exact-PUBLIC filtering, but do not treat that alone as sufficient public API certification.
+
+**Appendix T is documentation-only.** No runtime source, tests, schemas, migrations, permissions, authentication, deployment or production behavior were changed.
