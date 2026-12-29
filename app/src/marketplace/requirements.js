@@ -83,6 +83,13 @@ export function projectPublicSupplierEvidenceCoverage(candidate = {}) {
   const qualifications = Array.isArray(candidate.qualificationEvidence) ? candidate.qualificationEvidence : [];
   const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas : [];
   const commercialTerms = Array.isArray(candidate.commercialTerms) ? candidate.commercialTerms : [];
+  const commercialSubjectTypes = ['NETWORK', 'PRODUCT', 'CAPABILITY'];
+  const commercialTermCount = subjectType => commercialTerms.filter(item =>
+    String(item?.subjectType || '').toUpperCase() === subjectType
+  ).length;
+  const unclassifiedCommercialTermCount = commercialTerms.filter(item =>
+    !commercialSubjectTypes.includes(String(item?.subjectType || '').toUpperCase())
+  ).length;
   const catalogTerms = catalog.filter(item => {
     const minimum = item?.minimumOrderQuantity;
     const price = item?.indicativePriceMinor;
@@ -95,7 +102,10 @@ export function projectPublicSupplierEvidenceCoverage(candidate = {}) {
     { key: 'catalog', label: 'Public catalog items', count: catalog.length },
     { key: 'capabilities', label: 'Public capabilities', count: capabilities.length },
     { key: 'catalogTerms', label: 'Catalog items with published item-level terms', count: catalogTerms.length },
-    { key: 'commercialTerms', label: 'Published supplier commercial-term records', count: commercialTerms.length },
+    { key: 'networkCommercialTerms', label: 'Supplier-wide commercial terms', count: commercialTermCount('NETWORK') },
+    { key: 'productCommercialTerms', label: 'Product-specific commercial terms', count: commercialTermCount('PRODUCT') },
+    { key: 'capabilityCommercialTerms', label: 'Capability-specific commercial terms', count: commercialTermCount('CAPABILITY') },
+    { key: 'unclassifiedCommercialTerms', label: 'Commercial-term scope not classified', count: unclassifiedCommercialTermCount },
     { key: 'capacity', label: 'Public capacity declarations', count: capacity.length },
     { key: 'qualifications', label: 'Public qualification records', count: qualifications.length },
     { key: 'serviceAreas', label: 'Public service-area labels', count: areas.length },
