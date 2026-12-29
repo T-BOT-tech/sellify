@@ -122,6 +122,9 @@ assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /Published capacity declarations/);
+assert.match(requirements, /projectCapacityEvidenceDisplay/);
+assert.match(requirements, /Freshness .*evidenceDisplay\.freshness/);
+assert.match(requirements, /Declaration record time unknown/);
 assert.match(requirements, /Indicative price:/);
 assert.match(requirements, /Lead time:/);
 assert.match(requirements, /Public qualification evidence/);
@@ -136,7 +139,7 @@ const fitContext = {};
 vm.runInNewContext(
   requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
     '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit;',
-  fitContext,
+  { ...fitContext, projectCapacityEvidenceDisplay: (signal) => ({ quality: signal?.quality || 'UNKNOWN', freshness: 'UNKNOWN', recordedLabel: 'Declaration record time unknown', validityLabel: 'Freshness UNKNOWN · no usable observation and validity window' }) },
 );
 const parseQuantity = fitContext.parseRequirementQuantity;
 const evaluateFit = fitContext.evaluatePublicSupplierFit;
