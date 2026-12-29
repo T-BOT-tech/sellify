@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { discoverUnified } from '../backend/lib/discovery/index.js';
+import { projectCapacityEvidenceDisplay } from '../app/src/procurement/capacity-evidence-display.js';
 import {
   getDatabaseForTests,
   getOrCreateUserByTelegram,
@@ -111,17 +112,23 @@ assert.equal(supplier.qualificationEvidence[0].referenceNumber, undefined,
 assert.equal(supplier.trustEvidence, undefined,
   'network/relationship trust evidence must not be exposed in public supplier discovery');
 
-const [requirements, listings, styles, server] = await Promise.all([
+const [requirements, listings, styles, server, capacityDisplay] = await Promise.all([
   readFile(new URL('../app/src/marketplace/requirements.js', import.meta.url), 'utf8'),
   readFile(new URL('../app/src/marketplace/listings.js', import.meta.url), 'utf8'),
   readFile(new URL('../app/styles.css', import.meta.url), 'utf8'),
   readFile(new URL('../backend/server.js', import.meta.url), 'utf8'),
+  readFile(new URL('../app/src/procurement/capacity-evidence-display.js', import.meta.url), 'utf8'),
 ]);
 assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /Published capacity declarations/);
+assert.match(requirements, /projectCapacityEvidenceDisplay/);
+assert.match(requirements, /Freshness .*evidenceDisplay\.freshness/);
+assert.match(capacityDisplay, /Declaration record time unknown/);
+assert.match(capacityDisplay, /Declared validity expired/);
+assert.match(capacityDisplay, /Freshness UNKNOWN/);
 assert.match(requirements, /Indicative price:/);
 assert.match(requirements, /Lead time:/);
 assert.match(requirements, /Public qualification evidence/);
@@ -132,7 +139,7 @@ assert.match(requirements, /not a quote, availability check or supply commitment
 const fitStart = requirements.indexOf('export function parseRequirementQuantity');
 const fitEnd = requirements.indexOf('\nfunction supplierDiscoveryMarkup', fitStart);
 assert.ok(fitStart >= 0 && fitEnd > fitStart, 'public supplier comparison helpers must be explicit and testable');
-const fitContext = {};
+const fitContext = { projectCapacityEvidenceDisplay };
 vm.runInNewContext(
   requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
     '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit;',

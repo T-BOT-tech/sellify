@@ -3,6 +3,7 @@
 // quotes, orders, or buyer identity records. They stay on this browser/device.
 import { loadJSONAsync, saveJSONAsync } from '../storage/json.js';
 import { uid, escapeHtml, escapeAttr } from '../utils/index.js';
+import { projectCapacityEvidenceDisplay } from '../procurement/capacity-evidence-display.js';
 
 const STORAGE_KEY = 'ledger_marketplace_requirement_drafts_v1';
 const MAX_DRAFTS = 50;
@@ -127,6 +128,7 @@ export function evaluatePublicSupplierFit(draft, candidate) {
         ON_REQUEST: 'Supplier-declared on request',
       })[String(signal?.availability || '').toUpperCase()] || 'Supplier-declared status not stated',
       quality: signal?.quality === 'SELF_REPORTED' ? 'Self-reported' : 'Verification status unknown',
+      evidenceDisplay: projectCapacityEvidenceDisplay(signal),
     }))
     .filter(signal => Number.isFinite(signal.quantity) && signal.quantity > 0 && signal.unit);
   const location = String(draft?.location || '').trim();
@@ -182,7 +184,7 @@ function supplierDiscoveryMarkup() {
         const fit = evaluatePublicSupplierFit(draft, candidate);
         const capacityTerms = fit.capacitySignals.map(item =>
           '<li><strong>' + escapeHtml(item.subjectLabel) + '</strong><small>' +
-          escapeHtml(String(item.quantity) + ' ' + item.unit + ' · ' + item.period + ' · ' + item.availability + ' · ' + item.quality) + '</small></li>'
+          escapeHtml(String(item.quantity) + ' ' + item.unit + ' · ' + item.period + ' · ' + item.availability + ' · ' + item.quality + ' · Freshness ' + item.evidenceDisplay.freshness + ' · ' + item.evidenceDisplay.recordedLabel + ' · ' + item.evidenceDisplay.validityLabel) + '</small></li>'
         ).join('');
         const qualifications = (Array.isArray(candidate.qualificationEvidence) ? candidate.qualificationEvidence : [])
           .slice(0, 6).map(item => {
