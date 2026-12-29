@@ -216,6 +216,11 @@ export function evaluatePublicSupplierFit(draft, candidate) {
   };
 }
 
+function displayLimitNotice(label, shown, returned) {
+  if (returned <= shown) return '';
+  return '<small>Showing ' + shown + ' of ' + returned + ' returned ' + label + '; additional published records may exist.</small>';
+}
+
 function supplierDiscoveryMarkup() {
   if (!supplierDiscoveryState.draftId) return '';
   const draft = drafts.find(item => item.id === supplierDiscoveryState.draftId);
@@ -305,13 +310,13 @@ function supplierDiscoveryMarkup() {
         return '<article class="market-requirement-supplier-card">' +
           '<strong>' + escapeHtml(name) + '</strong>' +
           (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
-          (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' : '') +
-          (areas.length ? '<small>Supplier-published service-area descriptors: ' + escapeHtml(areas.join(' · ')) + '</small><small>Scope and any radius are supplier-declared; geographic boundaries and delivery coverage are not independently verified.</small>' : '') +
+          (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' + displayLimitNotice('product labels', products.length, Array.isArray(candidate.catalog) ? candidate.catalog.length : 0) + displayLimitNotice('capability labels', capabilities.length, Array.isArray(candidate.capabilities) ? candidate.capabilities.length : 0) : '') +
+          (areas.length ? '<small>Supplier-published service-area descriptors: ' + escapeHtml(areas.join(' · ')) + '</small>' + displayLimitNotice('service-area descriptors', areas.length, Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.length : 0) + '<small>Scope and any radius are supplier-declared; geographic boundaries and delivery coverage are not independently verified.</small>' : '') +
           (coverageTerms ? '<div class="market-requirement-fit"><strong>Public information published</strong><ul>' + coverageTerms + '</ul><small>This is a publication inventory, not a completeness, quality or availability score. Missing records mean unknown; they do not show that a supplier lacks a capability or service.</small></div>' : '') +
-          (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
+          (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul>' + displayLimitNotice('catalog records', fit.quantity.listings.length, Array.isArray(candidate.catalog) ? candidate.catalog.length : 0) + '</div>' : '') +
           (commercialTerms ? '<div class="market-requirement-fit"><strong>Published commercial terms</strong><ul>' + commercialTerms + '</ul>' + (commercialTermRecords.length > 8 ? '<small>Showing 8 of ' + commercialTermRecords.length + ' returned records; additional supplier-published records may exist.</small>' : '') + '<small>Scope and values are supplier-published. They are indicative declarations, not a quote or transaction commitment; unlisted payment and delivery conditions are not inferred.</small></div>' : '') +
-          (capacityTerms ? '<div class="market-requirement-fit"><strong>Published capacity declarations</strong><ul>' + capacityTerms + '</ul><small>Supplier-declared information only; not verified availability or a supply commitment.</small></div>' : '') +
-          (qualificationTerms ? '<div class="market-requirement-fit"><strong>Public qualification evidence</strong><ul>' + qualificationTerms + '</ul><small>Issuer and dates are displayed as recorded. “Verified” is the Supplier Network record status, not a guarantee of current external validity.</small></div>' : '') +
+          (capacityTerms ? '<div class="market-requirement-fit"><strong>Published capacity declarations</strong><ul>' + capacityTerms + '</ul>' + displayLimitNotice('capacity declarations', fit.capacitySignals.length, Array.isArray(candidate.capacitySignals) ? candidate.capacitySignals.length : 0) + '<small>Supplier-declared information only; not verified availability or a supply commitment.</small></div>' : '') +
+          (qualificationTerms ? '<div class="market-requirement-fit"><strong>Public qualification evidence</strong><ul>' + qualificationTerms + '</ul>' + displayLimitNotice('qualification records', qualifications.length, Array.isArray(candidate.qualificationEvidence) ? candidate.qualificationEvidence.length : 0) + '<small>Issuer and dates are displayed as recorded. “Verified” is the Supplier Network record status, not a guarantee of current external validity.</small></div>' : '') +
           '<small class="market-requirement-fit-location">Network/relationship trust evidence is not exposed in this public view.</small>' +
           '<small class="market-requirement-fit-location">' + escapeHtml(fit.location.message) + '</small>' +
           '<small class="market-requirement-supplier-note">Public profile only. This is not a quote, availability check or supply commitment.</small>' +
