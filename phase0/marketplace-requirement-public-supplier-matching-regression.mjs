@@ -171,6 +171,8 @@ const [requirements, listings, styles, server, capacityDisplay] = await Promise.
 ]);
 assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
+assert.match(requirements, /Showing 8 of .* returned public supplier matches/,
+  'buyers must be told when fewer supplier cards are shown than public matches returned');
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /Published capacity declarations/);
