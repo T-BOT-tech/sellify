@@ -244,7 +244,6 @@ function supplierDiscoveryMarkup() {
         const products = Array.isArray(candidate.catalog) ? candidate.catalog.map(item => item.productName).filter(Boolean).slice(0, 4) : [];
         const capabilities = Array.isArray(candidate.capabilities) ? candidate.capabilities.map(item => item.name).filter(Boolean).slice(0, 4) : [];
         const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.map(formatPublicSupplierServiceArea).filter(Boolean).slice(0, 3) : [];
-        const signals = [...new Set([...products, ...capabilities])];
         const fit = evaluatePublicSupplierFit(draft, candidate);
         const coverage = projectPublicSupplierEvidenceCoverage(candidate);
         const coverageTerms = coverage.map(item =>
