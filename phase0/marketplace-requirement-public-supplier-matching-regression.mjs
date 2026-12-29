@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { discoverUnified } from '../backend/lib/discovery/index.js';
+import { projectCapacityEvidenceDisplay } from '../app/src/procurement/capacity-evidence-display.js';
 import {
   getDatabaseForTests,
   getOrCreateUserByTelegram,
@@ -139,7 +140,7 @@ const fitContext = {};
 vm.runInNewContext(
   requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
     '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit;',
-  { ...fitContext, projectCapacityEvidenceDisplay: (signal) => ({ quality: signal?.quality || 'UNKNOWN', freshness: 'UNKNOWN', recordedLabel: 'Declaration record time unknown', validityLabel: 'Freshness UNKNOWN · no usable observation and validity window' }) },
+  { ...fitContext, projectCapacityEvidenceDisplay },
 );
 const parseQuantity = fitContext.parseRequirementQuantity;
 const evaluateFit = fitContext.evaluatePublicSupplierFit;
