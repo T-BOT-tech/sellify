@@ -140,6 +140,13 @@ assert.deepEqual(
 );
 assert.ok(supplier.commercialTerms.every(item => item.subjectId === undefined && item.id === undefined),
   'public commercial terms must not expose internal subject or record IDs');
+assert.equal(supplier.commercialTerms.find(item => item.subjectType === 'NETWORK')?.subjectName, 'Supplier-wide');
+assert.equal(supplier.commercialTerms.find(item => item.subjectType === 'PRODUCT')?.subjectName, 'Bulk Sesame Oil',
+  'product-scoped terms should identify only the already-public catalog product name');
+assert.equal(supplier.commercialTerms.find(item => item.subjectType === 'CAPABILITY')?.subjectName, 'Bulk logistics',
+  'capability-scoped terms should identify only the already-public capability name');
+assert.equal(supplier.commercialTerms.find(item => item.subjectType === 'PRODUCT')?.minimumOrderQuantity, 100);
+assert.equal(supplier.commercialTerms.find(item => item.subjectType === 'PRODUCT')?.unit, 'litre');
 assert.deepEqual(supplier.qualificationEvidence.map(item => item.qualificationType), ['FOOD_SAFETY'],
   'public qualifications must exclude expired and not-yet-effective records');
 assert.equal(supplier.qualificationEvidence[0].issuer, 'Regional Standards Authority');
@@ -170,6 +177,9 @@ assert.match(capacityDisplay, /Declared validity expired/);
 assert.match(capacityDisplay, /Freshness UNKNOWN/);
 assert.match(requirements, /Indicative price:/);
 assert.match(requirements, /Lead time:/);
+assert.match(requirements, /Published commercial terms/);
+assert.match(requirements, /No additional public commercial values stated/);
+assert.match(requirements, /unlisted payment and delivery conditions are not inferred/);
 assert.match(requirements, /Public qualification evidence/);
 assert.match(requirements, /Public information published/);
 assert.match(requirements, /publication inventory, not a completeness, quality or availability score/);

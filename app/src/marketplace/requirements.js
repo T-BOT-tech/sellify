@@ -273,6 +273,32 @@ function supplierDiscoveryMarkup() {
             (item.minimumOrderQuantity == null ? 'Published minimum: not stated' : 'Published minimum: ' + escapeHtml(String(item.minimumOrderQuantity)) + ' ' + escapeHtml(item.unit || '')) +
             ' · ' + escapeHtml(item.quantityMessage) + ' · ' + escapeHtml(price) + ' · ' + escapeHtml(leadTime) + '</small></li>';
         }).join('');
+        const commercialTerms = (Array.isArray(candidate.commercialTerms) ? candidate.commercialTerms : [])
+          .slice(0, 8).map(item => {
+            const scope = item.subjectType === 'NETWORK' ? 'Supplier-wide'
+              : item.subjectType === 'PRODUCT' ? 'Product: ' + (item.subjectName || 'public catalog item not identified')
+                : item.subjectType === 'CAPABILITY' ? 'Capability: ' + (item.subjectName || 'public capability not identified')
+                  : 'Commercial scope not classified';
+            const details = [];
+            const minimum = Number(item.minimumOrderQuantity);
+            if (item.minimumOrderQuantity != null && Number.isFinite(minimum) && minimum >= 0) {
+              details.push('Minimum order: ' + minimum + (item.unit ? ' ' + item.unit : ' (unit not stated)'));
+            }
+            const currencies = Array.isArray(item.supportedCurrencies)
+              ? [...new Set(item.supportedCurrencies.map(value => String(value).toUpperCase()).filter(value => /^[A-Z]{3}$/.test(value)))]
+              : [];
+            if (currencies.length) details.push('Supported currencies: ' + currencies.join(', '));
+            const leadMin = Number(item.leadTimeMinDays), leadMax = Number(item.leadTimeMaxDays);
+            const hasLeadMin = item.leadTimeMinDays != null && Number.isInteger(leadMin) && leadMin >= 0;
+            const hasLeadMax = item.leadTimeMaxDays != null && Number.isInteger(leadMax) && leadMax >= 0;
+            if (hasLeadMin || hasLeadMax) {
+              details.push('Lead time: ' + (hasLeadMin ? leadMin : 'not stated') + '–' + (hasLeadMax ? leadMax : 'not stated') + ' days');
+            }
+            if (item.wholesaleCapable) details.push('Wholesale-capable');
+            if (item.bulkOrderCapable) details.push('Bulk-order-capable');
+            return '<li><strong>' + escapeHtml(scope) + '</strong><small>' +
+              escapeHtml(details.length ? details.join(' · ') : 'No additional public commercial values stated') + '</small></li>';
+          }).join('');
         return '<article class="market-requirement-supplier-card">' +
           '<strong>' + escapeHtml(name) + '</strong>' +
           (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
@@ -280,6 +306,7 @@ function supplierDiscoveryMarkup() {
           (areas.length ? '<small>Supplier-published service-area descriptors: ' + escapeHtml(areas.join(' · ')) + '</small><small>Scope and any radius are supplier-declared; geographic boundaries and delivery coverage are not independently verified.</small>' : '') +
           (coverageTerms ? '<div class="market-requirement-fit"><strong>Public information published</strong><ul>' + coverageTerms + '</ul><small>This is a publication inventory, not a completeness, quality or availability score. Missing records mean unknown; they do not show that a supplier lacks a capability or service.</small></div>' : '') +
           (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
+          (commercialTerms ? '<div class="market-requirement-fit"><strong>Published commercial terms</strong><ul>' + commercialTerms + '</ul><small>Scope and values are supplier-published. They are indicative declarations, not a quote or transaction commitment; unlisted payment and delivery conditions are not inferred.</small></div>' : '') +
           (capacityTerms ? '<div class="market-requirement-fit"><strong>Published capacity declarations</strong><ul>' + capacityTerms + '</ul><small>Supplier-declared information only; not verified availability or a supply commitment.</small></div>' : '') +
           (qualificationTerms ? '<div class="market-requirement-fit"><strong>Public qualification evidence</strong><ul>' + qualificationTerms + '</ul><small>Issuer and dates are displayed as recorded. “Verified” is the Supplier Network record status, not a guarantee of current external validity.</small></div>' : '') +
           '<small class="market-requirement-fit-location">Network/relationship trust evidence is not exposed in this public view.</small>' +
