@@ -6,6 +6,17 @@ import { uid, escapeHtml, escapeAttr } from '../utils/index.js';
 
 const STORAGE_KEY = 'ledger_marketplace_requirement_drafts_v1';
 const MAX_DRAFTS = 50;
+
+function formatIndicativePrice(minor, currency) {
+  if (!Number.isSafeInteger(minor) || minor < 0 || !/^[A-Z]{3}$/.test(String(currency || ''))) return null;
+  try {
+    const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency });
+    const fractionDigits = formatter.resolvedOptions().maximumFractionDigits;
+    return formatter.format(minor / (10 ** fractionDigits));
+  } catch {
+    return String(minor) + ' minor units (' + currency + ')';
+  }
+}
 let drafts = [];
 let loaded = false;
 let loadPromise = null;
@@ -90,6 +101,11 @@ export function evaluatePublicSupplierFit(draft, candidate) {
       productName: String(item?.productName || 'Published catalog item'),
       unit: unit || null,
       minimumOrderQuantity: minimum == null ? null : Number(minimum),
+      indicativePriceMinor: item?.indicativePriceMinor != null && Number.isSafeInteger(Number(item.indicativePriceMinor)) && Number(item.indicativePriceMinor) >= 0
+        ? Number(item.indicativePriceMinor) : null,
+      currency: /^[A-Z]{3}$/.test(String(item?.currency || '').toUpperCase()) ? String(item.currency).toUpperCase() : null,
+      leadTimeDays: item?.leadTimeDays != null && Number.isInteger(Number(item.leadTimeDays)) && Number(item.leadTimeDays) >= 0
+        ? Number(item.leadTimeDays) : null,
       quantityStatus,
       quantityMessage,
     };
@@ -183,11 +199,15 @@ function supplierDiscoveryMarkup() {
           '<li><strong>' + escapeHtml(item.label) + '</strong><small>' +
           escapeHtml([item.status, item.issuer, item.period, item.verified].filter(Boolean).join(' · ')) + '</small></li>'
         ).join('');
-        const listingTerms = fit.quantity.listings.map(item =>
-          '<li><strong>' + escapeHtml(item.productName) + '</strong><small>' +
-          (item.minimumOrderQuantity == null ? 'Published minimum: not stated' : 'Published minimum: ' + escapeHtml(String(item.minimumOrderQuantity)) + ' ' + escapeHtml(item.unit || '')) +
-          ' · ' + escapeHtml(item.quantityMessage) + '</small></li>'
-        ).join('');
+        const listingTerms = fit.quantity.listings.map(item => {
+          const price = item.indicativePriceMinor == null || !item.currency
+            ? 'Indicative price: not stated'
+            : 'Indicative price: ' + formatIndicativePrice(item.indicativePriceMinor, item.currency);
+          const leadTime = item.leadTimeDays == null ? 'Lead time: not stated' : 'Lead time: ' + item.leadTimeDays + ' days';
+          return '<li><strong>' + escapeHtml(item.productName) + '</strong><small>' +
+            (item.minimumOrderQuantity == null ? 'Published minimum: not stated' : 'Published minimum: ' + escapeHtml(String(item.minimumOrderQuantity)) + ' ' + escapeHtml(item.unit || '')) +
+            ' · ' + escapeHtml(item.quantityMessage) + ' · ' + escapeHtml(price) + ' · ' + escapeHtml(leadTime) + '</small></li>';
+        }).join('');
         return '<article class="market-requirement-supplier-card">' +
           '<strong>' + escapeHtml(name) + '</strong>' +
           (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
