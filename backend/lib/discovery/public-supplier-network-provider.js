@@ -61,16 +61,33 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
       radiusKm: item.radiusKm ?? null,
     }));
     const capacitySignals = (Array.isArray(row.capacitySignals) ? row.capacitySignals : []).map(publicCapacitySignal);
-    const commercialTerms = (Array.isArray(row.commercialTerms) ? row.commercialTerms : []).map(item => ({
-      // Subject scope is safe buyer-facing metadata; internal subject IDs stay private.
-      subjectType: PUBLIC_COMMERCIAL_SUBJECT_TYPES.has(String(item.subjectType || '').toUpperCase())
-        ? String(item.subjectType).toUpperCase() : null,
-      supportedCurrencies: Array.isArray(item.supportedCurrencies) ? item.supportedCurrencies : [],
-      leadTimeMinDays: item.leadTimeMinDays ?? null,
-      leadTimeMaxDays: item.leadTimeMaxDays ?? null,
-      wholesaleCapable: Boolean(item.wholesaleCapable),
-      bulkOrderCapable: Boolean(item.bulkOrderCapable),
-    }));
+    const sourceCatalog = Array.isArray(row.catalog) ? row.catalog : [];
+    const sourceCapabilities = Array.isArray(row.capabilities) ? row.capabilities : [];
+    const commercialTerms = (Array.isArray(row.commercialTerms) ? row.commercialTerms : []).map(item => {
+      const subjectType = PUBLIC_COMMERCIAL_SUBJECT_TYPES.has(String(item.subjectType || '').toUpperCase())
+        ? String(item.subjectType).toUpperCase() : null;
+      const product = subjectType === 'PRODUCT'
+        ? sourceCatalog.find(entry => String(entry.productId || '') === String(item.subjectId || ''))
+        : null;
+      const capability = subjectType === 'CAPABILITY'
+        ? sourceCapabilities.find(entry => String(entry.id || '') === String(item.subjectId || ''))
+        : null;
+      return {
+        // Public names identify scope; internal subject and commercial-record IDs stay private.
+        subjectType,
+        subjectName: subjectType === 'NETWORK' ? 'Supplier-wide'
+          : subjectType === 'PRODUCT' ? (product?.productName || null)
+            : subjectType === 'CAPABILITY' ? (capability?.name || null) : null,
+        subjectCode: subjectType === 'CAPABILITY' ? (capability?.code || null) : null,
+        minimumOrderQuantity: item.minimumOrderQuantity ?? null,
+        unit: item.unit || '',
+        supportedCurrencies: Array.isArray(item.supportedCurrencies) ? item.supportedCurrencies : [],
+        leadTimeMinDays: item.leadTimeMinDays ?? null,
+        leadTimeMaxDays: item.leadTimeMaxDays ?? null,
+        wholesaleCapable: Boolean(item.wholesaleCapable),
+        bulkOrderCapable: Boolean(item.bulkOrderCapable),
+      };
+    });
     const qualifications = (Array.isArray(row.qualifications) ? row.qualifications : []).map(item => ({
       qualificationType: item.qualificationType,
       title: item.title,
