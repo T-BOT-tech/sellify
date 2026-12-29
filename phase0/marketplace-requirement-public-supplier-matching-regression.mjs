@@ -112,11 +112,12 @@ assert.equal(supplier.qualificationEvidence[0].referenceNumber, undefined,
 assert.equal(supplier.trustEvidence, undefined,
   'network/relationship trust evidence must not be exposed in public supplier discovery');
 
-const [requirements, listings, styles, server] = await Promise.all([
+const [requirements, listings, styles, server, capacityDisplay] = await Promise.all([
   readFile(new URL('../app/src/marketplace/requirements.js', import.meta.url), 'utf8'),
   readFile(new URL('../app/src/marketplace/listings.js', import.meta.url), 'utf8'),
   readFile(new URL('../app/styles.css', import.meta.url), 'utf8'),
   readFile(new URL('../backend/server.js', import.meta.url), 'utf8'),
+  readFile(new URL('../app/src/procurement/capacity-evidence-display.js', import.meta.url), 'utf8'),
 ]);
 assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
@@ -125,7 +126,9 @@ assert.match(requirements, /Supplier terms are compared only when published valu
 assert.match(requirements, /Published capacity declarations/);
 assert.match(requirements, /projectCapacityEvidenceDisplay/);
 assert.match(requirements, /Freshness .*evidenceDisplay\.freshness/);
-assert.match(requirements, /Declaration record time unknown/);
+assert.match(capacityDisplay, /Declaration record time unknown/);
+assert.match(capacityDisplay, /Declared validity expired/);
+assert.match(capacityDisplay, /Freshness UNKNOWN/);
 assert.match(requirements, /Indicative price:/);
 assert.match(requirements, /Lead time:/);
 assert.match(requirements, /Public qualification evidence/);
