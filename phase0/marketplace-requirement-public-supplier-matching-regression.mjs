@@ -182,6 +182,8 @@ assert.match(capacityDisplay, /Freshness UNKNOWN/);
 assert.match(requirements, /Indicative price:/);
 assert.match(requirements, /Lead time:/);
 assert.match(requirements, /Published commercial terms/);
+assert.match(requirements, /Showing 8 of .* returned records; additional supplier-published records may exist/,
+  'buyers must be told when the public commercial-term display omits returned records');
 assert.match(requirements, /supplier-published range is inconsistent; confirm directly/);
 assert.doesNotMatch(requirements, /12–4 days/,
   'reversed supplier-published lead-time bounds must never be displayed as a valid range');
