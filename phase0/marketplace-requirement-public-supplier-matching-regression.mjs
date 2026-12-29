@@ -288,7 +288,8 @@ const unverifiedArea = evaluateFit({ location: 'Bishoftu, Oromia' }, { serviceAr
 assert.equal(unverifiedArea.location.status, 'UNVERIFIED');
 assert.match(requirements, /escapeHtml\(name\)/);
 assert.match(requirements, /escapeHtml\(profile\.description\)/);
-assert.match(requirements, /escapeHtml\(signals\.join/);
+assert.match(requirements, /escapeHtml\(products\.join/);
+assert.match(requirements, /escapeHtml\(capabilities\.join/);
 
 const discoveryStart = listings.indexOf('export async function discoverPublicSuppliersForRequirement');
 const discoveryEnd = listings.indexOf('export async function fetchMarketplaceListings', discoveryStart);
