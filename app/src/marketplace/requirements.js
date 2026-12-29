@@ -108,6 +108,22 @@ export function projectPublicSupplierEvidenceCoverage(candidate = {}) {
   }));
 }
 
+export function formatPublicSupplierServiceArea(area = {}) {
+  const label = String(area.displayName || area.geoCode || area.countryCode || 'Service area').trim();
+  const scope = String(area.scopeType || '').trim().toUpperCase();
+  const parts = [label];
+  if (scope) parts.push(scope);
+  for (const value of [area.countryCode, area.geoCode]) {
+    const clean = String(value || '').trim();
+    if (clean && !parts.some(part => part.toLowerCase() === clean.toLowerCase())) parts.push(clean);
+  }
+  if (scope === 'RADIUS') {
+    const radius = Number(area.radiusKm);
+    parts.push(Number.isFinite(radius) && radius > 0 ? String(radius) + ' km declared radius' : 'radius not stated');
+  }
+  return parts.join(' · ');
+}
+
 export function evaluatePublicSupplierFit(draft, candidate) {
   const requested = parseRequirementQuantity(draft?.quantity);
   const catalog = Array.isArray(candidate?.catalog) ? candidate.catalog : [];
@@ -212,7 +228,7 @@ function supplierDiscoveryMarkup() {
         const name = profile.displayName || candidate.organization?.name || 'Public supplier';
         const products = Array.isArray(candidate.catalog) ? candidate.catalog.map(item => item.productName).filter(Boolean).slice(0, 4) : [];
         const capabilities = Array.isArray(candidate.capabilities) ? candidate.capabilities.map(item => item.name).filter(Boolean).slice(0, 4) : [];
-        const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.map(item => item.displayName || item.geoCode || item.countryCode).filter(Boolean).slice(0, 3) : [];
+        const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.map(formatPublicSupplierServiceArea).filter(Boolean).slice(0, 3) : [];
         const signals = [...new Set([...products, ...capabilities])];
         const fit = evaluatePublicSupplierFit(draft, candidate);
         const coverage = projectPublicSupplierEvidenceCoverage(candidate);
@@ -251,7 +267,7 @@ function supplierDiscoveryMarkup() {
           '<strong>' + escapeHtml(name) + '</strong>' +
           (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
           (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' : '') +
-          (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
+          (areas.length ? '<small>Supplier-published service-area descriptors: ' + escapeHtml(areas.join(' · ')) + '</small><small>Scope and any radius are supplier-declared; geographic boundaries and delivery coverage are not independently verified.</small>' : '') +
           (coverageTerms ? '<div class="market-requirement-fit"><strong>Public information published</strong><ul>' + coverageTerms + '</ul><small>This is a publication inventory, not a completeness, quality or availability score. Missing records mean unknown; they do not show that a supplier lacks a capability or service.</small></div>' : '') +
           (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
           (capacityTerms ? '<div class="market-requirement-fit"><strong>Published capacity declarations</strong><ul>' + capacityTerms + '</ul><small>Supplier-declared information only; not verified availability or a supply commitment.</small></div>' : '') +
