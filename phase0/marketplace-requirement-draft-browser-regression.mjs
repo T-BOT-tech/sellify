@@ -144,7 +144,7 @@ try {
             },
             catalog: [{ productName: 'Washed Coffee Grade 1', indicativePriceMinor: 12500, currency: 'ETB', leadTimeDays: 10 }],
             capabilities: [{ name: 'Bulk coffee supply' }],
-            serviceAreas: [{ displayName: 'Shakiso, Ethiopia' }],
+            serviceAreas: [{ displayName: 'Shakiso, Ethiopia', scopeType: 'CITY' }],
             capacitySignals: [{
               subjectType: 'PRODUCT',
               subjectName: 'Washed Coffee Grade 1',
@@ -294,7 +294,8 @@ try {
   assert.equal(await productNameMatches.count(), 2,
     'the public product name should appear in both catalog and linked capacity evidence');
   await supplierResults.getByText('Bulk coffee supply', { exact: false }).waitFor();
-  await supplierResults.getByText('Public service areas: Shakiso, Ethiopia', { exact: true }).waitFor();
+  await supplierResults.getByText('Supplier-published service-area descriptors: Shakiso, Ethiopia · CITY', { exact: true }).waitFor();
+  await supplierResults.getByText('Scope and any radius are supplier-declared; geographic boundaries and delivery coverage are not independently verified.', { exact: true }).waitFor();
   await supplierResults.getByText('Published catalog terms', { exact: true }).waitFor();
   await supplierResults.getByText('Indicative price:', { exact: false }).waitFor();
   await supplierResults.getByText('Lead time: 10 days', { exact: false }).waitFor();
