@@ -218,7 +218,7 @@ export function evaluatePublicSupplierFit(draft, candidate) {
 
 function displayLimitNotice(label, shown, returned) {
   if (returned <= shown) return '';
-  return '<small>Showing ' + shown + ' of ' + returned + ' returned ' + label + '; additional published records may exist.</small>';
+  return '<small>Showing ' + shown + ' of ' + returned + ' returned ' + label + '; remaining returned records are not displayed.</small>';
 }
 
 function supplierDiscoveryMarkup() {
@@ -310,7 +310,7 @@ function supplierDiscoveryMarkup() {
         return '<article class="market-requirement-supplier-card">' +
           '<strong>' + escapeHtml(name) + '</strong>' +
           (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
-          (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' + displayLimitNotice('product labels', products.length, Array.isArray(candidate.catalog) ? candidate.catalog.length : 0) + displayLimitNotice('capability labels', capabilities.length, Array.isArray(candidate.capabilities) ? candidate.capabilities.length : 0) : '') +
+          (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' + displayLimitNotice('product labels', products.length, Array.isArray(candidate.catalog) ? candidate.catalog.filter(item => item?.productName).length : 0) + displayLimitNotice('capability labels', capabilities.length, Array.isArray(candidate.capabilities) ? candidate.capabilities.filter(item => item?.name).length : 0) : '') +
           (areas.length ? '<small>Supplier-published service-area descriptors: ' + escapeHtml(areas.join(' · ')) + '</small>' + displayLimitNotice('service-area descriptors', areas.length, Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.length : 0) + '<small>Scope and any radius are supplier-declared; geographic boundaries and delivery coverage are not independently verified.</small>' : '') +
           (coverageTerms ? '<div class="market-requirement-fit"><strong>Public information published</strong><ul>' + coverageTerms + '</ul><small>This is a publication inventory, not a completeness, quality or availability score. Missing records mean unknown; they do not show that a supplier lacks a capability or service.</small></div>' : '') +
           (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul>' + displayLimitNotice('catalog records', fit.quantity.listings.length, Array.isArray(candidate.catalog) ? candidate.catalog.length : 0) + '</div>' : '') +
