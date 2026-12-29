@@ -157,6 +157,22 @@ try {
               quality: 'SELF_REPORTED',
               commitment: false,
             }],
+            qualificationEvidence: [{
+              qualificationType: 'FOOD_SAFETY',
+              title: 'Food safety certificate',
+              issuer: 'Regional Standards Authority',
+              status: 'VERIFIED',
+              validFrom: '2026-01-01',
+              validUntil: '2027-12-31',
+              verifiedAt: '2026-12-01T10:00:00.000Z',
+            }],
+            trustEvidence: [{
+              evidenceType: 'QUALIFICATION_VERIFIED',
+              sourceAuthority: 'qualification_authority',
+              claim: 'Food safety qualification recorded as verified',
+              evidenceState: 'VERIFIED',
+              observedAt: '2026-12-01T10:00:00.000Z',
+            }],
           }],
         }),
       });
@@ -290,6 +306,10 @@ try {
   await supplierResults.getByText('500 kg', { exact: false }).waitFor();
   await supplierResults.getByText('Supplier-declared available', { exact: false }).waitFor();
   await supplierResults.getByText('not verified availability or a supply commitment', { exact: false }).waitFor();
+  await supplierResults.getByText('Public qualification evidence', { exact: true }).waitFor();
+  await supplierResults.getByText('Regional Standards Authority', { exact: false }).waitFor();
+  await supplierResults.getByText('Public trust evidence', { exact: true }).waitFor();
+  await supplierResults.getByText('Food safety qualification recorded as verified', { exact: false }).waitFor();
   await supplierResults.getByText('This is not a quote, availability check or supply commitment.', { exact: false }).waitFor();
   const requirementDiscoveryRequests = discoveryRequests.filter(request =>
     request.search === '200 kg washed coffee, grade 1'
