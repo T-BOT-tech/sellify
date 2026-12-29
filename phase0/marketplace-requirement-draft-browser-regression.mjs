@@ -145,6 +145,18 @@ try {
             catalog: [{ productName: 'Washed Coffee Grade 1' }],
             capabilities: [{ name: 'Bulk coffee supply' }],
             serviceAreas: [{ displayName: 'Shakiso, Ethiopia' }],
+            capacitySignals: [{
+              subjectType: 'PRODUCT',
+              subjectName: 'Washed Coffee Grade 1',
+              quantity: 500,
+              unit: 'kg',
+              periodType: 'RANGE',
+              periodStart: '2027-01-01',
+              periodEnd: '2027-03-31',
+              availability: 'AVAILABLE',
+              quality: 'SELF_REPORTED',
+              commitment: false,
+            }],
           }],
         }),
       });
@@ -271,6 +283,10 @@ try {
   await supplierResults.getByText('Washed Coffee Grade 1', { exact: true }).waitFor();
   await supplierResults.getByText('Bulk coffee supply', { exact: false }).waitFor();
   await supplierResults.getByText('Public service areas: Shakiso, Ethiopia', { exact: true }).waitFor();
+  await supplierResults.getByText('Published capacity declarations', { exact: true }).waitFor();
+  await supplierResults.getByText('500 kg', { exact: false }).waitFor();
+  await supplierResults.getByText('Supplier-declared available', { exact: false }).waitFor();
+  await supplierResults.getByText('not verified availability or a supply commitment', { exact: false }).waitFor();
   await supplierResults.getByText('This is not a quote, availability check or supply commitment.', { exact: false }).waitFor();
   const requirementDiscoveryRequests = discoveryRequests.filter(request =>
     request.search === '200 kg washed coffee, grade 1'
