@@ -223,9 +223,9 @@ const evaluateFit = fitContext.evaluatePublicSupplierFit;
 const projectCoverage = fitContext.projectPublicSupplierEvidenceCoverage;
 const formatServiceArea = fitContext.formatPublicSupplierServiceArea;
 const displayLimitNotice = fitContext.displayLimitNotice;
-assert.equal(displayLimitNotice('qualification records', 6, 9), ' <small>Showing 6 of 9 returned qualification records; additional published records may exist.</small>'.trim());
+assert.equal(displayLimitNotice('qualification records', 6, 9), '<small>Showing 6 of 9 returned qualification records; remaining returned records are not displayed.</small>');
 assert.equal(displayLimitNotice('capacity declarations', 8, 8), '');
-assert.equal(displayLimitNotice('service-area descriptors', 2, 3), '<small>Showing 2 of 3 returned service-area descriptors; additional published records may exist.</small>');
+assert.equal(displayLimitNotice('service-area descriptors', 2, 3), '<small>Showing 2 of 3 returned service-area descriptors; remaining returned records are not displayed.</small>');
 assert.equal(formatServiceArea({ displayName: 'Bishoftu', scopeType: 'CITY', countryCode: 'ET', geoCode: 'ET-OR-123' }),
   'Bishoftu · CITY · ET · ET-OR-123');
 assert.equal(formatServiceArea({ displayName: 'Central', scopeType: 'RADIUS', countryCode: 'ET', geoCode: 'ET-C', radiusKm: 25 }),
