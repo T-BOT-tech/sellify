@@ -9,6 +9,8 @@ import { normalizeDiscoveryMarketContext } from './market-context.js';
 function publicCapacitySignal(signal) {
   return {
     subjectType: signal.subjectType,
+    subjectName: signal.subjectName || null,
+    subjectCode: signal.subjectCode || null,
     quantity: signal.quantity,
     unit: signal.unit,
     periodType: signal.periodType,
