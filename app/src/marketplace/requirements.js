@@ -75,6 +75,39 @@ export function parseRequirementQuantity(value) {
   return { quantity, unit: match[2].toLowerCase() };
 }
 
+// Describe only which evidence categories are published; absence never proves non-existence or unavailability.
+export function projectPublicSupplierEvidenceCoverage(candidate = {}) {
+  const catalog = Array.isArray(candidate.catalog) ? candidate.catalog : [];
+  const capabilities = Array.isArray(candidate.capabilities) ? candidate.capabilities : [];
+  const capacity = Array.isArray(candidate.capacitySignals) ? candidate.capacitySignals : [];
+  const qualifications = Array.isArray(candidate.qualificationEvidence) ? candidate.qualificationEvidence : [];
+  const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas : [];
+  const commercialTerms = Array.isArray(candidate.commercialTerms) ? candidate.commercialTerms : [];
+  const catalogTerms = catalog.filter(item => {
+    const minimum = item?.minimumOrderQuantity;
+    const price = item?.indicativePriceMinor;
+    const leadTime = item?.leadTimeDays;
+    return (minimum != null && Number.isFinite(Number(minimum)) && Number(minimum) >= 0)
+      || (price != null && Number.isSafeInteger(Number(price)) && Number(price) >= 0 && /^[A-Z]{3}$/.test(String(item?.currency || '').toUpperCase()))
+      || (leadTime != null && Number.isInteger(Number(leadTime)) && Number(leadTime) >= 0);
+  });
+  return [
+    { key: 'catalog', label: 'Public catalog items', count: catalog.length },
+    { key: 'capabilities', label: 'Public capabilities', count: capabilities.length },
+    { key: 'catalogTerms', label: 'Catalog items with published item-level terms', count: catalogTerms.length },
+    { key: 'commercialTerms', label: 'Published supplier commercial-term records', count: commercialTerms.length },
+    { key: 'capacity', label: 'Public capacity declarations', count: capacity.length },
+    { key: 'qualifications', label: 'Public qualification records', count: qualifications.length },
+    { key: 'serviceAreas', label: 'Public service-area labels', count: areas.length },
+  ].map(item => ({
+    ...item,
+    status: item.count > 0 ? 'PUBLISHED' : 'NOT_PUBLISHED',
+    message: item.count > 0
+      ? item.count + (item.count === 1 ? ' record published' : ' records published')
+      : 'Not published in this public profile; status remains unknown',
+  }));
+}
+
 export function evaluatePublicSupplierFit(draft, candidate) {
   const requested = parseRequirementQuantity(draft?.quantity);
   const catalog = Array.isArray(candidate?.catalog) ? candidate.catalog : [];
@@ -182,6 +215,10 @@ function supplierDiscoveryMarkup() {
         const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.map(item => item.displayName || item.geoCode || item.countryCode).filter(Boolean).slice(0, 3) : [];
         const signals = [...new Set([...products, ...capabilities])];
         const fit = evaluatePublicSupplierFit(draft, candidate);
+        const coverage = projectPublicSupplierEvidenceCoverage(candidate);
+        const coverageTerms = coverage.map(item =>
+          '<li><strong>' + escapeHtml(item.label) + '</strong><small>' + escapeHtml(item.message) + '</small></li>'
+        ).join('');
         const capacityTerms = fit.capacitySignals.map(item =>
           '<li><strong>' + escapeHtml(item.subjectLabel) + '</strong><small>' +
           escapeHtml(String(item.quantity) + ' ' + item.unit + ' · ' + item.period + ' · ' + item.availability + ' · ' + item.quality + ' · Freshness ' + item.evidenceDisplay.freshness + ' · ' + item.evidenceDisplay.recordedLabel + ' · ' + item.evidenceDisplay.validityLabel) + '</small></li>'
@@ -215,6 +252,7 @@ function supplierDiscoveryMarkup() {
           (profile.description ? '<p>' + escapeHtml(profile.description) + '</p>' : '') +
           (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' : '') +
           (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
+          (coverageTerms ? '<div class="market-requirement-fit"><strong>Public information published</strong><ul>' + coverageTerms + '</ul><small>This is a publication inventory, not a completeness, quality or availability score. Missing records mean unknown; they do not show that a supplier lacks a capability or service.</small></div>' : '') +
           (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
           (capacityTerms ? '<div class="market-requirement-fit"><strong>Published capacity declarations</strong><ul>' + capacityTerms + '</ul><small>Supplier-declared information only; not verified availability or a supply commitment.</small></div>' : '') +
           (qualificationTerms ? '<div class="market-requirement-fit"><strong>Public qualification evidence</strong><ul>' + qualificationTerms + '</ul><small>Issuer and dates are displayed as recorded. “Verified” is the Supplier Network record status, not a guarantee of current external validity.</small></div>' : '') +
