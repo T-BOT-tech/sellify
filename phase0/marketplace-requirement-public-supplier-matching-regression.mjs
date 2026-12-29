@@ -173,6 +173,12 @@ assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /Showing 8 of .* returned public supplier matches/,
   'buyers must be told when fewer supplier cards are shown than public matches returned');
+assert.match(requirements, /displayLimitNotice\('product labels'/);
+assert.match(requirements, /displayLimitNotice\('capability labels'/);
+assert.match(requirements, /displayLimitNotice\('service-area descriptors'/);
+assert.match(requirements, /displayLimitNotice\('catalog records'/);
+assert.match(requirements, /displayLimitNotice\('capacity declarations'/);
+assert.match(requirements, /displayLimitNotice\('qualification records'/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /Published capacity declarations/);
@@ -209,13 +215,17 @@ assert.ok(fitStart >= 0 && fitEnd > fitStart, 'public supplier comparison helper
 const fitContext = { projectCapacityEvidenceDisplay };
 vm.runInNewContext(
   requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
-    '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit; globalThis.projectPublicSupplierEvidenceCoverage = projectPublicSupplierEvidenceCoverage; globalThis.formatPublicSupplierServiceArea = formatPublicSupplierServiceArea;',
+    '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit; globalThis.projectPublicSupplierEvidenceCoverage = projectPublicSupplierEvidenceCoverage; globalThis.formatPublicSupplierServiceArea = formatPublicSupplierServiceArea; globalThis.displayLimitNotice = displayLimitNotice;',
   fitContext,
 );
 const parseQuantity = fitContext.parseRequirementQuantity;
 const evaluateFit = fitContext.evaluatePublicSupplierFit;
 const projectCoverage = fitContext.projectPublicSupplierEvidenceCoverage;
 const formatServiceArea = fitContext.formatPublicSupplierServiceArea;
+const displayLimitNotice = fitContext.displayLimitNotice;
+assert.equal(displayLimitNotice('qualification records', 6, 9), '<small>Showing 6 of 9 returned qualification records; remaining returned records are not displayed.</small>');
+assert.equal(displayLimitNotice('capacity declarations', 8, 8), '');
+assert.equal(displayLimitNotice('service-area descriptors', 2, 3), '<small>Showing 2 of 3 returned service-area descriptors; remaining returned records are not displayed.</small>');
 assert.equal(formatServiceArea({ displayName: 'Bishoftu', scopeType: 'CITY', countryCode: 'ET', geoCode: 'ET-OR-123' }),
   'Bishoftu · CITY · ET · ET-OR-123');
 assert.equal(formatServiceArea({ displayName: 'Central', scopeType: 'RADIUS', countryCode: 'ET', geoCode: 'ET-C', radiusKm: 25 }),
