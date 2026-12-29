@@ -71,6 +71,7 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
       title: item.title,
       issuer: item.issuer,
       status: item.status,
+      validFrom: item.validFrom || null,
       validUntil: item.validUntil || null,
       verifiedAt: item.verifiedAt || null,
     }));

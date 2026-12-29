@@ -34,6 +34,15 @@ await upsertSupplierNetworkProfile(tenant.chatId, {
   status: 'PUBLISHED',
 }, actor);
 const productId = 'sesame-oil-' + suffix;
+const now = new Date().toISOString();
+const currentQualificationId = 'qualification-current-' + suffix;
+const expiredQualificationId = 'qualification-expired-' + suffix;
+const futureQualificationId = 'qualification-future-' + suffix;
+const insertQualification = db.prepare('INSERT INTO supplier_network_qualifications (id,organization_id,qualification_type,status,title,issuer,reference_number,evidence_json,valid_from,valid_until,verified_by_user_id,verified_at,visibility,metadata_json,created_by_user_id,updated_by_user_id,created_at,updated_at,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)');
+insertQualification.run(currentQualificationId,organizationId,'FOOD_SAFETY','VERIFIED','Food safety certificate','Regional Standards Authority','private-ref-1','{}','2020-01-01','2030-01-01',user.id,now,'PUBLIC','{}',user.id,user.id,now,now);
+insertQualification.run(expiredQualificationId,organizationId,'OLD_CERTIFICATE','VERIFIED','Expired certificate','Old Issuer','private-ref-2','{}','2020-01-01','2020-12-31',user.id,now,'PUBLIC','{}',user.id,user.id,now,now);
+insertQualification.run(futureQualificationId,organizationId,'FUTURE_CERTIFICATE','DOCUMENTED','Future certificate','Future Issuer','private-ref-3','{}','2030-01-01','2031-01-01',null,null,'PUBLIC','{}',user.id,user.id,now,now);
+
 db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)').run(
   tenant.chatId,
   productId,
@@ -87,6 +96,16 @@ assert.equal(supplier.capacitySignals?.[0]?.subjectId, undefined,
   'public capacity must not expose internal subject identifiers');
 assert.equal(supplier.capacitySignals?.[0]?.quantity, 500);
 assert.equal(supplier.capacitySignals?.[0]?.commitment, false);
+assert.deepEqual(supplier.qualificationEvidence.map(item => item.qualificationType), ['FOOD_SAFETY'],
+  'public qualifications must exclude expired and not-yet-effective records');
+assert.equal(supplier.qualificationEvidence[0].issuer, 'Regional Standards Authority');
+assert.equal(supplier.qualificationEvidence[0].validFrom, '2020-01-01');
+assert.equal(supplier.qualificationEvidence[0].validUntil, '2030-01-01');
+assert.equal(supplier.qualificationEvidence[0].status, 'VERIFIED');
+assert.equal(supplier.qualificationEvidence[0].referenceNumber, undefined,
+  'private qualification reference numbers must not be exposed');
+assert.equal(supplier.trustEvidence, undefined,
+  'network/relationship trust evidence must not be exposed in public supplier discovery');
 
 const [requirements, listings, styles, server] = await Promise.all([
   readFile(new URL('../app/src/marketplace/requirements.js', import.meta.url), 'utf8'),
@@ -99,6 +118,9 @@ assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /Published capacity declarations/);
+assert.match(requirements, /Public qualification evidence/);
+assert.match(requirements, /Network\/relationship trust evidence is not exposed in this public view/);
+assert.match(requirements, /not a guarantee of current external validity/);
 assert.match(requirements, /not verified availability or a supply commitment/);
 assert.match(requirements, /not a quote, availability check or supply commitment/i);
 const fitStart = requirements.indexOf('export function parseRequirementQuantity');
