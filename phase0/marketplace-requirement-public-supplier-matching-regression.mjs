@@ -42,9 +42,7 @@ const insertQualification = db.prepare('INSERT INTO supplier_network_qualificati
 insertQualification.run(currentQualificationId,organizationId,'FOOD_SAFETY','VERIFIED','Food safety certificate','Regional Standards Authority','private-ref-1','{}','2020-01-01','2030-01-01',user.id,now,'PUBLIC','{}',user.id,user.id,now,now);
 insertQualification.run(expiredQualificationId,organizationId,'OLD_CERTIFICATE','VERIFIED','Expired certificate','Old Issuer','private-ref-2','{}','2020-01-01','2020-12-31',user.id,now,'PUBLIC','{}',user.id,user.id,now,now);
 insertQualification.run(futureQualificationId,organizationId,'FUTURE_CERTIFICATE','DOCUMENTED','Future certificate','Future Issuer','private-ref-3','{}','2030-01-01','2031-01-01',null,null,'PUBLIC','{}',user.id,user.id,now,now);
-const insertTrust = db.prepare('INSERT INTO supplier_network_trust_evidence (id,supplier_organization_id,evidence_type,source_authority,source_entity_type,source_entity_id,claim,value_json,evidence_state,visibility,observed_at,created_at,created_by_user_id,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)');
-insertTrust.run('trust-current-' + suffix,organizationId,'QUALIFICATION_VERIFIED','qualification_authority','supplier_network_qualification',currentQualificationId,'Food safety qualification recorded as verified','{}','VERIFIED','PUBLIC',now,now,user.id);
-insertTrust.run('trust-expired-' + suffix,organizationId,'QUALIFICATION_VERIFIED','qualification_authority','supplier_network_qualification',expiredQualificationId,'Expired qualification must not appear as current trust evidence','{}','VERIFIED','PUBLIC',now,now,user.id);
+
 db.prepare('INSERT INTO catalog_products (chat_id,product_id,product_json,price_minor,stock,marketplace_listed,updated_at,stock_revision,currency) VALUES(?,?,?,?,?,?,?,?,?)').run(
   tenant.chatId,
   productId,
@@ -106,11 +104,8 @@ assert.equal(supplier.qualificationEvidence[0].validUntil, '2030-01-01');
 assert.equal(supplier.qualificationEvidence[0].status, 'VERIFIED');
 assert.equal(supplier.qualificationEvidence[0].referenceNumber, undefined,
   'private qualification reference numbers must not be exposed');
-assert.deepEqual(supplier.trustEvidence.map(item => item.evidenceType), ['QUALIFICATION_VERIFIED'],
-  'public trust evidence linked to expired qualifications must be suppressed');
-assert.equal(supplier.trustEvidence[0].sourceAuthority, 'qualification_authority');
-assert.equal(supplier.trustEvidence[0].claim, 'Food safety qualification recorded as verified');
-assert.equal(supplier.trustEvidence[0].evidenceState, 'VERIFIED');
+assert.equal(supplier.trustEvidence, undefined,
+  'network/relationship trust evidence must not be exposed in public supplier discovery');
 
 const [requirements, listings, styles, server] = await Promise.all([
   readFile(new URL('../app/src/marketplace/requirements.js', import.meta.url), 'utf8'),
@@ -124,8 +119,7 @@ assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /Published capacity declarations/);
 assert.match(requirements, /Public qualification evidence/);
-assert.match(requirements, /Public trust evidence/);
-assert.match(requirements, /not a composite trust score or endorsement/);
+assert.match(requirements, /Network\/relationship trust evidence is not exposed in this public view/);
 assert.match(requirements, /not a guarantee of current external validity/);
 assert.match(requirements, /not verified availability or a supply commitment/);
 assert.match(requirements, /not a quote, availability check or supply commitment/i);
