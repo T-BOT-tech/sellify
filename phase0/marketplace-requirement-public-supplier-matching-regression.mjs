@@ -158,17 +158,22 @@ assert.ok(emptyCoverage.every(item => item.status === 'NOT_PUBLISHED' && /status
 const populatedCoverage = projectCoverage({
   catalog: [{ productName: 'Oil', unit: 'kg', minimumOrderQuantity: 50 }],
   capabilities: [{ name: 'Bulk logistics' }],
+  commercialTerms: [{ supportedCurrencies: ['ETB'], wholesaleCapable: true }],
   capacitySignals: [{ quantity: 100 }],
   qualificationEvidence: [{ title: 'Food safety' }],
   serviceAreas: [{ displayName: 'Bishoftu' }],
 });
 assert.equal(populatedCoverage.find(item => item.key === 'catalog').count, 1);
-assert.equal(populatedCoverage.find(item => item.key === 'commercialTerms').count, 1);
+assert.equal(populatedCoverage.find(item => item.key === 'catalogTerms').count, 1);
+assert.equal(populatedCoverage.find(item => item.key === 'commercialTerms').count, 1,
+  'supplier-level commercial terms are counted separately from catalog item terms');
 assert.equal(populatedCoverage.find(item => item.key === 'capacity').status, 'PUBLISHED');
 assert.equal(populatedCoverage.find(item => item.key === 'serviceAreas').status, 'PUBLISHED');
 const noCommercialTerms = projectCoverage({ catalog: [{ productName: 'Oil', unit: 'kg' }] });
-assert.equal(noCommercialTerms.find(item => item.key === 'commercialTerms').status, 'NOT_PUBLISHED',
+assert.equal(noCommercialTerms.find(item => item.key === 'catalogTerms').status, 'NOT_PUBLISHED',
   'a catalog unit alone is not represented as a commercial term');
+assert.equal(noCommercialTerms.find(item => item.key === 'commercialTerms').status, 'NOT_PUBLISHED',
+  'supplier-level commercial terms remain independently unknown when absent');
 assert.deepEqual(JSON.parse(JSON.stringify(parseQuantity('200 kg'))), { quantity: 200, unit: 'kg' });
 assert.equal(parseQuantity('two bags'), null);
 assert.equal(parseQuantity('1,000 kg'), null, 'ambiguous thousands separators must not be interpreted as decimal quantities');

@@ -82,7 +82,8 @@ export function projectPublicSupplierEvidenceCoverage(candidate = {}) {
   const capacity = Array.isArray(candidate.capacitySignals) ? candidate.capacitySignals : [];
   const qualifications = Array.isArray(candidate.qualificationEvidence) ? candidate.qualificationEvidence : [];
   const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas : [];
-  const commercialTerms = catalog.filter(item => {
+  const commercialTerms = Array.isArray(candidate.commercialTerms) ? candidate.commercialTerms : [];
+  const catalogTerms = catalog.filter(item => {
     const minimum = item?.minimumOrderQuantity;
     const price = item?.indicativePriceMinor;
     const leadTime = item?.leadTimeDays;
@@ -93,7 +94,8 @@ export function projectPublicSupplierEvidenceCoverage(candidate = {}) {
   return [
     { key: 'catalog', label: 'Public catalog items', count: catalog.length },
     { key: 'capabilities', label: 'Public capabilities', count: capabilities.length },
-    { key: 'commercialTerms', label: 'Catalog items with published commercial terms', count: commercialTerms.length },
+    { key: 'catalogTerms', label: 'Catalog items with published item-level terms', count: catalogTerms.length },
+    { key: 'commercialTerms', label: 'Published supplier commercial-term records', count: commercialTerms.length },
     { key: 'capacity', label: 'Public capacity declarations', count: capacity.length },
     { key: 'qualifications', label: 'Public qualification records', count: qualifications.length },
     { key: 'serviceAreas', label: 'Public service-area labels', count: areas.length },
