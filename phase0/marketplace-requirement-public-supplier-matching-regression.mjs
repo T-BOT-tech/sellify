@@ -78,12 +78,14 @@ const capability = await upsertSupplierNetworkCapability(tenant.chatId, {
 await upsertSupplierNetworkCommercialTerms(tenant.chatId, {
   subjectType: 'NETWORK',
   supportedCurrencies: ['ETB'],
-  leadTimeMinDays: 12,
-  leadTimeMaxDays: 4,
+  leadTimeMinDays: 4,
+  leadTimeMaxDays: 12,
   wholesaleCapable: true,
   visibility: 'PUBLIC',
   status: 'ACTIVE',
 }, actor);
+// Simulate malformed legacy/corrupted persisted evidence without bypassing the current write-path validation.
+db.prepare('UPDATE supplier_network_commercial_terms SET lead_time_min_days=?, lead_time_max_days=? WHERE organization_id=? AND subject_type=?').run(12, 4, organizationId, 'NETWORK');
 await upsertSupplierNetworkCommercialTerms(tenant.chatId, {
   subjectType: 'PRODUCT',
   subjectId: productId,
