@@ -59,6 +59,7 @@ await upsertSupplierNetworkCatalogListing(tenant.chatId, {
   description: 'Public sesame oil supply listing',
   unit: 'litre',
   minimumOrderQuantity: 100,
+  indicativePriceMinor: 12500,
   currency: 'ETB',
   leadTimeDays: 10,
   visibility: 'PUBLIC',
@@ -96,6 +97,9 @@ assert.equal(supplier.capacitySignals?.[0]?.subjectId, undefined,
   'public capacity must not expose internal subject identifiers');
 assert.equal(supplier.capacitySignals?.[0]?.quantity, 500);
 assert.equal(supplier.capacitySignals?.[0]?.commitment, false);
+assert.equal(supplier.catalog[0].indicativePriceMinor, 12500);
+assert.equal(supplier.catalog[0].currency, 'ETB');
+assert.equal(supplier.catalog[0].leadTimeDays, 10);
 assert.deepEqual(supplier.qualificationEvidence.map(item => item.qualificationType), ['FOOD_SAFETY'],
   'public qualifications must exclude expired and not-yet-effective records');
 assert.equal(supplier.qualificationEvidence[0].issuer, 'Regional Standards Authority');
@@ -118,6 +122,8 @@ assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
 assert.match(requirements, /Published capacity declarations/);
+assert.match(requirements, /Indicative price:/);
+assert.match(requirements, /Lead time:/);
 assert.match(requirements, /Public qualification evidence/);
 assert.match(requirements, /Network\/relationship trust evidence is not exposed in this public view/);
 assert.match(requirements, /not a guarantee of current external validity/);
