@@ -153,7 +153,7 @@ const parseQuantity = fitContext.parseRequirementQuantity;
 const evaluateFit = fitContext.evaluatePublicSupplierFit;
 const projectCoverage = fitContext.projectPublicSupplierEvidenceCoverage;
 const emptyCoverage = projectCoverage({});
-assert.equal(emptyCoverage.length, 6);
+assert.equal(emptyCoverage.length, 7);
 assert.ok(emptyCoverage.every(item => item.status === 'NOT_PUBLISHED' && /status remains unknown/.test(item.message)));
 const populatedCoverage = projectCoverage({
   catalog: [{ productName: 'Oil', unit: 'kg', minimumOrderQuantity: 50 }],
