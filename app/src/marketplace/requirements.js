@@ -168,6 +168,28 @@ function supplierDiscoveryMarkup() {
           '<li><strong>' + escapeHtml(item.subjectLabel) + '</strong><small>' +
           escapeHtml(String(item.quantity) + ' ' + item.unit + ' · ' + item.period + ' · ' + item.availability + ' · ' + item.quality) + '</small></li>'
         ).join('');
+        const qualifications = (Array.isArray(candidate.qualificationEvidence) ? candidate.qualificationEvidence : [])
+          .slice(0, 6).map(item => {
+            const label = item.title || item.qualificationType || 'Supplier qualification';
+            const status = item.status === 'VERIFIED' ? 'Supplier Network status: verified' : 'Documented; not verified';
+            const issuer = item.issuer ? 'Issuer stated: ' + item.issuer : 'Issuer not stated';
+            const period = item.validFrom || item.validUntil
+              ? 'Validity: ' + (item.validFrom || 'start not stated') + ' to ' + (item.validUntil || 'end not stated')
+              : 'Validity dates not stated';
+            const verified = item.verifiedAt ? 'Recorded as verified: ' + item.verifiedAt : '';
+            return { label, status, issuer, period, verified };
+          });
+        const qualificationTerms = qualifications.map(item =>
+          '<li><strong>' + escapeHtml(item.label) + '</strong><small>' +
+          escapeHtml([item.status, item.issuer, item.period, item.verified].filter(Boolean).join(' · ')) + '</small></li>'
+        ).join('');
+        const trustEvidence = (Array.isArray(candidate.trustEvidence) ? candidate.trustEvidence : []).slice(0, 6);
+        const trustTerms = trustEvidence.map(item => {
+          const source = item.sourceAuthority ? 'Source: ' + item.sourceAuthority.replaceAll('_', ' ') : 'Source not stated';
+          const state = item.evidenceState === 'VERIFIED' ? 'Evidence state: verified' : 'Evidence state: observed';
+          return '<li><strong>' + escapeHtml(item.evidenceType || 'Supplier evidence') + '</strong><small>' +
+            escapeHtml(String(item.claim || 'Claim not stated').slice(0, 300) + ' · ' + state + ' · ' + source + ' · ' + (item.observedAt || 'Observation date not stated')) + '</small></li>';
+        }).join('');
         const listingTerms = fit.quantity.listings.map(item =>
           '<li><strong>' + escapeHtml(item.productName) + '</strong><small>' +
           (item.minimumOrderQuantity == null ? 'Published minimum: not stated' : 'Published minimum: ' + escapeHtml(String(item.minimumOrderQuantity)) + ' ' + escapeHtml(item.unit || '')) +
@@ -180,6 +202,8 @@ function supplierDiscoveryMarkup() {
           (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
           (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
           (capacityTerms ? '<div class="market-requirement-fit"><strong>Published capacity declarations</strong><ul>' + capacityTerms + '</ul><small>Supplier-declared information only; not verified availability or a supply commitment.</small></div>' : '') +
+          (qualificationTerms ? '<div class="market-requirement-fit"><strong>Public qualification evidence</strong><ul>' + qualificationTerms + '</ul><small>Issuer and dates are displayed as recorded. “Verified” is the Supplier Network record status, not a guarantee of current external validity.</small></div>' : '') +
+          (trustTerms ? '<div class="market-requirement-fit"><strong>Public trust evidence</strong><ul>' + trustTerms + '</ul><small>Evidence is shown with its recorded state and source; it is not a composite trust score or endorsement.</small></div>' : '') +
           '<small class="market-requirement-fit-location">' + escapeHtml(fit.location.message) + '</small>' +
           '<small class="market-requirement-supplier-note">Public profile only. This is not a quote, availability check or supply commitment.</small>' +
         '</article>';
