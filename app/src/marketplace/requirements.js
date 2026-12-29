@@ -95,6 +95,24 @@ export function evaluatePublicSupplierFit(draft, candidate) {
     };
   });
 
+  const capacitySignals = (Array.isArray(candidate?.capacitySignals) ? candidate.capacitySignals : [])
+    .slice(0, 8)
+    .map(signal => ({
+      subjectLabel: String(signal?.subjectName || signal?.subjectCode || (signal?.subjectType === 'PRODUCT' ? 'Published product' : 'Published capability')),
+      quantity: Number(signal?.quantity),
+      unit: String(signal?.unit || '').trim(),
+      period: signal?.periodStart && signal?.periodEnd
+        ? String(signal.periodStart) + ' to ' + String(signal.periodEnd)
+        : String(signal?.periodType || 'Period not stated'),
+      availability: ({
+        AVAILABLE: 'Supplier-declared available',
+        LIMITED: 'Supplier-declared limited',
+        UNAVAILABLE: 'Supplier-declared unavailable',
+        ON_REQUEST: 'Supplier-declared on request',
+      })[String(signal?.availability || '').toUpperCase()] || 'Supplier-declared status not stated',
+      quality: signal?.quality === 'SELF_REPORTED' ? 'Self-reported' : 'Verification status unknown',
+    }))
+    .filter(signal => Number.isFinite(signal.quantity) && signal.quantity > 0 && signal.unit);
   const location = String(draft?.location || '').trim();
   const areas = Array.isArray(candidate?.serviceAreas) ? candidate.serviceAreas : [];
   const normalizedLocation = location.toLowerCase();
@@ -110,6 +128,7 @@ export function evaluatePublicSupplierFit(draft, candidate) {
       requested: requested ? { quantity: requested.quantity, unit: requested.unit } : null,
       listings,
     },
+    capacitySignals,
     location: {
       requested: location || null,
       status: locationStatus,
@@ -145,6 +164,10 @@ function supplierDiscoveryMarkup() {
         const areas = Array.isArray(candidate.serviceAreas) ? candidate.serviceAreas.map(item => item.displayName || item.geoCode || item.countryCode).filter(Boolean).slice(0, 3) : [];
         const signals = [...new Set([...products, ...capabilities])];
         const fit = evaluatePublicSupplierFit(draft, candidate);
+        const capacityTerms = fit.capacitySignals.map(item =>
+          '<li><strong>' + escapeHtml(item.subjectLabel) + '</strong><small>' +
+          escapeHtml(String(item.quantity) + ' ' + item.unit + ' · ' + item.period + ' · ' + item.availability + ' · ' + item.quality) + '</small></li>'
+        ).join('');
         const listingTerms = fit.quantity.listings.map(item =>
           '<li><strong>' + escapeHtml(item.productName) + '</strong><small>' +
           (item.minimumOrderQuantity == null ? 'Published minimum: not stated' : 'Published minimum: ' + escapeHtml(String(item.minimumOrderQuantity)) + ' ' + escapeHtml(item.unit || '')) +
@@ -156,6 +179,7 @@ function supplierDiscoveryMarkup() {
           (signals.length ? '<small>Products / capabilities: ' + escapeHtml(signals.join(' · ')) + '</small>' : '') +
           (areas.length ? '<small>Public service areas: ' + escapeHtml(areas.join(' · ')) + '</small>' : '') +
           (listingTerms ? '<div class="market-requirement-fit"><strong>Published catalog terms</strong><ul>' + listingTerms + '</ul></div>' : '') +
+          (capacityTerms ? '<div class="market-requirement-fit"><strong>Published capacity declarations</strong><ul>' + capacityTerms + '</ul><small>Supplier-declared information only; not verified availability or a supply commitment.</small></div>' : '') +
           '<small class="market-requirement-fit-location">' + escapeHtml(fit.location.message) + '</small>' +
           '<small class="market-requirement-supplier-note">Public profile only. This is not a quote, availability check or supply commitment.</small>' +
         '</article>';
