@@ -280,7 +280,10 @@ try {
   assert.equal(discoveryResponse.status(), 200, 'public discovery request must receive the test fixture response');
   const supplierResults = page.locator('.market-requirement-supplier-results');
   await supplierResults.getByText('Public Coffee Supplier Test', { exact: true }).waitFor();
-  await supplierResults.getByText('Washed Coffee Grade 1', { exact: true }).waitFor();
+  const productNameMatches = supplierResults.getByText('Washed Coffee Grade 1', { exact: true });
+  await productNameMatches.first().waitFor();
+  assert.equal(await productNameMatches.count(), 2,
+    'the public product name should appear in both catalog and linked capacity evidence');
   await supplierResults.getByText('Bulk coffee supply', { exact: false }).waitFor();
   await supplierResults.getByText('Public service areas: Shakiso, Ethiopia', { exact: true }).waitFor();
   await supplierResults.getByText('Published capacity declarations', { exact: true }).waitFor();
