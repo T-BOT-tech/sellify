@@ -132,6 +132,10 @@ assert.match(capacityDisplay, /Freshness UNKNOWN/);
 assert.match(requirements, /Indicative price:/);
 assert.match(requirements, /Lead time:/);
 assert.match(requirements, /Public qualification evidence/);
+assert.match(requirements, /Public information published/);
+assert.match(requirements, /publication inventory, not a completeness, quality or availability score/);
+assert.match(requirements, /Missing records mean unknown/);
+assert.match(requirements, /projectPublicSupplierEvidenceCoverage/);
 assert.match(requirements, /Network\/relationship trust evidence is not exposed in this public view/);
 assert.match(requirements, /not a guarantee of current external validity/);
 assert.match(requirements, /not verified availability or a supply commitment/);
@@ -142,11 +146,29 @@ assert.ok(fitStart >= 0 && fitEnd > fitStart, 'public supplier comparison helper
 const fitContext = { projectCapacityEvidenceDisplay };
 vm.runInNewContext(
   requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
-    '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit;',
+    '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit; globalThis.projectPublicSupplierEvidenceCoverage = projectPublicSupplierEvidenceCoverage;',
   fitContext,
 );
 const parseQuantity = fitContext.parseRequirementQuantity;
 const evaluateFit = fitContext.evaluatePublicSupplierFit;
+const projectCoverage = fitContext.projectPublicSupplierEvidenceCoverage;
+const emptyCoverage = projectCoverage({});
+assert.equal(emptyCoverage.length, 6);
+assert.ok(emptyCoverage.every(item => item.status === 'NOT_PUBLISHED' && /status remains unknown/.test(item.message)));
+const populatedCoverage = projectCoverage({
+  catalog: [{ productName: 'Oil', unit: 'kg', minimumOrderQuantity: 50 }],
+  capabilities: [{ name: 'Bulk logistics' }],
+  capacitySignals: [{ quantity: 100 }],
+  qualificationEvidence: [{ title: 'Food safety' }],
+  serviceAreas: [{ displayName: 'Bishoftu' }],
+});
+assert.equal(populatedCoverage.find(item => item.key === 'catalog').count, 1);
+assert.equal(populatedCoverage.find(item => item.key === 'commercialTerms').count, 1);
+assert.equal(populatedCoverage.find(item => item.key === 'capacity').status, 'PUBLISHED');
+assert.equal(populatedCoverage.find(item => item.key === 'serviceAreas').status, 'PUBLISHED');
+const noCommercialTerms = projectCoverage({ catalog: [{ productName: 'Oil', unit: 'kg' }] });
+assert.equal(noCommercialTerms.find(item => item.key === 'commercialTerms').status, 'NOT_PUBLISHED',
+  'a catalog unit alone is not represented as a commercial term');
 assert.deepEqual(JSON.parse(JSON.stringify(parseQuantity('200 kg'))), { quantity: 200, unit: 'kg' });
 assert.equal(parseQuantity('two bags'), null);
 assert.equal(parseQuantity('1,000 kg'), null, 'ambiguous thousands separators must not be interpreted as decimal quantities');
