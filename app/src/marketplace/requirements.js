@@ -231,7 +231,7 @@ function supplierDiscoveryMarkup() {
     return '<section class="market-requirement-supplier-results" aria-live="polite"><strong>No public supplier matches found.</strong><small>Try refining the requirement description. Only explicitly public supplier information is searched.</small></section>';
   }
   return '<section class="market-requirement-supplier-results" aria-label="Public suppliers matching saved requirement">' +
-    '<div><strong>Public suppliers matching: ' + escapeHtml(draft.need) + '</strong><small>' + candidates.length + ' result' + (candidates.length === 1 ? '' : 's') + '</small></div>' +
+    '<div><strong>Public suppliers matching: ' + escapeHtml(draft.need) + '</strong><small>' + candidates.length + ' result' + (candidates.length === 1 ? '' : 's') + '</small>' + (candidates.length > 8 ? '<small>Showing 8 of ' + candidates.length + ' returned public supplier matches.</small>' : '') + '</div>' +
     '<div class="market-requirement-supplier-list">' +
       candidates.slice(0, 8).map(candidate => {
         const profile = candidate.profile || {};
