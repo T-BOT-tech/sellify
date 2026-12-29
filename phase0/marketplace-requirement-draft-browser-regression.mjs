@@ -142,7 +142,7 @@ try {
               displayName: 'Public Coffee Supplier Test',
               description: 'Published supplier profile for browser journey verification.',
             },
-            catalog: [{ productName: 'Washed Coffee Grade 1' }],
+            catalog: [{ productName: 'Washed Coffee Grade 1', indicativePriceMinor: 12500, currency: 'ETB', leadTimeDays: 10 }],
             capabilities: [{ name: 'Bulk coffee supply' }],
             serviceAreas: [{ displayName: 'Shakiso, Ethiopia' }],
             capacitySignals: [{
@@ -295,6 +295,9 @@ try {
     'the public product name should appear in both catalog and linked capacity evidence');
   await supplierResults.getByText('Bulk coffee supply', { exact: false }).waitFor();
   await supplierResults.getByText('Public service areas: Shakiso, Ethiopia', { exact: true }).waitFor();
+  await supplierResults.getByText('Published catalog terms', { exact: true }).waitFor();
+  await supplierResults.getByText('Indicative price:', { exact: false }).waitFor();
+  await supplierResults.getByText('Lead time: 10 days', { exact: false }).waitFor();
   await supplierResults.getByText('Published capacity declarations', { exact: true }).waitFor();
   await supplierResults.getByText('500 kg', { exact: false }).waitFor();
   await supplierResults.getByText('Supplier-declared available', { exact: false }).waitFor();
