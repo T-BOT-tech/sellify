@@ -268,7 +268,7 @@ try {
   assert.equal(discoveryResponse.status(), 200, 'public discovery request must receive the test fixture response');
   const supplierResults = page.locator('.market-requirement-supplier-results');
   await supplierResults.getByText('Public Coffee Supplier Test', { exact: true }).waitFor();
-  await supplierResults.getByText('Washed Coffee Grade 1', { exact: false }).waitFor();
+  await supplierResults.getByText('Washed Coffee Grade 1', { exact: true }).waitFor();
   await supplierResults.getByText('Bulk coffee supply', { exact: false }).waitFor();
   await supplierResults.getByText('Public service areas: Shakiso, Ethiopia', { exact: true }).waitFor();
   await supplierResults.getByText('This is not a quote, availability check or supply commitment.', { exact: false }).waitFor();
