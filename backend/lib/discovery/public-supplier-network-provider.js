@@ -71,8 +71,16 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
       title: item.title,
       issuer: item.issuer,
       status: item.status,
+      validFrom: item.validFrom || null,
       validUntil: item.validUntil || null,
       verifiedAt: item.verifiedAt || null,
+    }));
+    const trustEvidence = (Array.isArray(row.trustEvidence) ? row.trustEvidence : []).map(item => ({
+      evidenceType: item.evidenceType,
+      sourceAuthority: item.sourceAuthority || null,
+      claim: String(item.claim || '').slice(0, 300),
+      evidenceState: item.evidenceState,
+      observedAt: item.observedAt || null,
     }));
     const currencies = [...new Set(commercialTerms.flatMap(item => item.supportedCurrencies).map(value => String(value).toUpperCase()))];
     return {
@@ -106,6 +114,7 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
       },
       qualifications,
       qualificationEvidence: qualifications,
+      trustEvidence,
       relationshipActive: false,
       trustScore: null,
       matchFactors: {},
