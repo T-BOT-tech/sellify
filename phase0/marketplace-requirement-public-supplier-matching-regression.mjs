@@ -55,6 +55,11 @@ await upsertSupplierNetworkCatalogListing(tenant.chatId, {
   visibility: 'PUBLIC',
   status: 'ACTIVE',
 }, actor);
+db.prepare("INSERT INTO supplier_network_capacity_signals (id,organization_id,subject_type,subject_id,quantity,unit,period_type,period_start,period_end,availability,visibility,source,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
+  'capacity-' + suffix, organizationId, 'PRODUCT', productId, 500, 'litre',
+  'RANGE', '2027-01-01', '2027-03-31', 'AVAILABLE', 'PUBLIC', 'DECLARED', 'ACTIVE',
+  new Date().toISOString(), new Date().toISOString(),
+);
 
 const result = await discoverUnified({
   providerIds: ['commerce.marketplace', 'commerce.organization', 'supplier-network.public'],
@@ -76,6 +81,12 @@ assert.equal(result.actionExecution, false);
 assert.deepEqual(supplier.actions, []);
 assert.equal(supplier.availability.operationalAvailability, 'UNASSESSED');
 assert.equal(supplier.availability.commitment, false);
+assert.equal(supplier.capacitySignals?.[0]?.subjectName, 'Bulk Sesame Oil',
+  'public capacity must be linked to its public catalog name without exposing the internal subject ID');
+assert.equal(supplier.capacitySignals?.[0]?.subjectId, undefined,
+  'public capacity must not expose internal subject identifiers');
+assert.equal(supplier.capacitySignals?.[0]?.quantity, 500);
+assert.equal(supplier.capacitySignals?.[0]?.commitment, false);
 
 const [requirements, listings, styles, server] = await Promise.all([
   readFile(new URL('../app/src/marketplace/requirements.js', import.meta.url), 'utf8'),
@@ -87,6 +98,8 @@ assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /supplierDiscoveryRequest/);
 assert.match(requirements, /Supplier terms are compared only when published values and exact units are available/);
+assert.match(requirements, /Published capacity declarations/);
+assert.match(requirements, /not verified availability or a supply commitment/);
 assert.match(requirements, /not a quote, availability check or supply commitment/i);
 const fitStart = requirements.indexOf('export function parseRequirementQuantity');
 const fitEnd = requirements.indexOf('\nfunction supplierDiscoveryMarkup', fitStart);
