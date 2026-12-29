@@ -6,6 +6,8 @@
 import { discoverPublicSupplierNetwork } from '../store-sqlite.js';
 import { normalizeDiscoveryMarketContext } from './market-context.js';
 
+const PUBLIC_COMMERCIAL_SUBJECT_TYPES = new Set(['NETWORK', 'PRODUCT', 'CAPABILITY']);
+
 function publicCapacitySignal(signal) {
   return {
     subjectType: signal.subjectType,
@@ -60,6 +62,9 @@ export const publicSupplierNetworkDiscoveryProvider = Object.freeze({
     }));
     const capacitySignals = (Array.isArray(row.capacitySignals) ? row.capacitySignals : []).map(publicCapacitySignal);
     const commercialTerms = (Array.isArray(row.commercialTerms) ? row.commercialTerms : []).map(item => ({
+      // Subject scope is safe buyer-facing metadata; internal subject IDs stay private.
+      subjectType: PUBLIC_COMMERCIAL_SUBJECT_TYPES.has(String(item.subjectType || '').toUpperCase())
+        ? String(item.subjectType).toUpperCase() : null,
       supportedCurrencies: Array.isArray(item.supportedCurrencies) ? item.supportedCurrencies : [],
       leadTimeMinDays: item.leadTimeMinDays ?? null,
       leadTimeMaxDays: item.leadTimeMaxDays ?? null,

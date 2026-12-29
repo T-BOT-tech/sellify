@@ -10,6 +10,8 @@ import {
   setProcurementSupplierParticipation,
   upsertSupplierNetworkProfile,
   upsertSupplierNetworkCatalogListing,
+  upsertSupplierNetworkCapability,
+  upsertSupplierNetworkCommercialTerms,
 } from '../backend/lib/store-sqlite.js';
 
 const suffix = Date.now().toString(36);
@@ -66,6 +68,36 @@ await upsertSupplierNetworkCatalogListing(tenant.chatId, {
   visibility: 'PUBLIC',
   status: 'ACTIVE',
 }, actor);
+const capability = await upsertSupplierNetworkCapability(tenant.chatId, {
+  code: 'BULK_LOGISTICS_' + suffix.toUpperCase(),
+  name: 'Bulk logistics',
+  category: 'LOGISTICS',
+  visibility: 'PUBLIC',
+  status: 'ACTIVE',
+}, actor);
+await upsertSupplierNetworkCommercialTerms(tenant.chatId, {
+  subjectType: 'NETWORK',
+  supportedCurrencies: ['ETB'],
+  wholesaleCapable: true,
+  visibility: 'PUBLIC',
+  status: 'ACTIVE',
+}, actor);
+await upsertSupplierNetworkCommercialTerms(tenant.chatId, {
+  subjectType: 'PRODUCT',
+  subjectId: productId,
+  supportedCurrencies: ['ETB'],
+  minimumOrderQuantity: 100,
+  unit: 'litre',
+  visibility: 'PUBLIC',
+  status: 'ACTIVE',
+}, actor);
+await upsertSupplierNetworkCommercialTerms(tenant.chatId, {
+  subjectType: 'CAPABILITY',
+  subjectId: capability.id,
+  bulkOrderCapable: true,
+  visibility: 'PUBLIC',
+  status: 'ACTIVE',
+}, actor);
 db.prepare("INSERT INTO supplier_network_capacity_signals (id,organization_id,subject_type,subject_id,quantity,unit,period_type,period_start,period_end,availability,visibility,source,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
   'capacity-' + suffix, organizationId, 'PRODUCT', productId, 500, 'litre',
   'RANGE', '2027-01-01', '2027-03-31', 'AVAILABLE', 'PUBLIC', 'DECLARED', 'ACTIVE',
@@ -101,6 +133,13 @@ assert.equal(supplier.capacitySignals?.[0]?.commitment, false);
 assert.equal(supplier.catalog[0].indicativePriceMinor, 12500);
 assert.equal(supplier.catalog[0].currency, 'ETB');
 assert.equal(supplier.catalog[0].leadTimeDays, 10);
+assert.deepEqual(
+  supplier.commercialTerms.map(item => item.subjectType).sort(),
+  ['CAPABILITY', 'NETWORK', 'PRODUCT'],
+  'public commercial terms preserve safe subject scope for all governed types',
+);
+assert.ok(supplier.commercialTerms.every(item => item.subjectId === undefined && item.id === undefined),
+  'public commercial terms must not expose internal subject or record IDs');
 assert.deepEqual(supplier.qualificationEvidence.map(item => item.qualificationType), ['FOOD_SAFETY'],
   'public qualifications must exclude expired and not-yet-effective records');
 assert.equal(supplier.qualificationEvidence[0].issuer, 'Regional Standards Authority');
@@ -162,27 +201,37 @@ assert.equal(formatServiceArea({ displayName: 'Central', scopeType: 'RADIUS', co
   'Central · RADIUS · ET · ET-C · 25 km declared radius');
 assert.match(formatServiceArea({ scopeType: 'RADIUS', countryCode: 'ET', geoCode: 'ET-C' }), /radius not stated/);
 const emptyCoverage = projectCoverage({});
-assert.equal(emptyCoverage.length, 7);
+assert.equal(emptyCoverage.length, 10);
 assert.ok(emptyCoverage.every(item => item.status === 'NOT_PUBLISHED' && /status remains unknown/.test(item.message)));
 const populatedCoverage = projectCoverage({
   catalog: [{ productName: 'Oil', unit: 'kg', minimumOrderQuantity: 50 }],
   capabilities: [{ name: 'Bulk logistics' }],
-  commercialTerms: [{ supportedCurrencies: ['ETB'], wholesaleCapable: true }],
+  commercialTerms: [
+    { subjectType: 'NETWORK', supportedCurrencies: ['ETB'], wholesaleCapable: true },
+    { subjectType: 'PRODUCT', supportedCurrencies: ['ETB'] },
+    { subjectType: 'CAPABILITY', bulkOrderCapable: true },
+    { subjectType: 'FUTURE_SCOPE' },
+  ],
   capacitySignals: [{ quantity: 100 }],
   qualificationEvidence: [{ title: 'Food safety' }],
   serviceAreas: [{ displayName: 'Bishoftu' }],
 });
 assert.equal(populatedCoverage.find(item => item.key === 'catalog').count, 1);
 assert.equal(populatedCoverage.find(item => item.key === 'catalogTerms').count, 1);
-assert.equal(populatedCoverage.find(item => item.key === 'commercialTerms').count, 1,
-  'supplier-level commercial terms are counted separately from catalog item terms');
+assert.equal(populatedCoverage.find(item => item.key === 'networkCommercialTerms').count, 1);
+assert.equal(populatedCoverage.find(item => item.key === 'productCommercialTerms').count, 1);
+assert.equal(populatedCoverage.find(item => item.key === 'capabilityCommercialTerms').count, 1);
+assert.equal(populatedCoverage.find(item => item.key === 'unclassifiedCommercialTerms').count, 1,
+  'unrecognized subject scopes remain visible rather than silently disappearing');
 assert.equal(populatedCoverage.find(item => item.key === 'capacity').status, 'PUBLISHED');
 assert.equal(populatedCoverage.find(item => item.key === 'serviceAreas').status, 'PUBLISHED');
 const noCommercialTerms = projectCoverage({ catalog: [{ productName: 'Oil', unit: 'kg' }] });
 assert.equal(noCommercialTerms.find(item => item.key === 'catalogTerms').status, 'NOT_PUBLISHED',
   'a catalog unit alone is not represented as a commercial term');
-assert.equal(noCommercialTerms.find(item => item.key === 'commercialTerms').status, 'NOT_PUBLISHED',
-  'supplier-level commercial terms remain independently unknown when absent');
+assert.equal(noCommercialTerms.find(item => item.key === 'networkCommercialTerms').status, 'NOT_PUBLISHED');
+assert.equal(noCommercialTerms.find(item => item.key === 'productCommercialTerms').status, 'NOT_PUBLISHED');
+assert.equal(noCommercialTerms.find(item => item.key === 'capabilityCommercialTerms').status, 'NOT_PUBLISHED');
+assert.equal(noCommercialTerms.find(item => item.key === 'unclassifiedCommercialTerms').status, 'NOT_PUBLISHED');
 assert.deepEqual(JSON.parse(JSON.stringify(parseQuantity('200 kg'))), { quantity: 200, unit: 'kg' });
 assert.equal(parseQuantity('two bags'), null);
 assert.equal(parseQuantity('1,000 kg'), null, 'ambiguous thousands separators must not be interpreted as decimal quantities');
