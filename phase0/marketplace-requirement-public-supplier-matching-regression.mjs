@@ -173,6 +173,10 @@ assert.match(requirements, /data-requirement-action="find-suppliers"/);
 assert.match(requirements, /onDiscoverPublicSuppliers\(draft\)/);
 assert.match(requirements, /Showing 8 of .* returned public supplier matches/,
   'buyers must be told when fewer supplier cards are shown than public matches returned');
+assert.match(requirements, /Supplier-published products:/);
+assert.match(requirements, /Supplier-published capabilities:/);
+assert.doesNotMatch(requirements, /Products \/ capabilities:/,
+  'buyers must be able to distinguish supplier-published catalog products from capabilities');
 assert.match(requirements, /displayLimitNotice\('product labels'/);
 assert.match(requirements, /displayLimitNotice\('capability labels'/);
 assert.match(requirements, /displayLimitNotice\('service-area descriptors'/);
@@ -284,7 +288,8 @@ const unverifiedArea = evaluateFit({ location: 'Bishoftu, Oromia' }, { serviceAr
 assert.equal(unverifiedArea.location.status, 'UNVERIFIED');
 assert.match(requirements, /escapeHtml\(name\)/);
 assert.match(requirements, /escapeHtml\(profile\.description\)/);
-assert.match(requirements, /escapeHtml\(signals\.join/);
+assert.match(requirements, /escapeHtml\(products\.join/);
+assert.match(requirements, /escapeHtml\(capabilities\.join/);
 
 const discoveryStart = listings.indexOf('export async function discoverPublicSuppliersForRequirement');
 const discoveryEnd = listings.indexOf('export async function fetchMarketplaceListings', discoveryStart);
