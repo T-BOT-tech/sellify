@@ -136,6 +136,9 @@ assert.match(requirements, /Public information published/);
 assert.match(requirements, /publication inventory, not a completeness, quality or availability score/);
 assert.match(requirements, /Missing records mean unknown/);
 assert.match(requirements, /projectPublicSupplierEvidenceCoverage/);
+assert.match(requirements, /Supplier-published service-area descriptors/);
+assert.match(requirements, /geographic boundaries and delivery coverage are not independently verified/);
+assert.match(requirements, /formatPublicSupplierServiceArea/);
 assert.match(requirements, /Network\/relationship trust evidence is not exposed in this public view/);
 assert.match(requirements, /not a guarantee of current external validity/);
 assert.match(requirements, /not verified availability or a supply commitment/);
@@ -146,12 +149,18 @@ assert.ok(fitStart >= 0 && fitEnd > fitStart, 'public supplier comparison helper
 const fitContext = { projectCapacityEvidenceDisplay };
 vm.runInNewContext(
   requirements.slice(fitStart, fitEnd).replace(/^export /gm, '') +
-    '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit; globalThis.projectPublicSupplierEvidenceCoverage = projectPublicSupplierEvidenceCoverage;',
+    '\nglobalThis.parseRequirementQuantity = parseRequirementQuantity; globalThis.evaluatePublicSupplierFit = evaluatePublicSupplierFit; globalThis.projectPublicSupplierEvidenceCoverage = projectPublicSupplierEvidenceCoverage; globalThis.formatPublicSupplierServiceArea = formatPublicSupplierServiceArea;',
   fitContext,
 );
 const parseQuantity = fitContext.parseRequirementQuantity;
 const evaluateFit = fitContext.evaluatePublicSupplierFit;
 const projectCoverage = fitContext.projectPublicSupplierEvidenceCoverage;
+const formatServiceArea = fitContext.formatPublicSupplierServiceArea;
+assert.equal(formatServiceArea({ displayName: 'Bishoftu', scopeType: 'CITY', countryCode: 'ET', geoCode: 'ET-OR-123' }),
+  'Bishoftu · CITY · ET · ET-OR-123');
+assert.equal(formatServiceArea({ displayName: 'Central', scopeType: 'RADIUS', countryCode: 'ET', geoCode: 'ET-C', radiusKm: 25 }),
+  'Central · RADIUS · ET · ET-C · 25 km declared radius');
+assert.match(formatServiceArea({ scopeType: 'RADIUS', countryCode: 'ET', geoCode: 'ET-C' }), /radius not stated/);
 const emptyCoverage = projectCoverage({});
 assert.equal(emptyCoverage.length, 7);
 assert.ok(emptyCoverage.every(item => item.status === 'NOT_PUBLISHED' && /status remains unknown/.test(item.message)));
