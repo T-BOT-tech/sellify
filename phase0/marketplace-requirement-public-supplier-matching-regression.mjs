@@ -78,10 +78,14 @@ const capability = await upsertSupplierNetworkCapability(tenant.chatId, {
 await upsertSupplierNetworkCommercialTerms(tenant.chatId, {
   subjectType: 'NETWORK',
   supportedCurrencies: ['ETB'],
+  leadTimeMinDays: 4,
+  leadTimeMaxDays: 12,
   wholesaleCapable: true,
   visibility: 'PUBLIC',
   status: 'ACTIVE',
 }, actor);
+// Simulate malformed legacy/corrupted persisted evidence without bypassing the current write-path validation.
+db.prepare('UPDATE supplier_network_commercial_terms SET lead_time_min_days=?, lead_time_max_days=? WHERE organization_id=? AND subject_type=?').run(12, 4, organizationId, 'NETWORK');
 await upsertSupplierNetworkCommercialTerms(tenant.chatId, {
   subjectType: 'PRODUCT',
   subjectId: productId,
@@ -178,6 +182,9 @@ assert.match(capacityDisplay, /Freshness UNKNOWN/);
 assert.match(requirements, /Indicative price:/);
 assert.match(requirements, /Lead time:/);
 assert.match(requirements, /Published commercial terms/);
+assert.match(requirements, /supplier-published range is inconsistent; confirm directly/);
+assert.doesNotMatch(requirements, /12–4 days/,
+  'reversed supplier-published lead-time bounds must never be displayed as a valid range');
 assert.match(requirements, /No additional public commercial values stated/);
 assert.match(requirements, /unlisted payment and delivery conditions are not inferred/);
 assert.match(requirements, /Public qualification evidence/);

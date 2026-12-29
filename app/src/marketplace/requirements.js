@@ -291,7 +291,9 @@ function supplierDiscoveryMarkup() {
             const leadMin = Number(item.leadTimeMinDays), leadMax = Number(item.leadTimeMaxDays);
             const hasLeadMin = item.leadTimeMinDays != null && Number.isInteger(leadMin) && leadMin >= 0;
             const hasLeadMax = item.leadTimeMaxDays != null && Number.isInteger(leadMax) && leadMax >= 0;
-            if (hasLeadMin || hasLeadMax) {
+            if (hasLeadMin && hasLeadMax && leadMin > leadMax) {
+              details.push('Lead time: supplier-published range is inconsistent; confirm directly');
+            } else if (hasLeadMin || hasLeadMax) {
               details.push('Lead time: ' + (hasLeadMin ? leadMin : 'not stated') + '–' + (hasLeadMax ? leadMax : 'not stated') + ' days');
             }
             if (item.wholesaleCapable) details.push('Wholesale-capable');
