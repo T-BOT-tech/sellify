@@ -1,22 +1,22 @@
 # Marketplace Lifecycle Policy Decision Register
 
-Status: proposed decision register; recommendations are not accepted policy
+Status: POL-01 and POL-02 accepted by project owner on 2026-12-28; POL-03–POL-15 remain recommendations or implementation gates as stated
 Parent: PR #489 — Marketplace Lifecycle Implementation Readiness Matrix
 Scope: policy closure required before durable Requirement, Invitation, connected-seller Proposal and external-seller response runtime
 Baseline: source review on 2026-12-24; no runtime changes
 
 ## 1. Purpose
 
-Turn the open policy questions in the lifecycle contract into explicit decisions, recommended defaults, consequences and implementation gates. This document does not silently approve policy. Recommendations are a safe starting point for review and may be amended.
+Turn the open policy questions in the lifecycle contract into explicit decisions, recommendations, consequences and implementation gates. POL-01 and POL-02 are accepted decisions recorded below; the remaining recommendations are not silently approved and may be amended.
 
 The full Marketplace vision remains: public buyers, connected sellers, independent sellers, public and private sourcing, multi-channel commerce and a governed path to canonical Commerce Quotes. Policy sequencing must not force every participant into a Workspace or narrow the product to the current repository's capabilities.
 
 ## 2. Decision summary
 
-| ID | Decision | Recommended default | Gate |
+| ID | Decision | Accepted policy / recommended default | Gate |
 | --- | --- | --- | --- |
-| POL-01 | Who may delegate Proposal submission? | Initial release: canonical owner-only assignment/revocation of the existing seller-admin contextual role, enforced inside existing membership-role authority; preserve generic manager policy for unrelated roles. Future scoped delegation requires a separate approved authority model. | Required before Proposal permission |
-| POL-02 | Which seller actors may submit Proposals? | Initial connected-seller release: canonical owner or active marketplace_seller_admin, plus APPROVED seller participation and command-time tenant/scope checks. Deny seller staff and ordinary managers initially; keep future action-specific delegation open for separate approval. | Required |
+| POL-01 | Who may delegate Proposal submission? | **Accepted:** only canonical organization owners may assign/reactivate/revoke organization-scoped seller-admin; manager policy for unrelated roles is unchanged. Future scoped delegation requires separate approval. | Implement and test before Proposal permission |
+| POL-02 | Which seller actors may submit Proposals? | **Accepted:** canonical owners and active ORGANIZATION-scoped marketplace_seller_admin; require APPROVED seller participation and command-time tenant/scope checks. Deny seller staff and ordinary managers. Future action-specific delegation requires separate approval. | Implement and validate before enablement |
 | POL-03 | Who owns durable public Requirements? | Require existing server-verifiable buyer ownership authority; no identity matching or new auth provider work. If unavailable, retain local-only drafts. | Required before durable writes |
 | POL-04 | What becomes public? | Default new Requirements to PRIVATE_BUYER; public indexing is explicit opt-in and moderation-gated. | Required before public indexing |
 | POL-05 | Supplier contact disclosure? | No public contact details by default; use buyer-controlled invitations through approved adapters and explicit seller-safe disclosure rules. | Required before invitation delivery |
@@ -39,13 +39,13 @@ Current source review shows contextual role assignment is guarded by membership:
 
 If marketplace_proposals:submit is granted to marketplace_seller_admin, the existing manager role administrator can indirectly delegate Proposal submission by assigning that contextual role. A rule that says "managers cannot submit" is therefore insufficient by itself.
 
-**Recommendation:** restrict assignment and revocation of marketplace_seller_admin to canonical owners, using the existing membership-role command and persistence authority. Do not introduce a second role store or permission registry. Keep manager delegation for other contextual roles unchanged. Add explicit audit reason and regression coverage for owner grant/revoke, manager denial, cross-tenant denial and next-request revocation.
+**Accepted decision (project owner, 2026-12-28):** restrict assignment, reactivation and revocation of organization-scoped `marketplace_seller_admin` to active canonical organization owners, using the existing membership-role command and persistence authority. Managers cannot grant or revoke this role; manager administration of unrelated contextual roles remains unchanged. Do not introduce a second role store or permission registry. Implement and test owner grant/reactivation/revocation, manager denial, cross-tenant denial and next-request revocation.
 
 This is a targeted restriction of one high-impact contextual role, not a broad change to all membership administration. If the existing membership authority cannot enforce this narrowly, do not implement Proposal submission until a safe policy is designed.
 
 ### POL-02 — Proposal submit authority
 
-**Recommendation:** introduce marketplace_proposals:submit in the central authorization engine; grant it to marketplace_seller_admin only for the initial connected-seller release, retain existing owner wildcard behavior, and deny marketplace_seller_staff and ordinary managers. Require APPROVED seller participation and recheck permission, participation, Requirement state, Invitation scope and tenant ownership inside the command transaction.
+**Accepted decision (project owner, 2026-12-28):** introduce `marketplace_proposals:submit` in the central authorization engine; grant it only to active ORGANIZATION-scoped `marketplace_seller_admin` for the initial connected-seller release, retain existing canonical-owner wildcard behavior, and deny `marketplace_seller_staff` and ordinary managers. Require APPROVED seller participation and recheck permission, participation, Requirement state, Invitation scope and tenant ownership inside the command transaction.
 
 Listing management, Marketplace order operations, Supplier Network profile management and generic membership do not imply Proposal authorship.
 
@@ -130,7 +130,7 @@ Independent sellers remain a first-class Marketplace participant without forced 
 
 ## 8. Implementation gates and sequence
 
-1. Accept or amend POL-01 and POL-02 before connected-seller Proposal runtime.
+1. POL-01 and POL-02 are accepted. Implement their owner-only delegation guard and organization-scoped Proposal permission, with required regression coverage; do not enable Proposal submission until legacy assignments and all other gates are satisfied.
 2. Prove a buyer ownership authority exists before durable Requirement writes; otherwise keep local drafts.
 3. Close POL-04, POL-05, POL-06, POL-07, POL-08, POL-12 and POL-14 before public durable submission/invitations.
 4. Close POL-10 before any independent-seller durable Proposal capability.
@@ -138,7 +138,7 @@ Independent sellers remain a first-class Marketplace participant without forced 
 6. Close POL-13 before attachment upload or public evidence exposure.
 7. For each wave, add adversarial HTTP/store regressions before enabling commands.
 
-No runtime implementation should bypass an unresolved gate. A policy recommendation in this document is not itself authorization to change production behavior.
+No runtime implementation should bypass an unresolved gate. Accepted POL-01/POL-02 settle the policy only; this document does not authorize production data changes or enable runtime behavior. Other policy recommendations remain unapproved until separately accepted.
 
 ## 9. Explicit non-goals
 
