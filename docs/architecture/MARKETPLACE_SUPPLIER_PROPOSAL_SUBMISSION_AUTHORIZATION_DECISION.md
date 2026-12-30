@@ -116,18 +116,11 @@ The project owner approved POL-01 and POL-02 on 2026-12-28:
 
 A follow-up inspection of the current membership implementation confirms:
 
-- Contextual role assignment is exposed through the existing membership-contextual-role command and guarded by `membership:role:manage`.
-- The persistence layer additionally requires the assigning actor to be an active canonical `owner` or `manager`, and the target to be an active membership in the same tenant.
-- The existing assignable-role allowlist includes `marketplace_seller_admin` and `marketplace_seller_staff`; the role assignment is stored in the existing `membership_roles` authority and audited.
-- Contextual roles are loaded from active `membership_roles` rows when the session is resolved. Revocation therefore affects authorization on the next newly resolved request/session, rather than relying on a client-held role claim.
+- Contextual-role assignment is exposed through the existing membership-contextual-role command and guarded by `membership:role:manage`.
+- The persistence layer historically accepted an active canonical `owner` or `manager` and a same-tenant active target membership; this is the behavior the approved owner-only guard must narrow for `marketplace_seller_admin`.
+- The existing assignable-role allowlist includes `marketplace_seller_admin` and `marketplace_seller_staff`; assignments are stored in the existing `membership_roles` authority and audited.
+- Contextual roles are loaded from active `membership_roles` rows when the session is resolved. Revocation therefore affects the next newly resolved request/session; it does not retroactively mutate an already-running request context.
 
-**Delegation consequence:** although a canonical manager without `marketplace_seller_admin` is denied the Proposal command itself, the current membership policy allows that manager to assign `marketplace_seller_admin` to another active member. That assignment indirectly delegates Proposal submission if the proposed permission is added to the role.
+**Approved delegation decision (POL-01, 2026-12-28):** only an active canonical organization owner may assign, reactivate, or revoke organization-scoped `marketplace_seller_admin`. Canonical managers cannot grant or revoke this role. Manager administration of unrelated contextual roles remains unchanged. Enforce the guard at the existing store-command boundary as well as the route boundary; do not create a second role store or bypass existing audit authority.
 
-This is an explicit policy choice that must be settled before runtime implementation:
-
-- **Option A — manager delegation allowed:** preserve the existing owner/manager contextual-role assignment model. Any active owner or manager may assign/revoke `marketplace_seller_admin`; only members with that effective role (or the existing owner wildcard) can submit Proposals, subject to APPROVED seller participation and all command checks.
-- **Option B — owner-only seller-admin delegation:** add a narrowly scoped restriction within the existing membership-role assignment authority so only an owner may assign/revoke `marketplace_seller_admin`. Do not create a separate role-grant table or bypass the existing membership audit path.
-
-Recommendation: Option A is the lower-change, consistent reuse of the current organization delegation model, provided the organization accepts managers as trusted role administrators. If that trust boundary is too broad, choose Option B explicitly before enabling Proposal submission.
-
-The source also resolves active contextual-role assignments from the database when a session is resolved, so revocation is reflected on the next request that resolves the session. A Proposal command must still perform its authorization and participation checks server-side at command time; it must not trust a previously rendered UI permission.
+**Implementation and enablement boundary:** this policy decision does not mean the guard is already on `main`, and it does not authorize enabling `marketplace_proposals:submit`. The guard still requires implementation and regression tests. Before Proposal permission enablement, existing active seller-admin assignments must be reconciled against assignment and historical membership evidence, with owner ratification where provenance is missing, ambiguous, manager-created, or otherwise inconsistent. The authorized production database and a consistent snapshot are not currently accessible, so real-data reconciliation remains incomplete.
