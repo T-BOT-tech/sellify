@@ -1,4 +1,4 @@
-# Marketplace Supplier Proposal Submission — Authorization Decision Proposal
+# Marketplace Supplier Proposal Submission — Authorization Decision
 
 Status: POL-01 and POL-02 approved by project owner on 2026-12-28; runtime permission not implemented or enabled
 Parent: Marketplace Supplier Proposal Authority Readiness Audit
