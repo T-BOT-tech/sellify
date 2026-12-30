@@ -1,6 +1,6 @@
 # Marketplace Proposal Authority — Implementation Acceptance Criteria
 
-Status: proposed implementation gate; not approved runtime policy
+Status: implementation acceptance gate for POL-01/POL-02, which were approved by the project owner on 2026-12-28; runtime permission is not implemented or enabled
 Related architecture:
 - `MARKETPLACE_PROPOSAL_AUTHORITY_ENFORCEMENT_DESIGN.md`
 - `MARKETPLACE_SUPPLIER_PROPOSAL_SUBMISSION_AUTHORIZATION_DECISION.md`
@@ -12,7 +12,7 @@ Scope: connected-seller, supplier-authored Marketplace Proposal submission only.
 
 ## 1. Purpose and status
 
-This document converts the source-audited design into testable acceptance criteria. It does not approve the recommended policy and does not authorize implementation.
+This document converts the source-audited design and the already-approved POL-01/POL-02 decisions into testable acceptance criteria. Policy approval does not itself authorize production changes or enable Proposal submission.
 
 No authentication/OIDC/provider, identity-linking, buyer identity recovery, runtime authorization, schema, production, or deployment change is included.
 
@@ -31,22 +31,22 @@ No authentication/OIDC/provider, identity-linking, buyer identity recovery, runt
 
 These facts are source observations, not policy approvals.
 
-## 3. Policy decisions that must be explicitly approved
+## 3. Approved policy decisions and remaining design gates
 
-Implementation is blocked until the project owner explicitly approves or replaces each proposed default:
+The project owner explicitly approved POL-01 and POL-02 on 2026-12-28. The following are settled policy decisions, not pending approval:
 
-| Decision | Proposed default | Required approval |
+| Decision | Approved policy | Implementation state |
 | --- | --- | --- |
-| Proposal submit permission | Add purpose-specific `marketplace_proposals:submit` to the existing authorization catalog | Yes |
-| Initial submit grant | Organization-scoped `marketplace_seller_admin` only | Yes |
-| Seller staff | No submit grant initially | Yes |
-| Canonical owner | Preserve existing owner wildcard authority, subject to seller participation and command invariants | Yes |
-| Seller-admin delegation | Only canonical owner may assign/reactivate or revoke organization-scoped `marketplace_seller_admin` | Yes |
-| Manager delegation | Managers cannot grant or revoke seller-admin; unrelated contextual-role administration remains unchanged | Yes |
-| Seller scope | Seller-admin is organization-scoped; reject LOCATION/RESOURCE scope | Yes |
-| Seller participation | Must be APPROVED and not suspended/revoked | Yes |
+| Proposal submit permission | Purpose-specific `marketplace_proposals:submit` in the existing central authorization catalog | Not implemented |
+| Initial submit grant | Canonical owner wildcard retained; active, ORGANIZATION-scoped `marketplace_seller_admin` only | Not implemented |
+| Seller staff | No Proposal submission grant | Not implemented/tested |
+| Canonical owner | May submit only subject to seller participation and every domain command invariant | Existing owner wildcard; command gate remains required |
+| Seller-admin delegation | Only active canonical organization owners may assign, reactivate or revoke organization-scoped `marketplace_seller_admin` | Guard not merged to main |
+| Manager delegation | Managers cannot grant/revoke seller-admin; unrelated contextual-role administration remains unchanged | Guard not merged to main |
+| Seller scope | Proposal permission requires ORGANIZATION scope with null scope ID; LOCATION/RESOURCE assignments do not confer it | Not implemented/tested |
+| Seller participation | Must be APPROVED, active and not suspended/revoked | Command gate not implemented |
 
-If the owner/manager delegation rule is not approved, do not implement an implied alternative. Record the selected policy first.
+The accepted policy does not authorize immediate production permission enablement. Implementation must satisfy the acceptance criteria below, and the existing active seller-admin population must be reconciled before the Proposal permission is enabled.
 
 ## 4. Store-layer acceptance criteria
 
@@ -146,7 +146,7 @@ The current source permits both owners and managers to assign/reactivate and rev
 6. Revoke or leave ineligible assignments without Proposal permission until the owner-authorized state is established. Preserve audit history; do not rewrite historical actor attribution.
 7. Verify that no manager can retain Proposal submission merely through a legacy manager-created or self-assigned seller-admin role.
 
-This is a pre-enablement reconciliation gate, not an instruction to perform an unapproved production data mutation. The repository does not prove the current production assignment population or its audit completeness.
+This is a pre-enablement reconciliation gate, not an instruction to perform an unapproved production data mutation. The repository does not prove the current production assignment population or its audit completeness. As of 2026-12-30, the authorized production database and a consistent backup/snapshot are not accessible, and PR #499's read-only report has not been run against a real production snapshot. Therefore reconciliation is **not complete**; do not infer that any active assignment is safe, unsafe, absent or owner-ratified.
 
 **Implementation leverage:** use the existing `membership_roles` records and append-only audit events; do not create a parallel delegation registry. A read-only reconciliation report/test fixture should be sufficient to establish the required evidence before any controlled remediation is proposed.
 
@@ -206,11 +206,11 @@ A future connected-seller submit command must verify, at the authoritative comma
 
 ## 9. Implementation sequence and stop gates
 
-1. Obtain explicit approval for every policy decision in Section 3.
-2. Implement and test the targeted contextual-role assignment/revocation guard.
-3. Add the purpose-specific permission to the existing central authorization authority.
-4. Add store-level and HTTP-level regression tests.
-5. Implement Requirement/Invitation/Proposal persistence only after lifecycle policy closure and ownership authority are verified.
+1. Implement and test the approved owner-only contextual-role assignment/reactivation/revocation guard in the existing membership authority.
+2. Add the purpose-specific permission to the existing central authorization authority, restricted to ORGANIZATION-scoped seller-admin assignments.
+3. Complete legacy seller-admin assignment reconciliation and any required owner ratification before enabling the permission; do not bypass this gate because the production snapshot is currently inaccessible.
+4. Add store-level and HTTP-level regression tests for role scope, tenant isolation, revocation and all Proposal command invariants.
+5. Implement Requirement/Invitation/Proposal persistence only after lifecycle policy closure and server-verifiable buyer/seller ownership authorities are verified.
 6. Implement Proposal → Commerce Quote handoff as a separate explicit step through the existing seller-side Quote command.
 
 Stop if the existing command transaction cannot guarantee tenant isolation, current authorization, idempotency and audit atomicity. Do not compensate by creating a parallel authority.
